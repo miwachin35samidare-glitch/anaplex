@@ -49,7 +49,16 @@ C_EXC = 3.3
 #   撃ったら v ＝ V_RESET。撃つたびに 速い抑え a_f・遅い抑え a_s を閾値に足し、τ で戻る（大きさ・長さは人の自然な状態の値が無い ⇒ ノブ）
 #   不応期 R2 周
 E_REV_MV = 74.0
-NEURON2 = dict(r2=2, v_reset=0.0, af=0.0, tf=5.0, as_=0.0, ts=100.0)   # af・as_ は閾値に対する割合
+NEURON2 = dict(r2=2, v_reset=0.0, af=0.0, tf=5.0, as_=0.0, ts=100.0,   # af・as_ は閾値に対する割合
+               cond=0, tse=6.35, tsei=1.46, tsi=8.5, tsii=3.9)
+# ── 型3（cond=1、届き方 cycle だけ）：興奮もコンダクタンス 11-30【み】00:45「すすめて」──
+#   膜 v（静止からの mV）：τm dv/dt ＝ −v − Ge (v − 74) − Gi v（E_GABA ≈ 静止【ヒト】Liu 2022・逆転 74mV【ヒト】）
+#   周ごとに Ge・Gi を一定として解く：v∞ ＝ 74 Ge ÷ (1＋Ge＋Gi)、v ← v∞ ＋ (v − v∞) exp(−dt (1＋Ge＋Gi) ÷ τm)
+#   1発で Ge・Gi に山を足し、τ で減る【ヒト】錐体の EPSC 6.35ms（Yin 2018）・錐体 → 速い抑制 1.46ms（Molnár 2016）・
+#     速い抑制 → 錐体 IPSC 8.5ms・速い抑制どうし 3.9ms（PMC3348166、てんかんの組織）
+#   興奮の山の大きさ：静止から1本で人の EPSP の高さ（網の重さ × 1.12mV、抑制の体は K_MV の単位を mV へ）になるよう、
+#     τm・τ から差の指数の山で割り戻す【計算】。抑制の山は今の 1本 4 × W_INH（漏れの何倍）をそのまま山に
+#   閾値は mV：錐体 16mV（Hunt 2023）・抑制の体 20.9mV（Wilbers 2023）
 
 
 def ln_w(n, gen):
@@ -71,7 +80,7 @@ def inh_w(n, gen):
 
 class Slice:
     def __init__(self, n_ch, n_ext, mode="net", ext_hz=3.3, stp=True, seed=0, n_partner=9100, ei_slice=0.0, neuron=None,
-                 arrive="head"):
+                 arrive="head", inh_local=False):
         self.mode, self.ext_p = mode, ext_hz * DT / 1000.0
         g = torch.Generator(); g.manual_seed(seed + 7)
         self.gen = g
@@ -161,6 +170,20 @@ class Slice:
             self.erev = torch.cat([torch.full((n_ch,), E_REV_MV / 1.12), torch.full((a.n_inh,), E_REV_MV * T.K_MV)])
             self.tau = torch.cat([torch.full((n_ch,), 15.0), torch.full((a.n_inh,), 6.8)])
             self.v = torch.zeros(self.n_r)
+            if self.nr["cond"]:
+                def kappa(tm, tsyn):
+                    t_ = tm * tsyn / (tm - tsyn) * math.log(tm / tsyn)
+                    return tsyn / (tm - tsyn) * (math.exp(-t_ / tm) - math.exp(-t_ / tsyn))
+                k_rep = kappa(15.0, self.nr["tse"]); k_inh = kappa(6.8, self.nr["tsei"])
+                # 網の興奮の単位 → 山のコンダクタンス（漏れの何倍）
+                self.conv_e = torch.cat([torch.full((n_ch,), 1.12 / (E_REV_MV * k_rep)),
+                                         torch.full((a.n_inh,), 1.0 / T.K_MV / (E_REV_MV * k_inh))])
+                cyc_ = DT / RECUR
+                self.de = torch.cat([torch.full((n_ch,), math.exp(-cyc_ / self.nr["tse"])), torch.full((a.n_inh,), math.exp(-cyc_ / self.nr["tsei"]))])
+                self.di = torch.cat([torch.full((n_ch,), math.exp(-cyc_ / self.nr["tsi"])), torch.full((a.n_inh,), math.exp(-cyc_ / self.nr["tsii"]))])
+                self.Ge = torch.zeros(self.n_r); self.Gi = torch.zeros(self.n_r)
+                self.th = torch.cat([torch.full((n_ch,), 16.0), torch.full((a.n_inh,), 20.9)])
+                self.erev = torch.full((self.n_r,), E_REV_MV)
             self.a_f = torch.zeros(self.n_r)
             self.a_s = torch.zeros(self.n_r)
             cyc_ms = DT / RECUR      # 1.067ms（1歩の減りを今の持ち越し 0.49 にそろえる。⚠️ 周の遅れは 1.102ms × 10 ＝ 11.02ms で 1歩より 3% 長い、網のまま）
@@ -172,6 +195,15 @@ class Slice:
         #   抑制：届いた周から 10周（1歩ぶん）漏れに足す（今の「その歩のあいだ」と同じ長さ）
         self.arrive = arrive
         assert arrive == "head" or self.nr is not None
+        # --inh-local（試しだけ）：表現の抑制の代わり 1,456本を、切片の中の抑制の体から引く（周の中で届く）
+        #   人の錐体が受ける抑制は局所の介在の細胞から（数百 µm の中）で、錐体の発火に ms で応える。網は代わりを遅れた写し・くじで置く（6-4）
+        #   ⚠️ 切片の抑制の体は 61 ⇒ 1つの体から 1体の表現へ 約24本ずつ届く形になる（素子1個 ＝ ニューロン1個から外れる。測るためだけ）
+        self.inh_local = inh_local
+        if inh_local:
+            idx = torch.randint(0, a.n_inh, (n_ch, N_TC_INH), generator=g)
+            M = torch.zeros(n_ch, a.n_inh)
+            M.scatter_add_(1, idx, torch.ones(n_ch, N_TC_INH))
+            self.M_loc = M * W_INH_BU
         if arrive == "cycle":
             self.prev_cyc = torch.randint(0, RECUR, (self.n_src,), generator=g)
             self.ih_ring = torch.zeros(RECUR, self.n_r)
@@ -201,8 +233,9 @@ class Slice:
         exc_c = torch.zeros(R * self.n_r).index_add_(0, slot, torch.where(ie, torch.zeros_like(amp), amp)).view(R, self.n_r)
         ihn_c = torch.zeros(R * self.n_r).index_add_(0, slot, torch.where(ie, amp, torch.zeros_like(amp))).view(R, self.n_r)
         # 版116 C・版116c の代わりの分も周ごとに
-        v_ = spk[self.tci] * W_INH_BU
-        ihn_c[:, :n_ch] += torch.zeros(n_ch, R).scatter_add_(1, cyc_tc[self.tci], v_).t()
+        if not self.inh_local:
+            v_ = spk[self.tci] * W_INH_BU
+            ihn_c[:, :n_ch] += torch.zeros(n_ch, R).scatter_add_(1, cyc_tc[self.tci], v_).t()
         v2 = spk[self.eii] * self.eiw
         exc_c[:, n_ch:] += torch.zeros(self.n_inh, R).scatter_add_(1, cyc_tc[self.eii], v2).t()
         sent = on.clone()
@@ -214,8 +247,15 @@ class Slice:
             dex = exc_c[c] + self.pend_e
             self.ih_ring[self.pc % R] = ihn_c[c] + self.pend_i
             self.pend_e = torch.zeros(self.n_r); self.pend_i = torch.zeros(self.n_r)
-            g_i = self.ih_ring.sum(0)
-            self.v = self.v * torch.exp(-self.cyc_ms * (1.0 + g_i) / self.tau) + dex * (1.0 - self.v / self.erev)
+            if nr["cond"]:
+                self.Ge = self.Ge * self.de + dex * self.conv_e
+                self.Gi = self.Gi * self.di + self.ih_ring[self.pc % R]
+                gt = 1.0 + self.Ge + self.Gi
+                vinf = E_REV_MV * self.Ge / gt
+                self.v = vinf + (self.v - vinf) * torch.exp(-self.cyc_ms * gt / self.tau)
+            else:
+                g_i = self.ih_ring.sum(0)
+                self.v = self.v * torch.exp(-self.cyc_ms * (1.0 + g_i) / self.tau) + dex * (1.0 - self.v / self.erev)
             th_eff = self.th * (1.0 + self.a_f + self.a_s)
             f = (self.v > th_eff) & ((self.pc - self.lf) >= nr["r2"])
             self.v = torch.where(f, torch.full_like(self.v, nr["v_reset"]), self.v)
@@ -224,6 +264,8 @@ class Slice:
             self.lf = torch.where(f, torch.full_like(self.lf, self.pc), self.lf)
             first = torch.where(f & (first < 0), torch.full_like(first, c), first)
             cyc[c] = f
+            if self.inh_local:
+                self.pend_i[:n_ch] += self.M_loc @ f[n_ch:].float()
             if self.mode != "alone":
                 sid = torch.cat([col_off + torch.nonzero(f[:n_ch]).squeeze(1),
                                  col_off + self.n_ch + self.n_ext + torch.nonzero(f[n_ch:]).squeeze(1)])
@@ -244,7 +286,9 @@ class Slice:
         self.a.ch.step(src_now)
         self.buf = src_now
         self.t += 1
-        return cyc, self.v[:n_ch]
+        if nr["cond"]:
+            self.last_g = (float(self.Ge[:n_ch].mean()), float(self.Gi[:n_ch].mean()), float(self.v[:n_ch].mean()))
+        return cyc, self.v[:n_ch] * (TH_REP / 16.0 if nr["cond"] else 1.0)
 
     def step(self):
         if self.arrive == "cycle":
@@ -317,12 +361,16 @@ def run(n_step, **kw):
     cyc_all = np.zeros((n_step, RECUR, s.n_r), dtype=bool)
     dr = np.zeros(n_step)
     t0 = time.time()
+    gs = []
     for t in range(n_step):
         cyc, d_rep = s.step()
         cyc_all[t] = cyc.numpy()
         dr[t] = float(d_rep.mean()) / TH_REP
+        if getattr(s, "last_g", None) is not None:
+            gs.append(s.last_g)
         if (t + 1) % 200 == 0:
             print(f"  {t + 1}歩 {time.time() - t0:.0f}秒", flush=True)
+    s.gs = np.array(gs) if gs else None
     return s, cyc_all, dr
 
 
@@ -385,6 +433,17 @@ def selftest():
     for _ in range(30):
         cyc3, _v = s3.step()
     assert float(s3.ih_ring.min()) >= 0
+    s4 = Slice(40, 60, mode="poisson", seed=1, n_partner=600, neuron={"cond": 1, "r2": 1}, arrive="cycle")
+    # 1本（網の重さ 1 ＝ 1.12mV）の山：静止の体に1回だけ Ge を入れて、周ごとに膜の山を見る
+    Ge, v, vmax = float(s4.conv_e[0]), 0.0, 0.0
+    for _ in range(60):
+        gt = 1.0 + Ge
+        vinf = E_REV_MV * Ge / gt
+        v = vinf + (v - vinf) * math.exp(-s4.cyc_ms * gt / 15.0)
+        Ge *= float(s4.de[0]); vmax = max(vmax, v)
+    assert abs(vmax - 1.12) < 0.12, vmax
+    for _ in range(20):
+        s4.step()
     se = Slice(40, 60, mode="net", seed=1, n_partner=600, ei_slice=0.23)
     colr = se.src - se.n_cells
     m = (se.src >= se.n_cells) & (colr < se.n_ch) & (se.rr >= se.n_ch) & ~se.e_inh
@@ -410,6 +469,7 @@ if __name__ == "__main__":
     stp = "--no-stp" not in args
     ei_slice = float(args[args.index("--ei-slice") + 1]) if "--ei-slice" in args else 0.0
     arrive = args[args.index("--arrive") + 1] if "--arrive" in args else "head"
+    inh_local = "--inh-local" in args
     neuron = None
     if "--neuron2" in args:                     # --neuron2 r2=2,af=0.5,tf=5,as_=0.3,ts=100,v_reset=0
         neuron = {}
@@ -418,13 +478,16 @@ if __name__ == "__main__":
             if kv:
                 k, v = kv.split("=")
                 neuron[k] = int(v) if k == "r2" else float(v)
-    print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩")
+    print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩{'・表現の抑制の代わりを切片の抑制の体から（試し）' if inh_local else ''}")
     if neuron is not None:
         print("素子の型2：" + ", ".join(f"{k}={v}" for k, v in dict(NEURON2, **neuron).items()) + f"・届き方 {arrive}")
-    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive)
+    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local)
     skip = min(500, n_step // 4)
     st = stats(cyc_all, n_ch, skip)
     print(f"（始めの {skip}歩を除く）表現の駆動の平均 ÷ 閾値（最後の周）：中央 {np.median(dr[skip:]):.2f}")
+    if s.gs is not None:
+        g = s.gs[skip:]
+        print(f"型3 表現（歩の終わり）：Ge 平均 {g[:, 0].mean():.2f}・Gi 平均 {g[:, 1].mean():.2f}（漏れの倍）・膜 平均 {g[:, 2].mean():.1f}mV（閾値 16mV）")
     for nm, r in st.items():
         print(nm + "：" + "・".join(f"{k} {v:.3f}" if isinstance(v, float) else f"{k} {v:.2f}" for k, v in r.items()))
     rr_ = st["抑制の体"]["率Hz"] / max(1e-9, st["表現"]["率Hz"])
