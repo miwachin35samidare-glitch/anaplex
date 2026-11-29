@@ -80,7 +80,7 @@ def inh_w(n, gen):
 
 class Slice:
     def __init__(self, n_ch, n_ext, mode="net", ext_hz=3.3, stp=True, seed=0, n_partner=9100, ei_slice=0.0, neuron=None,
-                 arrive="head", inh_local=False, inh_inh=0, tc_scale=1.0):
+                 arrive="head", inh_local=False, inh_inh=0, tc_scale=1.0, density=None):
         self.mode, self.ext_p = mode, ext_hz * DT / 1000.0
         g = torch.Generator(); g.manual_seed(seed + 7)
         self.gen = g
@@ -221,6 +221,55 @@ class Slice:
             M = torch.zeros(a.n_inh, a.n_inh)
             M.scatter_add_(1, idx, torch.ones(a.n_inh, inh_inh))
             self.M_ii = M * W_INH_BU
+        # --density p_ext（試しだけ、型3・届き方 cycle）：密度の形 ＝ 1体は別々の送り手と1組ずつ（時間細胞の写し・代わりの 1,456・290 を全部外す）【み】11-30 03:25「まぁいいよそれで」
+        #   表現 ← 切片の表現 15.8%【ヒト】Planert 2025（1組 ＝ 人の1組の幅）・ext の行（ほかの領野の表現）を p_ext で1組ずつ・切片の抑制の体 23%（1組 4 × W_INH）
+        #   抑制の体 ← 切片の表現 23%【ヒト】Allen synphys（Wilbers の幅）・ext の行 p_ext・切片の抑制の体 23%
+        #   切片の中の体は撃った周の次の周から届く（1歩に1回・次の歩の頭にもう一度は届けない）。ext は前の歩のくじを周ごとに
+        #   ⚠️ p_ext（遠くの領野から1体へ繋がる割合）は人の値が無い ⇒ 振る。1.0 は「届く送り手を全部使う」上限
+        self.density = density
+        if isinstance(density, tuple):
+            density, self._dens_mult = density[0], density[1]
+            self.density = density
+        if density is not None:
+            assert self.nr is not None and self.nr["cond"] and arrive == "cycle"
+            ni = a.n_inh
+            col = self.n_cells
+            S, R_, W, I_ = [], [], [], []
+            def add(src_idx, recv_idx, w_, inh_):
+                S.append(src_idx); R_.append(recv_idx); W.append(w_); I_.append(torch.full((len(src_idx),), inh_, dtype=torch.bool))
+            for r in range(n_ch + ni):
+                is_rep = r < n_ch
+                pr = 0.158 if is_rep else 0.23
+                own = torch.nonzero(torch.rand(n_ch, generator=g) < pr).squeeze(1)
+                if is_rep:
+                    own = own[own != r]
+                ex = torch.nonzero(torch.rand(n_ext, generator=g) < density).squeeze(1)
+                ih = torch.nonzero(torch.rand(ni, generator=g) < 0.23).squeeze(1)
+                if not is_rep:
+                    ih = ih[ih != r - n_ch]
+                wfun = ln_w if is_rep else inh_w
+                es = torch.cat([col + own, col + n_ch + ex])
+                add(es, torch.full((len(es),), r), wfun(len(es), g), False)
+                add(col + n_ch + n_ext + ih, torch.full((len(ih),), r), torch.full((len(ih),), W_INH_BU), True)
+            src_d, rr_d, amp_d, ei_d = torch.cat(S).long(), torch.cat(R_).long(), torch.cat(W).float(), torch.cat(I_)
+            #   --dens-mult me,mi（試し）：1組の重さに掛ける（人の数との差を重さで盛る形。表現・抑制の体とも同じ倍）
+            me, mi = getattr(self, "_dens_mult", (1.0, 1.0))
+            amp_d = torch.where(ei_d, amp_d * mi, amp_d * me)
+            o = torch.argsort(src_d, stable=True)
+            self.src, self.rr, self.amp, self.e_inh = src_d[o], rr_d[o], amp_d[o], ei_d[o]
+            self.k_idx = torch.arange(len(self.src))
+            send_inh = self.src >= col + n_ch + n_ext
+            self.stp = T.STP(len(self.src), send_inh, self.rr >= n_ch, stp_path, dev=DEV, gen=g) if stp else None
+            self.start = torch.zeros(self.n_cells + self.n_src + 1, dtype=torch.long)
+            self.start[1:] = torch.bincount(self.src, minlength=self.n_cells + self.n_src).cumsum(0)
+            self.tci = torch.zeros((n_ch, 0), dtype=torch.long)
+            self.eii = torch.zeros((ni, 0), dtype=torch.long)
+            self.eiw = torch.zeros((ni, 0))
+            self.inh_local, self.M_ii = False, None
+            cnt = torch.bincount(self.rr, minlength=self.n_r)
+            cnt_i = torch.bincount(self.rr[self.e_inh], minlength=self.n_r)
+            self.dens_info = (float((cnt - cnt_i)[:n_ch].float().mean()), float(cnt_i[:n_ch].float().mean()),
+                              float((cnt - cnt_i)[n_ch:].float().mean()), float(cnt_i[n_ch:].float().mean()))
         if arrive == "cycle":
             self.prev_cyc = torch.randint(0, RECUR, (self.n_src,), generator=g)
             self.ih_ring = torch.zeros(RECUR, self.n_r)
@@ -304,6 +353,8 @@ class Slice:
                                    first[n_ch:].clamp(min=0)])
         self.a.ch.step(src_now)
         self.buf = src_now
+        if self.density is not None:                  # 切片の中の体は撃った歩の中で届け済み ⇒ 次の歩の頭には届けない
+            self.buf = torch.cat([torch.zeros(n_ch), ext, torch.zeros(self.n_inh)])
         self.t += 1
         if nr["cond"]:
             self.last_g = (float(self.Ge[:n_ch].mean()), float(self.Gi[:n_ch].mean()), float(self.v[:n_ch].mean()),
@@ -491,6 +542,9 @@ if __name__ == "__main__":
     arrive = args[args.index("--arrive") + 1] if "--arrive" in args else "head"
     inh_inh = int(args[args.index("--inh-inh") + 1]) if "--inh-inh" in args else 0
     tc_scale = float(args[args.index("--tc-scale") + 1]) if "--tc-scale" in args else 1.0
+    density = float(args[args.index("--density") + 1]) if "--density" in args else None
+    if density is not None and "--dens-mult" in args:
+        density = (density, tuple(float(x) for x in args[args.index("--dens-mult") + 1].split(",")))
     inh_local = ("p23" if "--inh-local-p23" in args else True) if ("--inh-local" in args or "--inh-local-p23" in args) else False
     neuron = None
     if "--neuron2" in args:                     # --neuron2 r2=2,af=0.5,tf=5,as_=0.3,ts=100,v_reset=0
@@ -503,8 +557,11 @@ if __name__ == "__main__":
     print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩{'・表現の抑制の代わりを切片の抑制の体から（試し' + ('・1体あたり抑制の体の 23% から' if inh_local == 'p23' else '・全部の抑制の体から') + '）' if inh_local else ''}{f'・抑制の体どうし {inh_inh}本（試し）' if inh_inh else ''}{f'・切片の外の代わりの重さ × {tc_scale}（0.35 に掛ける）' if tc_scale != 1.0 else ''}")
     if neuron is not None:
         print("素子の型2：" + ", ".join(f"{k}={v}" for k, v in dict(NEURON2, **neuron).items()) + f"・届き方 {arrive}")
-    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local, inh_inh=inh_inh, tc_scale=tc_scale)
+    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local, inh_inh=inh_inh, tc_scale=tc_scale, density=density)
     skip = min(500, n_step // 4)
+    if getattr(s, "dens_info", None):
+        d_ = s.dens_info
+        print(f"密度の形 p_ext {s.density}・重さの倍 {getattr(s, '_dens_mult', (1.0, 1.0))}：表現の相手 興奮 {d_[0]:.0f}・抑制 {d_[1]:.0f} ／ 抑制の体の相手 興奮 {d_[2]:.0f}・抑制 {d_[3]:.0f}（人の錐体 興奮 7,644・抑制 1,456）")
     st = stats(cyc_all, n_ch, skip)
     print(f"（始めの {skip}歩を除く）表現の駆動の平均 ÷ 閾値（最後の周）：中央 {np.median(dr[skip:]):.2f}")
     if s.gs is not None:
