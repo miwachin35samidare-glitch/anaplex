@@ -200,7 +200,12 @@ class Slice:
         #   ⚠️ 切片の抑制の体は 61 ⇒ 1つの体から 1体の表現へ 約24本ずつ届く形になる（素子1個 ＝ ニューロン1個から外れる。測るためだけ）
         self.inh_local = inh_local
         if inh_local:
-            idx = torch.randint(0, a.n_inh, (n_ch, N_TC_INH), generator=g)
+            if inh_local == "p23":                      # 1体の表現は切片の抑制の体の 23%【ヒト】からだけ受ける（2体の重なり ＝ 23%、人の局所の割合と同じ）
+                k = max(1, int(round(0.23 * a.n_inh)))
+                sub = torch.stack([torch.randperm(a.n_inh, generator=g)[:k] for _ in range(n_ch)])
+                idx = sub.gather(1, torch.randint(0, k, (n_ch, N_TC_INH), generator=g))
+            else:
+                idx = torch.randint(0, a.n_inh, (n_ch, N_TC_INH), generator=g)
             M = torch.zeros(n_ch, a.n_inh)
             M.scatter_add_(1, idx, torch.ones(n_ch, N_TC_INH))
             self.M_loc = M * W_INH_BU
@@ -469,7 +474,7 @@ if __name__ == "__main__":
     stp = "--no-stp" not in args
     ei_slice = float(args[args.index("--ei-slice") + 1]) if "--ei-slice" in args else 0.0
     arrive = args[args.index("--arrive") + 1] if "--arrive" in args else "head"
-    inh_local = "--inh-local" in args
+    inh_local = ("p23" if "--inh-local-p23" in args else True) if ("--inh-local" in args or "--inh-local-p23" in args) else False
     neuron = None
     if "--neuron2" in args:                     # --neuron2 r2=2,af=0.5,tf=5,as_=0.3,ts=100,v_reset=0
         neuron = {}
@@ -478,7 +483,7 @@ if __name__ == "__main__":
             if kv:
                 k, v = kv.split("=")
                 neuron[k] = int(v) if k == "r2" else float(v)
-    print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩{'・表現の抑制の代わりを切片の抑制の体から（試し）' if inh_local else ''}")
+    print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩{'・表現の抑制の代わりを切片の抑制の体から（試し' + ('・1体あたり抑制の体の 23% から' if inh_local == 'p23' else '・全部の抑制の体から') + '）' if inh_local else ''}")
     if neuron is not None:
         print("素子の型2：" + ", ".join(f"{k}={v}" for k, v in dict(NEURON2, **neuron).items()) + f"・届き方 {arrive}")
     s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local)
