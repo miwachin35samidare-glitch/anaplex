@@ -80,7 +80,7 @@ def inh_w(n, gen):
 
 class Slice:
     def __init__(self, n_ch, n_ext, mode="net", ext_hz=3.3, stp=True, seed=0, n_partner=9100, ei_slice=0.0, neuron=None,
-                 arrive="head", inh_local=False):
+                 arrive="head", inh_local=False, inh_inh=0, tc_scale=1.0):
         self.mode, self.ext_p = mode, ext_hz * DT / 1000.0
         g = torch.Generator(); g.manual_seed(seed + 7)
         self.gen = g
@@ -115,7 +115,7 @@ class Slice:
         m_ei = is_inh_r & ~e_inh                                    # 錐体 → 抑制の体：全部の興奮の相手（Group2 と同じ）
         w[m_ei] = inh_w(int(m_ei.sum()), g) / C_EXC
         m_tc = is_rep_r & is_delay & exc_row & ~e_inh               # 版116 B：遅れの体 → 表現
-        w[m_tc] = ln_w(int(m_tc.sum()), g) * TC_W_DIST / C_EXC
+        w[m_tc] = ln_w(int(m_tc.sum()), g) * TC_W_DIST * tc_scale / C_EXC      # --tc-scale：0.35 のノブに掛ける（試し）
         # 調整する側（傾きの体の興奮の行）は撃たせない ⇒ 落とす。誤差の行も落とす
         keep = (is_rep_r | is_inh_r) & ~(is_ramp & exc_row)
         if mode == "alone":                                          # 切片の中の繋がりを外す（外の代わりだけ残す）
@@ -153,7 +153,7 @@ class Slice:
         ex_cells = (torch.arange(n_exc_rows).unsqueeze(1) * self.per + k_).reshape(-1)
         self.tci = ih_cells[torch.randint(0, len(ih_cells), (n_ch, N_TC_INH), generator=g)]
         self.eii = ex_cells[torch.randint(0, len(ex_cells), (a.n_inh, N_TC_EI), generator=g)]
-        self.eiw = inh_w(a.n_inh * N_TC_EI, g).view(a.n_inh, N_TC_EI) * TC_W_DIST
+        self.eiw = inh_w(a.n_inh * N_TC_EI, g).view(a.n_inh, N_TC_EI) * TC_W_DIST * tc_scale
         self.delay_mask = torch.zeros(self.n_cells, dtype=torch.bool)
         self.delay_mask[(torch.arange(self.n_src).unsqueeze(1) * self.per + k_).reshape(-1)] = True
         # 状態
@@ -209,6 +209,17 @@ class Slice:
             M = torch.zeros(n_ch, a.n_inh)
             M.scatter_add_(1, idx, torch.ones(n_ch, N_TC_INH))
             self.M_loc = M * W_INH_BU
+        # --inh-inh N（試しだけ）：抑制の体どうしの抑制を、切片の抑制の体（23% の体から）N本、周の中で届く形で足す
+        #   【ヒト】H01：介在の細胞の入りは興奮 48% ⇒ 抑制の入りは興奮とほぼ同じ数。興奮 約1,270〜1,850個【計算】× 52/48 ÷ 接触 4.0 ≒ 344〜501本
+        #   網の抑制の体の抑制の相手は 34本（ほぼ時間細胞の写しで応えない）
+        self.M_ii = None
+        if inh_inh > 0:
+            k = max(1, int(round(0.23 * a.n_inh)))
+            sub = torch.stack([torch.randperm(a.n_inh, generator=g)[:k] for _ in range(a.n_inh)])
+            idx = sub.gather(1, torch.randint(0, k, (a.n_inh, inh_inh), generator=g))
+            M = torch.zeros(a.n_inh, a.n_inh)
+            M.scatter_add_(1, idx, torch.ones(a.n_inh, inh_inh))
+            self.M_ii = M * W_INH_BU
         if arrive == "cycle":
             self.prev_cyc = torch.randint(0, RECUR, (self.n_src,), generator=g)
             self.ih_ring = torch.zeros(RECUR, self.n_r)
@@ -271,6 +282,8 @@ class Slice:
             cyc[c] = f
             if self.inh_local:
                 self.pend_i[:n_ch] += self.M_loc @ f[n_ch:].float()
+            if self.M_ii is not None:
+                self.pend_i[n_ch:] += self.M_ii @ f[n_ch:].float()
             if self.mode != "alone":
                 sid = torch.cat([col_off + torch.nonzero(f[:n_ch]).squeeze(1),
                                  col_off + self.n_ch + self.n_ext + torch.nonzero(f[n_ch:]).squeeze(1)])
@@ -292,7 +305,8 @@ class Slice:
         self.buf = src_now
         self.t += 1
         if nr["cond"]:
-            self.last_g = (float(self.Ge[:n_ch].mean()), float(self.Gi[:n_ch].mean()), float(self.v[:n_ch].mean()))
+            self.last_g = (float(self.Ge[:n_ch].mean()), float(self.Gi[:n_ch].mean()), float(self.v[:n_ch].mean()),
+                           float(self.Ge[n_ch:].mean()), float(self.Gi[n_ch:].mean()), float(self.v[n_ch:].mean()))
         return cyc, self.v[:n_ch] * (TH_REP / 16.0 if nr["cond"] else 1.0)
 
     def step(self):
@@ -474,6 +488,8 @@ if __name__ == "__main__":
     stp = "--no-stp" not in args
     ei_slice = float(args[args.index("--ei-slice") + 1]) if "--ei-slice" in args else 0.0
     arrive = args[args.index("--arrive") + 1] if "--arrive" in args else "head"
+    inh_inh = int(args[args.index("--inh-inh") + 1]) if "--inh-inh" in args else 0
+    tc_scale = float(args[args.index("--tc-scale") + 1]) if "--tc-scale" in args else 1.0
     inh_local = ("p23" if "--inh-local-p23" in args else True) if ("--inh-local" in args or "--inh-local-p23" in args) else False
     neuron = None
     if "--neuron2" in args:                     # --neuron2 r2=2,af=0.5,tf=5,as_=0.3,ts=100,v_reset=0
@@ -483,16 +499,18 @@ if __name__ == "__main__":
             if kv:
                 k, v = kv.split("=")
                 neuron[k] = int(v) if k == "r2" else float(v)
-    print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩{'・表現の抑制の代わりを切片の抑制の体から（試し' + ('・1体あたり抑制の体の 23% から' if inh_local == 'p23' else '・全部の抑制の体から') + '）' if inh_local else ''}")
+    print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩{'・表現の抑制の代わりを切片の抑制の体から（試し' + ('・1体あたり抑制の体の 23% から' if inh_local == 'p23' else '・全部の抑制の体から') + '）' if inh_local else ''}{f'・抑制の体どうし {inh_inh}本（試し）' if inh_inh else ''}{f'・切片の外の代わりの重さ × {tc_scale}（0.35 に掛ける）' if tc_scale != 1.0 else ''}")
     if neuron is not None:
         print("素子の型2：" + ", ".join(f"{k}={v}" for k, v in dict(NEURON2, **neuron).items()) + f"・届き方 {arrive}")
-    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local)
+    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local, inh_inh=inh_inh, tc_scale=tc_scale)
     skip = min(500, n_step // 4)
     st = stats(cyc_all, n_ch, skip)
     print(f"（始めの {skip}歩を除く）表現の駆動の平均 ÷ 閾値（最後の周）：中央 {np.median(dr[skip:]):.2f}")
     if s.gs is not None:
         g = s.gs[skip:]
         print(f"型3 表現（歩の終わり）：Ge 平均 {g[:, 0].mean():.2f}・Gi 平均 {g[:, 1].mean():.2f}（漏れの倍）・膜 平均 {g[:, 2].mean():.1f}mV（閾値 16mV）")
+        print(f"型3 抑制の体（歩の終わり）：Ge 平均 {g[:, 3].mean():.2f}・Gi 平均 {g[:, 4].mean():.2f}・膜 平均 {g[:, 5].mean():.1f}mV（閾値 20.9mV）"
+              f"・v∞ ＝ 74Ge÷(1＋Ge＋Gi) {np.mean(74 * g[:, 3] / (1 + g[:, 3] + g[:, 4])):.1f}mV")
     for nm, r in st.items():
         print(nm + "：" + "・".join(f"{k} {v:.3f}" if isinstance(v, float) else f"{k} {v:.2f}" for k, v in r.items()))
     rr_ = st["抑制の体"]["率Hz"] / max(1e-9, st["表現"]["率Hz"])
