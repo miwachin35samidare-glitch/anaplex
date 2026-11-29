@@ -62,8 +62,8 @@ def kernel_of(cyc_all, n_ch, skip, rng, max_units=60):
     return np.nanmedian(np.array(ks), 0) if ks else np.full(4, np.nan)
 
 
-def evaluate(tc, ii, ei, n_step, seed=0):
-    s, cyc_all, dr = BS.run(n_step, n_ch=318, n_ext=661, mode="net", ext_hz=3.3, stp=True, seed=seed, ei_slice=ei,
+def evaluate(tc, ii, ei, n_step, seed=0, n_ch=318, n_ext=661):
+    s, cyc_all, dr = BS.run(n_step, n_ch=n_ch, n_ext=n_ext, mode="net", ext_hz=3.3, stp=True, seed=seed, ei_slice=ei,
                             neuron={"cond": 1, "r2": 1}, arrive="cycle", inh_local="p23", inh_inh=ii, tc_scale=tc)
     skip = min(300, n_step // 4)
     st = BS.stats(cyc_all, s.n_ch, skip)
@@ -72,6 +72,8 @@ def evaluate(tc, ii, ei, n_step, seed=0):
          "lt10": r.get("間隔<10.7ms", float("nan")), "cv": r.get("CV", float("nan")), "lt3": r.get("間隔<3.4ms", float("nan"))}
     m["loss"] = sum(dist(m[k], *TARGET[k]) ** 2 for k in TARGET if np.isfinite(m[k]))
     m["kern"] = kernel_of(cyc_all, s.n_ch, skip, np.random.default_rng(seed))
+    m["n_inh"] = s.n_inh
+    m["ei_used"] = float(np.mean(s.ei_used)) if getattr(s, "ei_used", None) else 0.0
     return m
 
 

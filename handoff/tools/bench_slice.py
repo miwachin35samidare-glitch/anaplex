@@ -129,9 +129,10 @@ class Slice:
             cand = is_inh_r & ~e_inh & is_delay & exc_row
             for r in range(2 * n_ch, 2 * n_ch + a.n_inh):
                 idx = torch.nonzero(cand & (recv == r)).squeeze(1)
-                assert len(idx) >= k_ei, (len(idx), k_ei)
-                pick = idx[torch.randperm(len(idx), generator=g)[:k_ei]]
-                src[pick] = a.ch.n_cells + torch.randperm(n_ch, generator=g)[:k_ei]
+                kk = min(k_ei, len(idx))                 # 大きい切片では「切片 180」の中の時間細胞の辺が足りない ⇒ ある分だけ（⚠️ 割合は下がる）
+                pick = idx[torch.randperm(len(idx), generator=g)[:kk]]
+                src[pick] = a.ch.n_cells + torch.randperm(n_ch, generator=g)[:kk]
+                self.ei_used = getattr(self, "ei_used", []) + [kk]
         amp = torch.where(e_inh, torch.full_like(w, 4.0), torch.full_like(w, C_EXC)) * w
         keep &= amp != 0
         self.k_idx = torch.nonzero(keep).squeeze(1)                  # 元の辺の番号（短期の増減の状態を引く）
