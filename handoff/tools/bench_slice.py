@@ -316,6 +316,22 @@ class Slice:
             #   ⟲ 11-30 03:3x〜09:0x はこれを掛けずに人の近い対の強さで足していた
             is_ext = (src_d >= col + n_ch) & (src_d < col + n_ch + n_ext)
             amp_d = torch.where(is_ext, amp_d * TC_W_DIST, amp_d)
+            #   --ext-indep（試しだけ・測るため）：切片の外を「人の数の、別々に撃つ送り手」で置く ⇒ 1組を重さで盛る形（1発が ×11.5 の塊）をやめる
+            #   受け手ごとに K ＝ 人の数 − 切片の中の組（表現 7,644・抑制の体 470）の送り手を、外の率の分布（--ext-ln）から引き、周ごとにポアソンで届ける
+            #   ⚠️ 見えない入力（10-16）にあたる形。網には入れない。続け撃ちが塊から来るかを分けるためだけ
+            self.indep = None
+            if "--ext-indep" in sys.argv:
+                amp_d = torch.where(is_ext, torch.zeros_like(amp_d), amp_d)
+                m_, sg = (float(x) for x in sys.argv[sys.argv.index("--ext-ln") + 1].split(","))
+                n_in_ = torch.bincount(rr_d[~ei_d & ~is_ext], minlength=n_ch + ni).float()
+                K = torch.cat([7644.0 - n_in_[:n_ch], 470.0 - n_in_[n_ch:]]).clamp(min=0).long()
+                gi = torch.Generator(); gi.manual_seed(seed + 4242)
+                lam = torch.zeros(n_ch + ni)
+                for r_ in range(n_ch + ni):
+                    hz = torch.exp(math.log(m_) - sg * sg / 2 + sg * torch.randn(int(K[r_]), generator=gi)).clamp(max=200.0)
+                    lam[r_] = hz.sum() * (DT / RECUR) / 1000.0
+                self.indep = (lam, ln_w(200000, gi) * TC_W_DIST, inh_w(200000, gi) * TC_W_DIST, gi)
+                self.indep_info = (float(K[:n_ch].float().mean()), float(lam[:n_ch].mean()), float(K[n_ch:].float().mean()))
             o = torch.argsort(src_d, stable=True)
             self.src, self.rr, self.amp, self.e_inh = src_d[o], rr_d[o], amp_d[o], ei_d[o]
             self.k_idx = torch.arange(len(self.src))
@@ -372,6 +388,14 @@ class Slice:
         for c in range(R):
             self.pc += 1
             dex = exc_c[c] + self.pend_e
+            if getattr(self, "indep", None) is not None:
+                lam, pr_, pi_, gi = self.indep
+                nev = torch.poisson(lam, generator=gi)
+                mx = int(nev.max())
+                if mx > 0:
+                    idx = torch.randint(0, pr_.numel(), (self.n_r, mx), generator=gi)
+                    wr = torch.where(torch.arange(self.n_r).unsqueeze(1) < n_ch, pr_[idx], pi_[idx])
+                    dex = dex + (wr * (torch.arange(mx).unsqueeze(0) < nev.unsqueeze(1))).sum(1)
             self.ih_ring[self.pc % R] = ihn_c[c] + self.pend_i
             self.pend_e = torch.zeros(self.n_r); self.pend_i = torch.zeros(self.n_r)
             if nr["cond"]:
