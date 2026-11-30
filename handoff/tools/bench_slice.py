@@ -330,7 +330,8 @@ class Slice:
                 for r_ in range(n_ch + ni):
                     hz = torch.exp(math.log(m_) - sg * sg / 2 + sg * torch.randn(int(K[r_]), generator=gi)).clamp(max=200.0)
                     lam[r_] = hz.sum() * (DT / RECUR) / 1000.0
-                self.indep = (lam, ln_w(200000, gi) * TC_W_DIST, inh_w(200000, gi) * TC_W_DIST, gi)
+                inh_k = 1.0 if "--inh-nodist" in sys.argv else TC_W_DIST   # --inh-nodist：抑制の体の外の入力に 0.35 を掛けない（速い抑制の細胞は樹状突起が短い。0.35 を抑制の体に当てたのは【C】§26）
+                self.indep = (lam, ln_w(200000, gi) * TC_W_DIST, inh_w(200000, gi) * inh_k, gi)
                 self.indep_info = (float(K[:n_ch].float().mean()), float(lam[:n_ch].mean()), float(K[n_ch:].float().mean()))
             o = torch.argsort(src_d, stable=True)
             self.src, self.rr, self.amp, self.e_inh = src_d[o], rr_d[o], amp_d[o], ei_d[o]
