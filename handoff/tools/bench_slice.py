@@ -205,6 +205,11 @@ class Slice:
                 th_r, th_i = (float(x) for x in sys.argv[sys.argv.index("--th") + 1].split(",")) if "--th" in sys.argv else (16.0, 20.9)
                 self.th = torch.cat([torch.full((n_ch,), th_r), torch.full((a.n_inh,), th_i)])
                 self.erev = torch.full((self.n_r,), E_REV_MV)
+                # --reset-frac r,i（試しだけ）：撃ったあとの膜の戻り先を、閾値から「静止 → 閾値 の距離 × 割合」だけ下に
+                #   【ヒト】錐体 L2/3：速い谷は閾値の 11.4mV 下 ＝ 距離の 0.35（0.29〜0.42、Berg 2021 の 283体）
+                #   【ヒト】PVALB：速い谷は閾値の 23.4mV 下 ＝ 距離の 0.76（0.64〜0.89、Lee・Dalley 2023 の急性 117体）
+                #   網・試し台の今：静止（0）へ戻す ＝ 距離の 1.0
+                self.vres_frac = tuple(float(x) for x in sys.argv[sys.argv.index("--reset-frac") + 1].split(",")) if "--reset-frac" in sys.argv else None
                 # --hetero（試しだけ）：表現の体ごとに 静止 → 閾値・入力抵抗・膜時定数 を人の細胞の組で（Berg 2021 の人の L2/3 錐体 283体、
                 #   data/human_L23_berg2021_dist_rin_tau.csv。3つは同じ細胞の組のまま引く ⇒ 細胞の中の結びつきも人のまま）
                 #   平均で割った比を掛ける：閾値 16mV × 比・シナプスのコンダクタンス（漏れの倍）× 入力抵抗の比・τ × τ の比
@@ -266,6 +271,10 @@ class Slice:
         #   切片の中の体は撃った周の次の周から届く（1歩に1回・次の歩の頭にもう一度は届けない）。ext は前の歩のくじを周ごとに
         #   ⚠️ p_ext（遠くの領野から1体へ繋がる割合）は人の値が無い ⇒ 振る。1.0 は「届く送り手を全部使う」上限
         self.kern = True if "--kernel" in sys.argv else None
+        self.vres = None
+        if getattr(self, "vres_frac", None) is not None:
+            fr_r, fr_i = self.vres_frac
+            self.vres = self.th * (1.0 - torch.cat([torch.full((n_ch,), fr_r), torch.full((self.n_r - n_ch,), fr_i)]))
         self.rate_ema = torch.full((n_ch + a.n_inh,), 3.3)
         self.density = density
         if isinstance(density, tuple):
@@ -422,7 +431,7 @@ class Slice:
                 kk = torch.where(self.rate_ema >= 5.0, kf, ks)
                 kk[n_ch:] = 1.0
                 f = f & (torch.rand(self.n_r, generator=self.gen) < kk)
-            self.v = torch.where(f, torch.full_like(self.v, nr["v_reset"]), self.v)
+            self.v = torch.where(f, self.vres if self.vres is not None else torch.full_like(self.v, nr["v_reset"]), self.v)
             self.a_f = self.a_f * self.df + nr["af"] * f.float()
             self.a_s = self.a_s * self.ds + nr["as_"] * f.float()
             self.lf = torch.where(f, torch.full_like(self.lf, self.pc), self.lf)
