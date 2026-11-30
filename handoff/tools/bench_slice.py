@@ -263,11 +263,16 @@ class Slice:
                 mi = torch.where(rr_d < n_ch, torch.full_like(amp_d, m_ri), torch.full_like(amp_d, m_ii))
             if me == "auto":
                 #   興奮の量の合計も人の数に：表現 ← 興奮 7,644本【ヒト】・抑制の体 ← 興奮 1,560本（H01 1,270〜1,850 の中ほど）を、ある組に割る
+                #   ⟲ 11-30 09:0x は抑制の体を 1,560（シナプスの数）にしていた。組みの数は 380〜560（組み表_版116 §33、H01 ÷ 接触 3.3）⇒ 中ほど 470
                 n_e = torch.bincount(rr_d[~ei_d], minlength=n_ch + ni).float()
-                m_er, m_ei = 7644.0 / float(n_e[:n_ch].mean()), 1560.0 / float(n_e[n_ch:].mean())
+                m_er, m_ei = 7644.0 / float(n_e[:n_ch].mean()), 470.0 / float(n_e[n_ch:].mean())
                 self._dens_mult = (f"auto（表現 ← 興奮 ×{m_er:.2f}・抑制の体 ← 興奮 ×{m_ei:.2f}）", self._dens_mult[1])
                 me = torch.where(rr_d < n_ch, torch.full_like(amp_d, m_er), torch.full_like(amp_d, m_ei))
             amp_d = torch.where(ei_d, amp_d * mi, amp_d * me)
+            #   切片の外（ext の行）の組は散らばった入力の効き 0.35（TC_W_DIST、組み表_版116 §20・網の時間細胞と同じ。抑制の体にも同じ値【C】§26）
+            #   ⟲ 11-30 03:3x〜09:0x はこれを掛けずに人の近い対の強さで足していた
+            is_ext = (src_d >= col + n_ch) & (src_d < col + n_ch + n_ext)
+            amp_d = torch.where(is_ext, amp_d * TC_W_DIST, amp_d)
             o = torch.argsort(src_d, stable=True)
             self.src, self.rr, self.amp, self.e_inh = src_d[o], rr_d[o], amp_d[o], ei_d[o]
             self.k_idx = torch.arange(len(self.src))
