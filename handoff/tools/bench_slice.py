@@ -80,13 +80,14 @@ def inh_w(n, gen):
 
 class Slice:
     def __init__(self, n_ch, n_ext, mode="net", ext_hz=3.3, stp=True, seed=0, n_partner=9100, ei_slice=0.0, neuron=None,
-                 arrive="head", inh_local=False, inh_inh=0, tc_scale=1.0, density=None):
+                 arrive="head", inh_local=False, inh_inh=0, tc_scale=1.0, density=None, n_inh=None):
         self.mode, self.ext_p = mode, ext_hz * DT / 1000.0
         g = torch.Generator(); g.manual_seed(seed + 7)
         self.gen = g
         rr_k = int(round(0.158 * (n_ch - 1)))
         stp_path = os.path.join(TREE, "synapse_model_human.json") if stp else None
-        a = T.Area(n_ch, prior=None, n_ext=n_ext, n_partner=n_partner, inh_frac=0.16, stp_path=stp_path,
+        inh_frac = 0.16 if n_inh is None else n_inh / (n_ch + n_inh)          # --dens-inh N（試し）：切片の抑制の体の数
+        a = T.Area(n_ch, prior=None, n_ext=n_ext, n_partner=n_partner, inh_frac=inh_frac, stp_path=stp_path,
                    spont_hz=0.0, dev=DEV, seed=seed, fire_th=TH_REP, contacts_exc=C_EXC,
                    inh_n_exc=T.INH_N_EXC, inh_slice=0.23, rr_k=rr_k, rr_seed=seed + 113000,
                    rr_w=lambda n_, g_: ln_w(n_, g_))
@@ -254,6 +255,18 @@ class Slice:
             src_d, rr_d, amp_d, ei_d = torch.cat(S).long(), torch.cat(R_).long(), torch.cat(W).float(), torch.cat(I_)
             #   --dens-mult me,mi（試し）：1組の重さに掛ける（人の数との差を重さで盛る形。表現・抑制の体とも同じ倍）
             me, mi = getattr(self, "_dens_mult", (1.0, 1.0))
+            if mi == "auto":
+                #   抑制の量の合計を人の数に：表現 ← 抑制 1,456本【ヒト】・抑制の体 ← 抑制 420本（H01 344〜501 の中ほど）を、切片の抑制の体の 23% の組に割る
+                k_ = 0.23 * ni
+                m_ri, m_ii = 1456.0 / k_, 420.0 / k_
+                self._dens_mult = (me, f"auto（表現 ← 抑制 ×{m_ri:.1f}・抑制の体どうし ×{m_ii:.1f}）")
+                mi = torch.where(rr_d < n_ch, torch.full_like(amp_d, m_ri), torch.full_like(amp_d, m_ii))
+            if me == "auto":
+                #   興奮の量の合計も人の数に：表現 ← 興奮 7,644本【ヒト】・抑制の体 ← 興奮 1,560本（H01 1,270〜1,850 の中ほど）を、ある組に割る
+                n_e = torch.bincount(rr_d[~ei_d], minlength=n_ch + ni).float()
+                m_er, m_ei = 7644.0 / float(n_e[:n_ch].mean()), 1560.0 / float(n_e[n_ch:].mean())
+                self._dens_mult = (f"auto（表現 ← 興奮 ×{m_er:.2f}・抑制の体 ← 興奮 ×{m_ei:.2f}）", self._dens_mult[1])
+                me = torch.where(rr_d < n_ch, torch.full_like(amp_d, m_er), torch.full_like(amp_d, m_ei))
             amp_d = torch.where(ei_d, amp_d * mi, amp_d * me)
             o = torch.argsort(src_d, stable=True)
             self.src, self.rr, self.amp, self.e_inh = src_d[o], rr_d[o], amp_d[o], ei_d[o]
@@ -544,7 +557,9 @@ if __name__ == "__main__":
     tc_scale = float(args[args.index("--tc-scale") + 1]) if "--tc-scale" in args else 1.0
     density = float(args[args.index("--density") + 1]) if "--density" in args else None
     if density is not None and "--dens-mult" in args:
-        density = (density, tuple(float(x) for x in args[args.index("--dens-mult") + 1].split(",")))
+        me_, mi_ = args[args.index("--dens-mult") + 1].split(",")
+        density = (density, (me_ if me_ == "auto" else float(me_), mi_ if mi_ == "auto" else float(mi_)))
+    n_inh = int(args[args.index("--dens-inh") + 1]) if "--dens-inh" in args else None
     inh_local = ("p23" if "--inh-local-p23" in args else True) if ("--inh-local" in args or "--inh-local-p23" in args) else False
     neuron = None
     if "--neuron2" in args:                     # --neuron2 r2=2,af=0.5,tf=5,as_=0.3,ts=100,v_reset=0
@@ -557,7 +572,7 @@ if __name__ == "__main__":
     print(f"切片 {name}（表現 {n_ch}・ext {n_ext}）型 {mode}・ext {ext_hz}Hz・短期の増減 {'あり' if stp else 'なし'}・抑制の体 ← 切片の錐体 {ei_slice}・{n_step}歩{'・表現の抑制の代わりを切片の抑制の体から（試し' + ('・1体あたり抑制の体の 23% から' if inh_local == 'p23' else '・全部の抑制の体から') + '）' if inh_local else ''}{f'・抑制の体どうし {inh_inh}本（試し）' if inh_inh else ''}{f'・切片の外の代わりの重さ × {tc_scale}（0.35 に掛ける）' if tc_scale != 1.0 else ''}")
     if neuron is not None:
         print("素子の型2：" + ", ".join(f"{k}={v}" for k, v in dict(NEURON2, **neuron).items()) + f"・届き方 {arrive}")
-    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local, inh_inh=inh_inh, tc_scale=tc_scale, density=density)
+    s, cyc_all, dr = run(n_step, n_ch=n_ch, n_ext=n_ext, mode=mode, ext_hz=ext_hz, stp=stp, seed=seed, ei_slice=ei_slice, neuron=neuron, arrive=arrive, inh_local=inh_local, inh_inh=inh_inh, tc_scale=tc_scale, density=density, n_inh=n_inh)
     skip = min(500, n_step // 4)
     if getattr(s, "dens_info", None):
         d_ = s.dens_info
