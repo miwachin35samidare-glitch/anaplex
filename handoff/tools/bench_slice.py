@@ -84,6 +84,16 @@ class Slice:
     def __init__(self, n_ch, n_ext, mode="net", ext_hz=3.3, stp=True, seed=0, n_partner=9100, ei_slice=0.0, neuron=None,
                  arrive="head", inh_local=False, inh_inh=0, tc_scale=1.0, density=None, n_inh=None):
         self.mode, self.ext_p = mode, ext_hz * DT / 1000.0
+        # --ext-ln 平均Hz,σ（試しだけ）：ext の行（ほかの領野の表現）を行ごとに違う率で撃たせる。率は対数正規（平均・σ）、行ごとに固定
+        #   【ヒト】記録された体は 中央 0.9〜1.9Hz・1Hz 未満 25〜54%・平均 2.1〜3.3Hz（Kyzar 2024、組み表_版116 §19）⇒ σ 1.15（平均 ÷ 中央 ≒ 1.9）
+        #   代謝からの平均 約0.16Hz・1Hz を大きく越えにくい（Lennie 2003【ヒト・計算】）⇒ 平均を振る
+        self.ext_pv = None
+        if "--ext-ln" in sys.argv:
+            m_, sg = (float(x) for x in sys.argv[sys.argv.index("--ext-ln") + 1].split(","))
+            g0 = torch.Generator(); g0.manual_seed(seed + 991)
+            hz = torch.exp(math.log(m_) - sg * sg / 2 + sg * torch.randn(n_ext, generator=g0)).clamp(max=200.0)
+            self.ext_hz_rows = hz
+            self.ext_pv = (hz * DT / 1000.0).clamp(max=1.0)
         g = torch.Generator(); g.manual_seed(seed + 7)
         self.gen = g
         rr_k = int(round(0.158 * (n_ch - 1)))
@@ -266,10 +276,16 @@ class Slice:
             if me == "auto":
                 #   興奮の量の合計も人の数に：表現 ← 興奮 7,644本【ヒト】・抑制の体 ← 興奮 1,560本（H01 1,270〜1,850 の中ほど）を、ある組に割る
                 #   ⟲ 11-30 09:0x は抑制の体を 1,560（シナプスの数）にしていた。組みの数は 380〜560（組み表_版116 §33、H01 ÷ 接触 3.3）⇒ 中ほど 470
-                n_e = torch.bincount(rr_d[~ei_d], minlength=n_ch + ni).float()
-                m_er, m_ei = 7644.0 / float(n_e[:n_ch].mean()), 470.0 / float(n_e[n_ch:].mean())
-                self._dens_mult = (f"auto（表現 ← 興奮 ×{m_er:.2f}・抑制の体 ← 興奮 ×{m_ei:.2f}）", self._dens_mult[1])
-                me = torch.where(rr_d < n_ch, torch.full_like(amp_d, m_er), torch.full_like(amp_d, m_ei))
+                #   ⟲ 11-30 10:5x まで：切片の中の組（表現どうし 15.8%・表現 → 抑制の体 23%）にも同じ倍を掛けていた ⇒ 切片の1体が 10倍の束で届く形
+                #   直した形：倍は切片の外の組（ext の行）だけ。人の数 − 切片の中の組 を ext の組に割る
+                is_ext_ = (src_d >= col + n_ch) & (src_d < col + n_ch + n_ext)
+                n_in = torch.bincount(rr_d[~ei_d & ~is_ext_], minlength=n_ch + ni).float()
+                n_ex = torch.bincount(rr_d[~ei_d & is_ext_], minlength=n_ch + ni).float()
+                m_er = (7644.0 - float(n_in[:n_ch].mean())) / float(n_ex[:n_ch].mean())
+                m_ei = (470.0 - float(n_in[n_ch:].mean())) / float(n_ex[n_ch:].mean())
+                self._dens_mult = (f"auto（切片の外の組だけ：表現 ← 興奮 ×{m_er:.2f}・抑制の体 ← 興奮 ×{m_ei:.2f}）", self._dens_mult[1])
+                me = torch.where(is_ext_, torch.where(rr_d < n_ch, torch.full_like(amp_d, m_er), torch.full_like(amp_d, m_ei)),
+                                 torch.ones_like(amp_d))
             amp_d = torch.where(ei_d, amp_d * mi, amp_d * me)
             #   切片の外（ext の行）の組は散らばった入力の効き 0.35（TC_W_DIST、組み表_版116 §20・網の時間細胞と同じ。抑制の体にも同じ値【C】§26）
             #   ⟲ 11-30 03:3x〜09:0x はこれを掛けずに人の近い対の強さで足していた
@@ -367,7 +383,7 @@ class Slice:
                         self.pend_i.index_add_(0, self.rr[idx], torch.where(ii, am, torch.zeros_like(am)))
         any_ = first >= 0
         rep_any, inh_any = any_[:n_ch], any_[n_ch:]
-        ext = (torch.rand(self.n_ext, generator=self.gen) < self.ext_p).float()
+        ext = (torch.rand(self.n_ext, generator=self.gen) < (self.ext_p if self.ext_pv is None else self.ext_pv)).float()
         src_now = torch.cat([rep_any.float(), ext, inh_any.float()])
         self.prev_cyc = torch.cat([first[:n_ch].clamp(min=0), torch.randint(0, R, (self.n_ext,), generator=self.gen),
                                    first[n_ch:].clamp(min=0)])
@@ -597,4 +613,14 @@ if __name__ == "__main__":
     print(f"抑制の体 ÷ 表現 の率：{rr_:.2f}")
     print("人（組織の中・作るのに使っていない）：皮質 3ms 未満 0.3〜0.8%・10.7ms 未満 2.1〜5.7%・21.3ms 未満 5.2〜13.1%（Kyzar 2024）"
           "／ 10ms 未満 17〜25%（Ison 2011、定義が違う）／ 揃い RS 9%・FS 13%【ヒト】／ 抑制 ÷ 錐体 1.4〜2.5倍")
-    np.savez_compressed(f"bench_slice_{mode}_ei{ei_slice:g}_hz{ext_hz:g}{'_n2' if neuron is not None else ''}{'_cyc' if arrive == 'cycle' else ''}.npz", cyc=np.packbits(cyc_all, axis=-1), n_ch=n_ch, dr=dr)
+    tag = os.environ.get("BENCH_TAG", "")
+    if True:
+        c_ = cyc_all[skip:]
+        hz_cell = c_.sum(axis=(0, 1)) / (c_.shape[0] * DT / 1000.0)
+        r_ = hz_cell[:n_ch]
+        print(f"表現の体ごとの率：平均 {r_.mean():.2f}・中央 {np.median(r_):.2f}Hz・1Hz 未満 {np.mean(r_ < 1):.0%}・"
+              f"0.1Hz 未満 {np.mean(r_ < 0.1):.0%}・90% {np.percentile(r_, 90):.1f}Hz（人 中央 0.9〜1.9・1Hz 未満 25〜54%・平均 2.1〜3.3、Kyzar 2024）")
+        if getattr(s, "ext_hz_rows", None) is not None:
+            e_ = s.ext_hz_rows.numpy()
+            print(f"ext の行の率（置いた値）：平均 {e_.mean():.2f}・中央 {np.median(e_):.2f}Hz・1Hz 未満 {np.mean(e_ < 1):.0%}")
+    np.savez_compressed(f"bench_slice_{tag}{mode}_ei{ei_slice:g}_hz{ext_hz:g}{'_n2' if neuron is not None else ''}{'_cyc' if arrive == 'cycle' else ''}.npz", cyc=np.packbits(cyc_all, axis=-1), n_ch=n_ch, dr=dr)
