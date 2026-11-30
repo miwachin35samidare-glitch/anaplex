@@ -198,6 +198,20 @@ class Slice:
                 self.Ge = torch.zeros(self.n_r); self.Gi = torch.zeros(self.n_r)
                 self.th = torch.cat([torch.full((n_ch,), 16.0), torch.full((a.n_inh,), 20.9)])
                 self.erev = torch.full((self.n_r,), E_REV_MV)
+                # --hetero（試しだけ）：表現の体ごとに 静止 → 閾値・入力抵抗・膜時定数 を人の細胞の組で（Berg 2021 の人の L2/3 錐体 283体、
+                #   data/human_L23_berg2021_dist_rin_tau.csv。3つは同じ細胞の組のまま引く ⇒ 細胞の中の結びつきも人のまま）
+                #   平均で割った比を掛ける：閾値 16mV × 比・シナプスのコンダクタンス（漏れの倍）× 入力抵抗の比・τ × τ の比
+                #   ⚠️ Berg の液は Ca 2mM・Mg 2mM・伝達を止めた液。使うのは体どうしのばらつき（比）だけ
+                self.gs = torch.ones(self.n_r)
+                if "--hetero" in sys.argv:
+                    import csv
+                    rows_ = list(csv.DictReader(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "human_L23_berg2021_dist_rin_tau.csv"))))
+                    D_ = torch.tensor([float(r["dist_mv"]) for r in rows_]); Rn = torch.tensor([float(r["rin_mohm"]) for r in rows_]); Tu = torch.tensor([float(r["tau_s"]) for r in rows_])
+                    gh = torch.Generator(); gh.manual_seed(seed + 77)
+                    pick = torch.randint(0, len(rows_), (n_ch,), generator=gh)
+                    self.th[:n_ch] = 16.0 * D_[pick] / D_.mean()
+                    self.gs[:n_ch] = Rn[pick] / Rn.mean()
+                    self.tau[:n_ch] = 15.0 * Tu[pick] / Tu.mean()
             self.a_f = torch.zeros(self.n_r)
             self.a_s = torch.zeros(self.n_r)
             cyc_ms = DT / RECUR      # 1.067ms（1歩の減りを今の持ち越し 0.49 にそろえる。⚠️ 周の遅れは 1.102ms × 10 ＝ 11.02ms で 1歩より 3% 長い、網のまま）
@@ -350,8 +364,8 @@ class Slice:
             self.ih_ring[self.pc % R] = ihn_c[c] + self.pend_i
             self.pend_e = torch.zeros(self.n_r); self.pend_i = torch.zeros(self.n_r)
             if nr["cond"]:
-                self.Ge = self.Ge * self.de + dex * self.conv_e
-                self.Gi = self.Gi * self.di + self.ih_ring[self.pc % R]
+                self.Ge = self.Ge * self.de + dex * self.conv_e * self.gs
+                self.Gi = self.Gi * self.di + self.ih_ring[self.pc % R] * self.gs
                 gt = 1.0 + self.Ge + self.Gi
                 vinf = E_REV_MV * self.Ge / gt
                 self.v = vinf + (self.v - vinf) * torch.exp(-self.cyc_ms * gt / self.tau)
