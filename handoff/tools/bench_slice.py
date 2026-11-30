@@ -200,7 +200,10 @@ class Slice:
                 self.de = torch.cat([torch.full((n_ch,), math.exp(-cyc_ / self.nr["tse"])), torch.full((a.n_inh,), math.exp(-cyc_ / self.nr["tsei"]))])
                 self.di = torch.cat([torch.full((n_ch,), math.exp(-cyc_ / self.nr["tsi"])), torch.full((a.n_inh,), math.exp(-cyc_ / self.nr["tsii"]))])
                 self.Ge = torch.zeros(self.n_r); self.Gi = torch.zeros(self.n_r)
-                self.th = torch.cat([torch.full((n_ch,), 16.0), torch.full((a.n_inh,), 20.9)])
+                # --th r,i（試しだけ）：表現・抑制の体の閾値 mV。同じ測り方の人の値：基電流 × 入力抵抗 錐体 L2/3 13.3（Berg 2021、283体）・
+                #   PVALB 10.4（Lee・Dalley 2023、急性の切片 117体）。電位の差なら 32.4・30.1。網は 16（出どころ不明）・20.9（Wilbers 2023 の電位の差）
+                th_r, th_i = (float(x) for x in sys.argv[sys.argv.index("--th") + 1].split(",")) if "--th" in sys.argv else (16.0, 20.9)
+                self.th = torch.cat([torch.full((n_ch,), th_r), torch.full((a.n_inh,), th_i)])
                 self.erev = torch.full((self.n_r,), E_REV_MV)
                 # --hetero（試しだけ）：表現の体ごとに 静止 → 閾値・入力抵抗・膜時定数 を人の細胞の組で（Berg 2021 の人の L2/3 錐体 283体、
                 #   data/human_L23_berg2021_dist_rin_tau.csv。3つは同じ細胞の組のまま引く ⇒ 細胞の中の結びつきも人のまま）
