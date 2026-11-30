@@ -224,6 +224,8 @@ class Slice:
                     if "--hetero-irv" in sys.argv:   # 閾値を体ごとに 基電流 × 入力抵抗（受動の足し算で閾値に届く電位、人の値そのもの・中央 13.3mV）
                         IR = torch.tensor([float(r["rheo_x_rin_mv"]) for r in rows_])
                         self.th[:n_ch] = IR[pick]
+                    elif "--hetero-th" in sys.argv:   # --hetero-th：閾値の基を --th の値に（人の同じ測り方 13.3mV × 体ごとの比）。無ければ前のまま 16mV × 比
+                        self.th[:n_ch] = th_r * D_[pick] / D_.mean()
                     else:
                         self.th[:n_ch] = 16.0 * D_[pick] / D_.mean()
                     if "--hetero-nog" not in sys.argv:   # --hetero-nog：シナプスの大きさは体ごとに掛けない（1組の重さの幅に受け手のばらつきが入っている見込み）
@@ -282,7 +284,8 @@ class Slice:
         self.baked = None
         if "--baked" in sys.argv:
             z = np.load(sys.argv[sys.argv.index("--baked") + 1])
-            self.baked = {k: torch.from_numpy(z[k]).float() for k in z.files if k != "taus_in" and k != "taus_own"}
+            self.baked = {k: torch.from_numpy(z[k]).float() for k in z.files if k not in ("taus_in", "taus_own", "use_cell")}
+            self.bk_cell = bool(z["use_cell"]) if "use_cell" in z.files else False
             self.bk_din = torch.exp(-T.SYN_DELAY_MS / torch.from_numpy(z["taus_in"]).float())
             self.bk_down = torch.exp(-T.SYN_DELAY_MS / torch.from_numpy(z["taus_own"]).float())
             self.bk_te = torch.zeros(n_ch + a.n_inh, len(self.bk_din)); self.bk_ti = torch.zeros_like(self.bk_te)
@@ -439,6 +442,8 @@ class Slice:
                 self.bk_te = self.bk_te * self.bk_din + dex.unsqueeze(1)
                 self.bk_ti = self.bk_ti * self.bk_din + ih_now.unsqueeze(1)
                 x = torch.cat([self.bk_te, self.bk_ti, self.bk_to], 1)
+                if self.bk_cell:          # 体ごとの性質（閾値・シナプスの倍・τ）を入れる形【C】
+                    x = torch.cat([x, torch.stack([self.th, self.gs, self.tau]).t()], 1)
                 pr = torch.empty(self.n_r)
                 for nm, sl in (("E", slice(0, n_ch)), ("I", slice(n_ch, None))):
                     xx = (x[sl] - bk[nm + "_mu"]) / bk[nm + "_sd"]
@@ -578,11 +583,12 @@ def run(n_step, **kw):
             gs.append(s.last_g)
         if (t + 1) % 200 == 0:
             print(f"  {t + 1}歩 {time.time() - t0:.0f}秒", flush=True)
-    s.gs = np.array(gs) if gs else None
+    s.glog = np.array(gs) if gs else None
     if getattr(s, "rec_io", None):
         pth = sys.argv[sys.argv.index("--rec-io") + 1]
         np.savez_compressed(pth, dex=np.stack([r[0] for r in s.rec_io]), ih=np.stack([r[1] for r in s.rec_io]),
-                            f=np.packbits(np.stack([r[2] for r in s.rec_io]), axis=-1), n_ch=s.n_ch, n_r=s.n_r)
+                            f=np.packbits(np.stack([r[2] for r in s.rec_io]), axis=-1), n_ch=s.n_ch, n_r=s.n_r,
+                            cell=torch.stack([s.th, s.gs, s.tau]).t().numpy())
         print(f"録った：{pth}（周 {len(s.rec_io)}）", flush=True)
     return s, cyc_all, dr
 
@@ -708,8 +714,8 @@ if __name__ == "__main__":
         print(f"密度の形 p_ext {s.density}・重さの倍 {getattr(s, '_dens_mult', (1.0, 1.0))}：表現の相手 興奮 {d_[0]:.0f}・抑制 {d_[1]:.0f} ／ 抑制の体の相手 興奮 {d_[2]:.0f}・抑制 {d_[3]:.0f}（人の錐体 興奮 7,644・抑制 1,456）")
     st = stats(cyc_all, n_ch, skip)
     print(f"（始めの {skip}歩を除く）表現の駆動の平均 ÷ 閾値（最後の周）：中央 {np.median(dr[skip:]):.2f}")
-    if s.gs is not None:
-        g = s.gs[skip:]
+    if s.glog is not None:
+        g = s.glog[skip:]
         print(f"型3 表現（歩の終わり）：Ge 平均 {g[:, 0].mean():.2f}・Gi 平均 {g[:, 1].mean():.2f}（漏れの倍）・膜 平均 {g[:, 2].mean():.1f}mV（閾値 16mV）")
         print(f"型3 抑制の体（歩の終わり）：Ge 平均 {g[:, 3].mean():.2f}・Gi 平均 {g[:, 4].mean():.2f}・膜 平均 {g[:, 5].mean():.1f}mV（閾値 20.9mV）"
               f"・v∞ ＝ 74Ge÷(1＋Ge＋Gi) {np.mean(74 * g[:, 3] / (1 + g[:, 3] + g[:, 4])):.1f}mV")

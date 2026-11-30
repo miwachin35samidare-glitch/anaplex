@@ -6,7 +6,7 @@
   出す  ：この周に撃つ見込み（交差エントロピー）。形 20 → 32 → 1・tanh（いまの素子 8 → 32 → 1 と同じ1層）
   型ごと（表現 E・抑制の体 I）に1つずつ。分けは時間の前 70% で焼き、後ろ 30% で当たりを見る
 ⚠️ 膜の式（型3）は焼く的にだけ使う（50 §11）。入力の跡の τ・形の大きさは【C】
-使い方：python3 bake_slice_test.py 出力.npz 録り1.npz [録り2.npz …]（入力の強さの違う回を混ぜる）
+使い方：python3 bake_slice_test.py 出力.npz 録り1.npz [録り2.npz …] [--cell]（入力の強さの違う回を混ぜる・--cell 体ごとの性質も入れる）
 """
 import sys, math
 import numpy as np
@@ -87,11 +87,13 @@ if __name__ == "__main__":
     if sys.argv[1] == "selftest":
         selftest(); sys.exit()
     # 録った列を幾つでも（入力の強さの違う回を混ぜて焼く）：python3 bake_slice_test.py 出力.npz 録り1.npz 録り2.npz …
-    outp, recs = sys.argv[1], sys.argv[2:]
+    use_cell = "--cell" in sys.argv          # --cell：体ごとの性質（閾値・シナプスの倍・τ）を網に入れる【C】
+    argv = [a for a in sys.argv if a != "--cell"]
+    outp, recs = argv[1], argv[2:]
     if outp.startswith("rec_io"):                         # 前の形（録り 出力）も受ける
-        outp, recs = sys.argv[2], [sys.argv[1]]
+        outp, recs = argv[2], [argv[1]]
     skip = 2500                                         # 始めの 250歩を除く（bench_slice の skip と同じ）
-    out = {"taus_in": TAUS_IN, "taus_own": TAUS_OWN}
+    out = {"taus_in": TAUS_IN, "taus_own": TAUS_OWN, "use_cell": np.array(use_cell)}
     for nm in ("E", "I"):
         Xa, Ya, Xb, Yb = [], [], [], []
         for rp in recs:
@@ -100,11 +102,12 @@ if __name__ == "__main__":
             sl = slice(0, n_ch) if nm == "E" else slice(n_ch, n_r)
             f = np.unpackbits(z["f"], axis=-1)[:, :n_r].astype(np.float32)[skip:, sl]
             X = feats(z["dex"].astype(np.float32)[skip:, sl], z["ih"].astype(np.float32)[skip:, sl], f)
+            if use_cell:
+                c_ = z["cell"][sl].astype(np.float32)
+                X = np.concatenate([X, np.broadcast_to(c_[None], (X.shape[0],) + c_.shape)], 2)
             cut = int(len(f) * 0.7)
             Xa.append(X[:cut]); Ya.append(f[:cut]); Xb.append(X[cut:]); Yb.append(f[cut:])
-        X = np.concatenate([np.concatenate(Xa, 1), np.concatenate(Xb, 1)], 0) if len(recs) == 1 else None
-        if X is None:      # 回ごとに体の並びが同じなので、体の向きに並べる（時間の前 70% ／ 後ろ 30% は保つ）
-            X = np.concatenate([np.concatenate(Xa, 1), np.concatenate(Xb, 1)], 0)
+        X = np.concatenate([np.concatenate(Xa, 1), np.concatenate(Xb, 1)], 0)   # 回を体の向きに並べる（時間の前 70% ／ 後ろ 30% は保つ）
         Y = np.concatenate([np.concatenate(Ya, 1), np.concatenate(Yb, 1)], 0)
         out.update(bake(X, Y, Xa[0].shape[0], nm))
     np.savez(outp, **out)
