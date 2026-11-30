@@ -276,6 +276,17 @@ class Slice:
             fr_r, fr_i = self.vres_frac
             self.vres = self.th * (1.0 - torch.cat([torch.full((n_ch,), fr_r), torch.full((self.n_r - n_ch,), fr_i)]))
         self.rate_ema = torch.full((n_ch + a.n_inh,), 3.3)
+        # --rec-io PATH（試しだけ、型3・cycle）：周ごとに 届いた興奮・届いた抑制・撃ったか を録る（焼けるかの試し、bake_slice_test.py）
+        # --baked PATH（試しだけ）：撃つかを、焼いた小さな網（届いた入力の跡 ＋ 自分の跡 → 撃つ見込み）のくじで決める。膜の式は撃つかに使わない
+        self.rec_io = [] if "--rec-io" in sys.argv else None
+        self.baked = None
+        if "--baked" in sys.argv:
+            z = np.load(sys.argv[sys.argv.index("--baked") + 1])
+            self.baked = {k: torch.from_numpy(z[k]).float() for k in z.files if k != "taus_in" and k != "taus_own"}
+            self.bk_din = torch.exp(-T.SYN_DELAY_MS / torch.from_numpy(z["taus_in"]).float())
+            self.bk_down = torch.exp(-T.SYN_DELAY_MS / torch.from_numpy(z["taus_own"]).float())
+            self.bk_te = torch.zeros(n_ch + a.n_inh, len(self.bk_din)); self.bk_ti = torch.zeros_like(self.bk_te)
+            self.bk_to = torch.zeros(n_ch + a.n_inh, len(self.bk_down))
         self.density = density
         if isinstance(density, tuple):
             density, self._dens_mult = density[0], density[1]
@@ -422,6 +433,21 @@ class Slice:
                 self.v = self.v * torch.exp(-self.cyc_ms * (1.0 + g_i) / self.tau) + dex * (1.0 - self.v / self.erev)
             th_eff = self.th * (1.0 + self.a_f + self.a_s)
             f = (self.v > th_eff) & ((self.pc - self.lf) >= nr["r2"])
+            ih_now = self.ih_ring[self.pc % R]
+            if self.baked is not None:
+                bk = self.baked
+                self.bk_te = self.bk_te * self.bk_din + dex.unsqueeze(1)
+                self.bk_ti = self.bk_ti * self.bk_din + ih_now.unsqueeze(1)
+                x = torch.cat([self.bk_te, self.bk_ti, self.bk_to], 1)
+                pr = torch.empty(self.n_r)
+                for nm, sl in (("E", slice(0, n_ch)), ("I", slice(n_ch, None))):
+                    xx = (x[sl] - bk[nm + "_mu"]) / bk[nm + "_sd"]
+                    lg = (torch.tanh(xx @ bk[nm + "_W1"] + bk[nm + "_b1"]) @ bk[nm + "_W2"] + bk[nm + "_b2"]).squeeze(-1)
+                    pr[sl] = torch.sigmoid(lg)
+                f = torch.rand(self.n_r, generator=self.gen) < pr
+                self.bk_to = self.bk_to * self.bk_down + f.float().unsqueeze(1)
+            if self.rec_io is not None:
+                self.rec_io.append((dex.half().numpy().copy(), ih_now.half().numpy().copy(), None))
             if self.kern is not None:
                 #   --kernel：表現の体が撃ったあとの撃ちやすさの倍率【ヒト】Kyzar 2024（kyzar_glm、台帳）を、閾値を越えた周で撃つ確かさとして掛ける
                 #   体の今の率（1秒ほどの移動平均）が 5Hz 以上なら速い群の倍率、未満なら遅い群。1 より上（遅い群 10ms 以降）は 1 で止める（台帳の ⚠️）
@@ -437,6 +463,8 @@ class Slice:
             self.lf = torch.where(f, torch.full_like(self.lf, self.pc), self.lf)
             first = torch.where(f & (first < 0), torch.full_like(first, c), first)
             cyc[c] = f
+            if self.rec_io is not None:
+                d_, i_, _ = self.rec_io[-1]; self.rec_io[-1] = (d_, i_, f.numpy().copy())
             if self.inh_local:
                 self.pend_i[:n_ch] += self.M_loc @ f[n_ch:].float()
             if self.M_ii is not None:
@@ -551,6 +579,11 @@ def run(n_step, **kw):
         if (t + 1) % 200 == 0:
             print(f"  {t + 1}歩 {time.time() - t0:.0f}秒", flush=True)
     s.gs = np.array(gs) if gs else None
+    if getattr(s, "rec_io", None):
+        pth = sys.argv[sys.argv.index("--rec-io") + 1]
+        np.savez_compressed(pth, dex=np.stack([r[0] for r in s.rec_io]), ih=np.stack([r[1] for r in s.rec_io]),
+                            f=np.packbits(np.stack([r[2] for r in s.rec_io]), axis=-1), n_ch=s.n_ch, n_r=s.n_r)
+        print(f"録った：{pth}（周 {len(s.rec_io)}）", flush=True)
     return s, cyc_all, dr
 
 
