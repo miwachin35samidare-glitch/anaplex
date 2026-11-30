@@ -40,6 +40,10 @@ VD_INH = math.exp(-DT / 6.8)
 W_MED, W_MEAN = 0.46 / 1.12, 1.0
 W_LO, W_HI = 0.1 / 1.12, 6.0 / 1.12
 C_EXC = 3.3
+# 撃ったあとの撃ちやすさの倍率【ヒト】Kyzar 2024（kyzar_glm 模型 B・体ごとの中央、台帳_人の値）。速い群 皮質 5Hz 以上 163体 ／ 遅い群 5Hz 未満 637体
+KERN_MS = [0.0, 1.0, 2.0, 3.0, 5.0, 10.0, 15.0, 21.0, 1e6]
+KERN_FAST = [0.0, 0.01, 0.57, 0.69, 0.75, 0.84, 0.94, 1.0, 1.0]
+KERN_SLOW = [0.0, 0.00, 0.72, 0.90, 0.97, 1.0, 1.0, 1.0, 1.0]
 if "--w-allen" in sys.argv:          # 試しだけ：錐体 → 錐体の1組を Allen の人（1.3mM Ca・32°C、125組）平均 0.550・中央 0.382mV に（data/arkhe_synphys_amp_1130.txt）
     W_MED, W_MEAN = 0.382 / 1.12, 0.550 / 1.12
 
@@ -258,6 +262,8 @@ class Slice:
         #   抑制の体 ← 切片の表現 23%【ヒト】Allen synphys（Wilbers の幅）・ext の行 p_ext・切片の抑制の体 23%
         #   切片の中の体は撃った周の次の周から届く（1歩に1回・次の歩の頭にもう一度は届けない）。ext は前の歩のくじを周ごとに
         #   ⚠️ p_ext（遠くの領野から1体へ繋がる割合）は人の値が無い ⇒ 振る。1.0 は「届く送り手を全部使う」上限
+        self.kern = True if "--kernel" in sys.argv else None
+        self.rate_ema = torch.full((n_ch + a.n_inh,), 3.3)
         self.density = density
         if isinstance(density, tuple):
             density, self._dens_mult = density[0], density[1]
@@ -379,6 +385,15 @@ class Slice:
                 self.v = self.v * torch.exp(-self.cyc_ms * (1.0 + g_i) / self.tau) + dex * (1.0 - self.v / self.erev)
             th_eff = self.th * (1.0 + self.a_f + self.a_s)
             f = (self.v > th_eff) & ((self.pc - self.lf) >= nr["r2"])
+            if self.kern is not None:
+                #   --kernel：表現の体が撃ったあとの撃ちやすさの倍率【ヒト】Kyzar 2024（kyzar_glm、台帳）を、閾値を越えた周で撃つ確かさとして掛ける
+                #   体の今の率（1秒ほどの移動平均）が 5Hz 以上なら速い群の倍率、未満なら遅い群。1 より上（遅い群 10ms 以降）は 1 で止める（台帳の ⚠️）
+                t_ms = (self.pc - self.lf).float() * self.cyc_ms
+                kf = torch.from_numpy(np.interp(t_ms.numpy(), KERN_MS, KERN_FAST)).float()
+                ks = torch.from_numpy(np.interp(t_ms.numpy(), KERN_MS, KERN_SLOW)).float()
+                kk = torch.where(self.rate_ema >= 5.0, kf, ks)
+                kk[n_ch:] = 1.0
+                f = f & (torch.rand(self.n_r, generator=self.gen) < kk)
             self.v = torch.where(f, torch.full_like(self.v, nr["v_reset"]), self.v)
             self.a_f = self.a_f * self.df + nr["af"] * f.float()
             self.a_s = self.a_s * self.ds + nr["as_"] * f.float()
@@ -414,6 +429,8 @@ class Slice:
         if nr["cond"]:
             self.last_g = (float(self.Ge[:n_ch].mean()), float(self.Gi[:n_ch].mean()), float(self.v[:n_ch].mean()),
                            float(self.Ge[n_ch:].mean()), float(self.Gi[n_ch:].mean()), float(self.v[n_ch:].mean()))
+        if self.kern is not None:      # 体ごとの率（約1秒の移動平均、Hz）
+            self.rate_ema = self.rate_ema * (1.0 - 1.0 / 94.0) + cyc.sum(0).float() * (1000.0 / DT) / 94.0
         return cyc, self.v[:n_ch] * (TH_REP / 16.0 if nr["cond"] else 1.0)
 
     def step(self):
