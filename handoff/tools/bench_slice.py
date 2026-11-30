@@ -209,8 +209,13 @@ class Slice:
                     D_ = torch.tensor([float(r["dist_mv"]) for r in rows_]); Rn = torch.tensor([float(r["rin_mohm"]) for r in rows_]); Tu = torch.tensor([float(r["tau_s"]) for r in rows_])
                     gh = torch.Generator(); gh.manual_seed(seed + 77)
                     pick = torch.randint(0, len(rows_), (n_ch,), generator=gh)
-                    self.th[:n_ch] = 16.0 * D_[pick] / D_.mean()
-                    self.gs[:n_ch] = Rn[pick] / Rn.mean()
+                    if "--hetero-irv" in sys.argv:   # 閾値を体ごとに 基電流 × 入力抵抗（受動の足し算で閾値に届く電位、人の値そのもの・中央 13.3mV）
+                        IR = torch.tensor([float(r["rheo_x_rin_mv"]) for r in rows_])
+                        self.th[:n_ch] = IR[pick]
+                    else:
+                        self.th[:n_ch] = 16.0 * D_[pick] / D_.mean()
+                    if "--hetero-nog" not in sys.argv:   # --hetero-nog：シナプスの大きさは体ごとに掛けない（1組の重さの幅に受け手のばらつきが入っている見込み）
+                        self.gs[:n_ch] = Rn[pick] / Rn.mean()
                     self.tau[:n_ch] = 15.0 * Tu[pick] / Tu.mean()
             self.a_f = torch.zeros(self.n_r)
             self.a_s = torch.zeros(self.n_r)
