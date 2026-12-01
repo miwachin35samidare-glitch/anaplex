@@ -59,6 +59,10 @@ ap.add_argument("--rn-hz", type=float, default=16.2)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--no-learn", action="store_true", help="平行線維の学びを止める（分けるためだけ）")
 ap.add_argument("--dcn-hz", type=float, default=0.0, help="小脳核（両方）が自分で撃つ速さ Hz（0 ＝ 網のまま撃たない）。【マカク】Uematsu & Tanaka 2021・Holdefer 2005")
+ap.add_argument("--task", action="store_true", help="登上線維の学びと出口の中身の試し：橋核を半分ずつ A／B の塊で上げ、A のあいだだけ赤核を上げる（誤り）")
+ap.add_argument("--block", type=int, default=47, help="--task の塊の歩数（47 ≒ 0.5秒）")
+ap.add_argument("--pn-lo", type=float, default=8.0)
+ap.add_argument("--rn-err", type=float, default=40.0)
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 torch.set_grad_enabled(False)
@@ -90,10 +94,10 @@ def pick(ns, nt, k):
 
 
 class Line:
-    def __init__(self, name, src, tgt, n_tgt, w, gain, inh=False):
+    def __init__(self, name, src, tgt, n_tgt, w, gain, inh=False, stp=True):
         self.name, self.src, self.tgt, self.n_tgt, self.w, self.gain, self.inh = name, src, tgt, n_tgt, w, gain, inh
         z = torch.zeros(len(src), dtype=torch.bool)
-        self.stp = None if inh else T.STP(len(src), z, z, STP_PATH, "cpu", g)
+        self.stp = None if (inh or not stp) else T.STP(len(src), z, z, STP_PATH, "cpu", g)
         self.t = 0
 
     def drive(self, fired_src):
@@ -125,7 +129,8 @@ L = []
 # 苔状線維 → 顆粒（4本）
 s, t = pick(N["橋核"], N["顆粒"], K_MF)
 w = ln_cv(len(s), TH / 3.5, 0.24) if A.mode == "mammal" else ln_w(len(s))
-L.append(Line("苔状線維", s, t, N["顆粒"], w, gain(False)))
+# mammal：短期の減りを外す（【ネコ・生体】2発目の戻りの時定数 約8ms < 1歩 10.67ms、Jörntell & Ekerot 2006。網は皮質の人の ex→ex の表）
+L.append(Line("苔状線維", s, t, N["顆粒"], w, gain(False), stp=(A.mode != "mammal")))
 # 顆粒 → ゴルジ（64本、【C】）
 s, t = pick(N["顆粒"], N["ゴルジ"], K_NUC)
 L.append(Line("顆粒→ゴルジ", s, t, N["ゴルジ"], ln_w(len(s)), 1.0 if x1 else X_NEW))
@@ -186,6 +191,7 @@ w_pf0 = PF.w.sum().item()
 n_ltd = n_ltp = 0
 p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
 dcn_trace = []
+tk = {}
 
 print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}{f' ＋ 小脳核 自分で {A.dcn_hz}Hz' if A.dcn_hz else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
 t0 = time.time()
@@ -214,8 +220,24 @@ for step in range(A.steps):
         PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float())
         if step >= A.skip:
             n_ltd += int(ltd.sum()); n_ltp += int(ltp.sum())
-    for nm in SRC:
-        new[nm] = (torch.rand(N[nm], generator=g) < p_src[nm]).float()
+    if A.task:
+        blk = (step // A.block) % 2                    # 0 ＝ A（誤りあり）・1 ＝ B
+        h = N["橋核"] // 2
+        rate = torch.full((N["橋核"],), A.pn_lo)
+        if blk == 0: rate[:h] = A.pn_hz
+        else: rate[h:] = A.pn_hz
+        new["橋核"] = (torch.rand(N["橋核"], generator=g) < rate * DT / 1000.0).float()
+        rn = A.rn_err if blk == 0 else A.rn_hz
+        new["赤核"] = (torch.rand(N["赤核"], generator=g) < rn * DT / 1000.0).float()
+        if step >= A.skip:
+            ph = 0 if (step - A.skip) < (A.steps - A.skip) // 4 else (1 if (step - A.skip) >= 3 * (A.steps - A.skip) // 4 else -1)
+            if ph >= 0:
+                for nm in ("プルキンエ", "小脳核", "下オリーブ", "顆粒"):
+                    tk[(ph, blk, nm)] = tk.get((ph, blk, nm), 0.0) + float(fired[nm].mean())
+                tk[(ph, blk, "n")] = tk.get((ph, blk, "n"), 0.0) + 1
+    else:
+        for nm in SRC:
+            new[nm] = (torch.rand(N[nm], generator=g) < p_src[nm]).float()
     fired = new
     if step >= A.skip:
         for nm in CELLS + SRC:
@@ -231,3 +253,8 @@ for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
 print(f"  平行線維の重さの和 {PF.w.sum().item() / max(w_pf0, 1e-9):.3f} 倍（初め比）・弱まり {n_ltd:,} 組・強まり {n_ltp:,} 組")
+if A.task:
+    print("  --task（初め 1/4 → 終わり 1/4、Hz）：A ＝ 誤りあり（赤核 %.0fHz）・B ＝ なし" % A.rn_err)
+    for nm in ("顆粒", "プルキンエ", "小脳核", "下オリーブ"):
+        r = {(ph, b): tk.get((ph, b, nm), 0.0) / max(tk.get((ph, b, "n"), 0.0), 1.0) * 1000.0 / DT for ph in (0, 1) for b in (0, 1)}
+        print(f"    {nm:6s} A {r[(0,0)]:6.2f} → {r[(1,0)]:6.2f}   B {r[(0,1)]:6.2f} → {r[(1,1)]:6.2f}   A−B {r[(0,0)]-r[(0,1)]:+6.2f} → {r[(1,0)]-r[(1,1)]:+6.2f}")
