@@ -1,0 +1,220 @@
+"""小脳の切片の試し台（段2。網は使わない。学びは平行線維の登上線維の学びだけ）
+
+網（版116c）の小脳の作りを、網と同じ式で小脳だけ取り出して回す。下オリーブ 43Hz の元を分け、
+線ごとの1本の強さを置き直したとき・切片の大きさ K を変えたときに、物差しが保たれるかを見る（30 §4・10 §10b）。
+
+素子の式（網のまま。torch_group2 の _drive_core・_out_core と同じ形を1歩で）
+  駆動 ＝ 持ち越し ＋ (Σ 下からの線の重さ × 放出 × 入口の盛り ＋ i0) ÷ (1 ＋ 抑制)
+  駆動 ＞ 閾値 14.3 で撃つ（1歩に1回まで）。撃たなかったら 持ち越し ＝ exp(−10.67 ÷ τ) × 駆動、撃ったら 0
+  τ：プルキンエ 40ms（核と同じ）・ほか 15ms ／ i0 はプルキンエだけ（42.4Hz で閾値に届く形、網の PC_VINF）
+  放出：網と同じ人の ex→ex の表（torch_area.STP）。抑制の線 1本 ＝ W_INH_BU（0.02648）を分母へ
+⚠️ 網と違う所（試し台の近似【C】）
+  - 入力：橋核（苔状線維）・赤核は 網の測った率（wave111c：橋核 16.0Hz・赤核 16.2Hz）のくじ。皮質 → 橋核・小脳核 → 赤核 の輪は入れない
+  - ゴルジ：網では顆粒の領野の中の抑制の行。ここは 顆粒 64体から受けて越えたら撃ち、顆粒の体ごとに切片のゴルジ 64体まで W_INH_BU
+  - 平行線維の学び以外の学び・恒常性・刈り込みは入れない
+  - VLp・CM・赤核へ出る先は数えるだけ（小脳核の率）
+
+形（--mode）
+  now    ：網のまま（盛り 7.14 を小脳の全部の下からの線に。重さは皮質の 1本 _ln_w）
+  x1     ：版105 の決めを小脳にも（人の本数・64本の道は盛りなし：苔状線維 4本・橋核 → 小脳核 64・赤核 → 下オリーブ 64・
+           下オリーブ → 小脳核 64・平行線維 は盛り 1。8本の道 顆粒 → 分子層 は 7.14 のまま。登上線維は 1本で越える 2 × 閾値）
+  mammal ：x1 ＋ 哺乳類の1本（【み】12-01 12:35、10 §10b・30 §4）
+           苔状線維 → 顆粒 1本 ＝ 閾値 ÷ 3.5（【ネコ】Jörntell & Ekerot 2006：4本のうち 3.51 本そろって撃つ。CV 0.24）
+           平行線維 → プルキンエ：応える線 15%（【ラット】Isope & Barbour 2002：最大 85% が応えない）・1本 ＝ 閾値 ÷ 150（同：平均の1本 約150本で −70mV から閾値。CV 0.85）
+           赤核 → 下オリーブ 1本 ＝ --w-io（mV。【マウス】Garden 2017：数本で 約1〜1.5mV ⇒ 1本はそれ以下。ノブ）
+
+使い方：python3 bench_cb.py [--mode now|x1|mammal] [--k 32] [--steps 3000] [--w-io 1.0] [--pn-hz 16.0] [--rn-hz 16.2] [--seed 0]
+"""
+import sys, os, math, argparse, time
+import torch
+
+TREE = os.environ.get("ANAPLEX_TREE", os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, TREE)
+import torch_area as T   # noqa: E402
+
+DT = 10.67
+TH = 16.0 / 1.12
+X_NEW = 16.0 / 1.12 / 2.0
+W_INH_BU = T.W_INH * 4.0
+K_NUC, K_NEW, K_MF = 64, 8, 4
+P_PF = 0.145
+PC_HZ = (80 * 46.5 + 76 * 40.2 + 32 * 38.0) / 188.0
+TAU_NUC, TAU_X = 40.0, 15.0
+PF_WIN = 12
+LN_LTD, LN_LTP = math.log(0.80) / 50.0, math.log(1.05) / 50.0
+W_MED, W_MEAN, W_LO, W_HI = 0.46 / 1.12, 1.0, 0.1 / 1.12, 6.0 / 1.12
+RATIO = {"顆粒": 2991.0, "ゴルジ": 1.5, "分子層": 50.1, "小脳核": 1.0 / 17.4, "下オリーブ": 1.0 / 22.3}
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--mode", default="now", choices=("now", "x1", "mammal"))
+ap.add_argument("--k", type=int, default=32)
+ap.add_argument("--steps", type=int, default=3000)
+ap.add_argument("--skip", type=int, default=500)
+ap.add_argument("--w-io", type=float, default=1.0, help="mammal：赤核 → 下オリーブ 1本の mV")
+ap.add_argument("--pn-hz", type=float, default=16.0)
+ap.add_argument("--rn-hz", type=float, default=16.2)
+ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--no-learn", action="store_true", help="平行線維の学びを止める（分けるためだけ）")
+A = ap.parse_args()
+torch.set_grad_enabled(False)
+g = torch.Generator().manual_seed(A.seed)
+STP_PATH = os.path.join(TREE, "synapse_model_human.json")
+
+
+def ln_w(n, med=W_MED, mean=W_MEAN, lo=W_LO, hi=W_HI):
+    sig = math.sqrt(2.0 * math.log(mean / med))
+    w = torch.exp(math.log(med) + sig * torch.randn(n, generator=g))
+    for _ in range(64):
+        bad = (w < lo) | (w > hi)
+        if not bad.any():
+            break
+        w[bad] = torch.exp(math.log(med) + sig * torch.randn(int(bad.sum()), generator=g))
+    return w.clamp(lo, hi)
+
+
+def ln_cv(n, mean, cv):
+    s2 = math.log(1 + cv * cv)
+    return torch.exp(math.log(mean) - s2 / 2 + math.sqrt(s2) * torch.randn(n, generator=g))
+
+
+def pick(ns, nt, k):
+    """受け手1体は送り手の別々の k 体（切片にそれより少なければ全部）"""
+    k = min(k, ns)
+    src = torch.stack([torch.randperm(ns, generator=g)[:k] for _ in range(nt)]).reshape(-1)
+    return src, torch.arange(nt).repeat_interleave(k)
+
+
+class Line:
+    def __init__(self, name, src, tgt, n_tgt, w, gain, inh=False):
+        self.name, self.src, self.tgt, self.n_tgt, self.w, self.gain, self.inh = name, src, tgt, n_tgt, w, gain, inh
+        z = torch.zeros(len(src), dtype=torch.bool)
+        self.stp = None if inh else T.STP(len(src), z, z, STP_PATH, "cpu", g)
+        self.t = 0
+
+    def drive(self, fired_src):
+        out = torch.zeros(self.n_tgt)
+        e = torch.nonzero(fired_src[self.src] > 0).squeeze(1)
+        if len(e):
+            a = self.w[e] if self.stp is None else self.w[e] * self.stp.release_at(e, self.t)
+            out.index_add_(0, self.tgt[e], a)
+        self.t += 1
+        return out * self.gain
+
+
+K = A.k
+N = {"プルキンエ": K, "顆粒": int(round(K * RATIO["顆粒"])), "ゴルジ": max(1, int(round(K * RATIO["ゴルジ"]))),
+     "分子層": int(round(K * RATIO["分子層"])), "下オリーブ": max(1, int(round(K * RATIO["下オリーブ"])))}
+n_dcn = max(2, int(round(K * RATIO["小脳核"])))
+N["小脳核の抑制"] = max(1, int(round(n_dcn * 0.5)))
+N["小脳核"] = n_dcn - N["小脳核の抑制"]
+N["橋核"] = max(1, int(round(N["顆粒"] * 23.085e6 / 101.0e9)))
+N["赤核"] = 64
+CELLS = ("顆粒", "ゴルジ", "分子層", "プルキンエ", "小脳核", "小脳核の抑制", "下オリーブ")
+SRC = ("橋核", "赤核")
+
+xg_all = X_NEW                      # now：小脳の全部の領野の入口の盛り
+x1 = A.mode in ("x1", "mammal")
+gain = lambda path8: X_NEW if (not x1 or path8) else 1.0   # x1：8本の道だけ盛る
+
+L = []
+# 苔状線維 → 顆粒（4本）
+s, t = pick(N["橋核"], N["顆粒"], K_MF)
+w = ln_cv(len(s), TH / 3.5, 0.24) if A.mode == "mammal" else ln_w(len(s))
+L.append(Line("苔状線維", s, t, N["顆粒"], w, gain(False)))
+# 顆粒 → ゴルジ（64本、【C】）
+s, t = pick(N["顆粒"], N["ゴルジ"], K_NUC)
+L.append(Line("顆粒→ゴルジ", s, t, N["ゴルジ"], ln_w(len(s)), 1.0 if x1 else X_NEW))
+# 顆粒 → 分子層（8本の道）
+s, t = pick(N["顆粒"], N["分子層"], K_NEW)
+L.append(Line("顆粒→分子層", s, t, N["分子層"], ln_w(len(s)), gain(True)))
+# 平行線維 → プルキンエ（確率 P_PF。mammal は 15% だけ応える）
+gm = torch.rand((N["プルキンエ"], N["顆粒"]), generator=g) < P_PF
+t_pf, s_pf = torch.nonzero(gm, as_tuple=True)
+if A.mode == "mammal":
+    w = ln_cv(len(s_pf), TH / 150.0, 0.85) * (torch.rand(len(s_pf), generator=g) < 0.15).float()
+else:
+    w = ln_w(len(s_pf))
+PF = Line("平行線維", s_pf, t_pf, N["プルキンエ"], w, gain(False))
+L.append(PF)
+# 登上線維（プルキンエ1体に1本）。網：CF_W ＝ 2 × 閾値 ÷ 7.14（盛り込みで 2 × 閾値）
+s, t = pick(N["下オリーブ"], N["プルキンエ"], 1)
+CF = Line("登上線維", s, t, N["プルキンエ"], torch.full((len(s),), 2.0 * TH / X_NEW * (X_NEW if x1 else 1.0)), gain(False))
+L.append(CF)
+# 苔状線維の側枝 → 小脳核・小脳核の抑制（64）
+for nm in ("小脳核", "小脳核の抑制"):
+    s, t = pick(N["橋核"], N[nm], K_NUC)
+    L.append(Line(f"橋核→{nm}", s, t, N[nm], ln_w(len(s)), gain(False)))
+    s, t = pick(N["下オリーブ"], N[nm], K_NUC)
+    L.append(Line(f"下オリーブ→{nm}", s, t, N[nm], ln_w(len(s)), gain(False)))
+# 赤核 → 下オリーブ（64）
+s, t = pick(N["赤核"], N["下オリーブ"], K_NUC)
+w = ln_cv(len(s), A.w_io / 1.12, 0.5) if A.mode == "mammal" else ln_w(len(s))
+L.append(Line("赤核→下オリーブ", s, t, N["下オリーブ"], w, gain(False)))
+# 抑制の線（W_INH_BU を分母へ）
+for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核"), "プルキンエ→小脳核の抑制": ("プルキンエ", "小脳核の抑制"),
+                   "分子層→プルキンエ": ("分子層", "プルキンエ"), "小脳核の抑制→下オリーブ": ("小脳核の抑制", "下オリーブ"),
+                   "ゴルジ→顆粒": ("ゴルジ", "顆粒")}.items():
+    s, t = pick(N[a], N[b], K_NUC)
+    L.append(Line(nm, s, t, N[b], torch.full((len(s),), W_INH_BU), 1.0, inh=True))
+SRC_OF = {ln.name: ln.name.split("→")[0] for ln in L}
+SRC_OF.update({"苔状線維": "橋核", "平行線維": "顆粒", "登上線維": "下オリーブ"})
+TGT_OF = {ln.name: (ln.name.split("→")[1] if "→" in ln.name else None) for ln in L}
+TGT_OF.update({"苔状線維": "顆粒", "平行線維": "プルキンエ", "登上線維": "プルキンエ"})
+
+dec = {nm: math.exp(-DT / (TAU_NUC if nm == "プルキンエ" else TAU_X)) for nm in CELLS}
+vinf = 1.0 / (1.0 - math.exp(-(1000.0 / PC_HZ) / TAU_NUC))
+i0 = {nm: 0.0 for nm in CELLS}
+i0["プルキンエ"] = vinf * TH * (1.0 - dec["プルキンエ"])
+carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
+fired = {nm: torch.zeros(N[nm]) for nm in CELLS + SRC}
+cnt = {nm: 0.0 for nm in CELLS + SRC}
+gr_age = torch.full((N["顆粒"],), 10 ** 6, dtype=torch.long)
+cf_age = torch.full((N["プルキンエ"],), 10 ** 6, dtype=torch.long)
+w_pf0 = PF.w.sum().item()
+n_ltd = n_ltp = 0
+p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
+dcn_trace = []
+
+print(f"形 {A.mode}  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
+t0 = time.time()
+for step in range(A.steps):
+    X = {nm: torch.zeros(N[nm]) for nm in CELLS}
+    I = {nm: torch.zeros(N[nm]) for nm in CELLS}
+    for ln in L:                                     # 1歩前の発火が届く
+        v = ln.drive(fired[SRC_OF[ln.name]])
+        (I if ln.inh else X)[TGT_OF[ln.name]] += v
+    new = {}
+    for nm in CELLS:
+        d = carry[nm] + (X[nm] + i0[nm]) / (1.0 + I[nm])
+        f = (d > TH).float()
+        carry[nm] = torch.where(f > 0, torch.zeros_like(d), dec[nm] * d)
+        new[nm] = f
+    if not A.no_learn:                               # 平行線維の学び（網の _pf_learn と同じ）
+        pf_now = fired["顆粒"] > 0
+        cf_now = torch.zeros(N["プルキンエ"], dtype=torch.bool)
+        cf_now[CF.tgt] = fired["下オリーブ"][CF.src] > 0
+        gr_age = torch.where(pf_now, torch.zeros_like(gr_age), gr_age + 1)
+        cf_age = torch.where(cf_now, torch.zeros_like(cf_age), cf_age + 1)
+        a = gr_age[PF.src]
+        ltd = cf_now[PF.tgt] & (a >= 1) & (a <= PF_WIN)
+        ltp = pf_now[PF.src] & (cf_age[PF.tgt] > PF_WIN)
+        PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float())
+        if step >= A.skip:
+            n_ltd += int(ltd.sum()); n_ltp += int(ltp.sum())
+    for nm in SRC:
+        new[nm] = (torch.rand(N[nm], generator=g) < p_src[nm]).float()
+    fired = new
+    if step >= A.skip:
+        for nm in CELLS + SRC:
+            cnt[nm] += float(fired[nm].mean())
+        dcn_trace.append(float(fired["小脳核"].mean()))
+
+T_s = (A.steps - A.skip) * DT / 1000.0
+print(f"回した {A.steps} 歩（{time.time() - t0:.0f}秒）・数えた {T_s:.1f} 秒")
+TGT = {"顆粒": "人・霊長類なし", "プルキンエ": "【マカク】42.4", "下オリーブ": "【マカク】約1",
+       "小脳核": "【マウス】25.8", "分子層": "", "ゴルジ": "", "小脳核の抑制": ""}
+NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳核": 25.0, "小脳核の抑制": 43.0, "分子層": 13.75}
+for nm in CELLS + SRC:
+    hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
+    print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
+print(f"  平行線維の重さの和 {PF.w.sum().item() / max(w_pf0, 1e-9):.3f} 倍（初め比）・弱まり {n_ltd:,} 組・強まり {n_ltp:,} 組")
