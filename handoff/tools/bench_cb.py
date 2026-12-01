@@ -58,6 +58,7 @@ ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--no-learn", action="store_true", help="平行線維の学びを止める（分けるためだけ）")
+ap.add_argument("--dcn-hz", type=float, default=0.0, help="小脳核（両方）が自分で撃つ速さ Hz（0 ＝ 網のまま撃たない）。【マカク】Uematsu & Tanaka 2021・Holdefer 2005")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 torch.set_grad_enabled(False)
@@ -172,6 +173,10 @@ IO_F, IO_AMP = 1.8, 3.0 / 1.12                         # 【マカク】1.8Hz・
 vinf = 1.0 / (1.0 - math.exp(-(1000.0 / PC_HZ) / TAU_NUC))
 i0 = {nm: 0.0 for nm in CELLS}
 i0["プルキンエ"] = vinf * TH * (1.0 - dec["プルキンエ"])
+if A.dcn_hz > 0:     # 小脳核が自分で撃つ：プルキンエと同じ形（抑えも入力も無ければ dcn_hz で閾値に届く）
+    for nm in ("小脳核", "小脳核の抑制"):
+        vi = 1.0 / (1.0 - math.exp(-(1000.0 / A.dcn_hz) / TAU_X))
+        i0[nm] = vi * TH * (1.0 - dec[nm])
 carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
 fired = {nm: torch.zeros(N[nm]) for nm in CELLS + SRC}
 cnt = {nm: 0.0 for nm in CELLS + SRC}
@@ -182,7 +187,7 @@ n_ltd = n_ltp = 0
 p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
 dcn_trace = []
 
-print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
+print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}{f' ＋ 小脳核 自分で {A.dcn_hz}Hz' if A.dcn_hz else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
 t0 = time.time()
 for step in range(A.steps):
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
@@ -220,7 +225,7 @@ for step in range(A.steps):
 T_s = (A.steps - A.skip) * DT / 1000.0
 print(f"回した {A.steps} 歩（{time.time() - t0:.0f}秒）・数えた {T_s:.1f} 秒")
 TGT = {"顆粒": "人・霊長類なし", "プルキンエ": "【マカク】42.4", "下オリーブ": "【マカク】約1",
-       "小脳核": "【マウス】25.8", "分子層": "", "ゴルジ": "", "小脳核の抑制": ""}
+       "小脳核": "【マカク】歯状核 59.4", "分子層": "", "ゴルジ": "", "小脳核の抑制": ""}
 NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳核": 25.0, "小脳核の抑制": 43.0, "分子層": 13.75}
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
