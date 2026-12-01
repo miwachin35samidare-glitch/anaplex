@@ -13,6 +13,9 @@
   - ゴルジ：網では顆粒の領野の中の抑制の行。ここは 顆粒 64体から受けて越えたら撃ち、顆粒の体ごとに切片のゴルジ 64体まで W_INH_BU
   - 平行線維の学び以外の学び・恒常性・刈り込みは入れない
   - VLp・CM・赤核へ出る先は数えるだけ（小脳核の率）
+--io-osc：下オリーブが自分で揺れる（【み】12-01 20:40「2は入れていい」、10 §10b）【マカク】Turecek 2016 の切片
+  閾値の下の揺れ 1.8Hz・大きさ（山から谷）6.0mV ⇒ 膜に ±3.0mV の正弦を足して閾値と比べる（持ち越しには入れない）。膜の時定数 10.0ms（マカク）
+  体ごとの位相：⚠️ 隣どうし電気で繋がり揃う（同）⇒ 切片の下オリーブは同じ位相【C】（1体なら意味なし）
 
 形（--mode）
   now    ：網のまま（盛り 7.14 を小脳の全部の下からの線に。重さは皮質の 1本 _ln_w）
@@ -55,6 +58,7 @@ ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
 ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--no-learn", action="store_true", help="平行線維の学びを止める（分けるためだけ）")
+ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 torch.set_grad_enabled(False)
 g = torch.Generator().manual_seed(A.seed)
@@ -162,6 +166,9 @@ TGT_OF = {ln.name: (ln.name.split("→")[1] if "→" in ln.name else None) for l
 TGT_OF.update({"苔状線維": "顆粒", "平行線維": "プルキンエ", "登上線維": "プルキンエ"})
 
 dec = {nm: math.exp(-DT / (TAU_NUC if nm == "プルキンエ" else TAU_X)) for nm in CELLS}
+if A.io_osc:
+    dec["下オリーブ"] = math.exp(-DT / 10.0)          # 【マカク】膜の時定数 10.0 ± 0.7ms（Turecek 2016）
+IO_F, IO_AMP = 1.8, 3.0 / 1.12                         # 【マカク】1.8Hz・山から谷 6.0mV の半分（1.12mV ＝ 1）
 vinf = 1.0 / (1.0 - math.exp(-(1000.0 / PC_HZ) / TAU_NUC))
 i0 = {nm: 0.0 for nm in CELLS}
 i0["プルキンエ"] = vinf * TH * (1.0 - dec["プルキンエ"])
@@ -175,7 +182,7 @@ n_ltd = n_ltp = 0
 p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
 dcn_trace = []
 
-print(f"形 {A.mode}  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
+print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
 t0 = time.time()
 for step in range(A.steps):
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
@@ -186,7 +193,8 @@ for step in range(A.steps):
     new = {}
     for nm in CELLS:
         d = carry[nm] + (X[nm] + i0[nm]) / (1.0 + I[nm])
-        f = (d > TH).float()
+        osc = IO_AMP * math.sin(2 * math.pi * IO_F * step * DT / 1000.0) if (A.io_osc and nm == "下オリーブ") else 0.0
+        f = (d + osc > TH).float()
         carry[nm] = torch.where(f > 0, torch.zeros_like(d), dec[nm] * d)
         new[nm] = f
     if not A.no_learn:                               # 平行線維の学び（網の _pf_learn と同じ）
