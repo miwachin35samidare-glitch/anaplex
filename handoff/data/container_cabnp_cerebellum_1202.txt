@@ -1,0 +1,26 @@
+① 小脳の点 17853
+  Frontoparietal          27.9%
+  Dorsal-attention        15.5%
+  Default                 14.7%
+  Somatomotor             14.1%
+  Cingulo-Opercular       13.1%
+  Visual2                  5.2%
+  Visual1                  4.1%
+  Posterior-Multimodal     3.5%
+  Language                 1.9%
+  Auditory                 0.0%
+② 網の領野 → Glasser の区画 → 人の網（左・右）。区画の当てはめは組み表_版103 の【C】
+  聴覚：A1 左 Auditory・右 Auditory
+  連合：LBelt 左 Auditory・右 Auditory ／ MBelt 左 Auditory・右 Auditory ／ PBelt 左 Auditory・右 Auditory
+  高次：A4 左 Auditory・右 Auditory ／ A5 左 Language・右 Language
+  運動：4 左 Somatomotor・右 Somatomotor
+  補足：6mp 左 Somatomotor・右 Somatomotor
+  前補足：6ma 左 Cingulo-Opercular・右 Cingulo-Opercular ／ SCEF 左 Cingulo-Opercular・右 Cingulo-Opercular
+  44：44 左 Language・右 Frontoparietal
+  45：45 左 Language・右 Language
+  STS1：STSda 左 Language・右 Default ／ STSdp 左 Language・右 Language
+  STS2：STSva 左 Default・右 Default ／ STSvp 左 Default・右 Default
+  中側頭回の後ろ：TE1p 左 Frontoparietal・右 Frontoparietal
+  TPJ：PSL 左 Language・右 Cingulo-Opercular ／ STV 左 Language・右 Posterior-Multimodal ／ TPOJ1 左 Language・右 Language
+  視覚：V1 左 Visual1・右 Visual1
+  （参考）話す運動の近く：55b 左 Language・右 Language ／ 6v 左 Somatomotor・右 Somatomotor ／ 6r 左 Cingulo-Opercular・右 Cingulo-Opercular
