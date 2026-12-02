@@ -24,3 +24,7 @@
   TPJ：PSL 左 Language・右 Cingulo-Opercular ／ STV 左 Language・右 Posterior-Multimodal ／ TPOJ1 左 Language・右 Language
   視覚：V1 左 Visual1・右 Visual1
   （参考）話す運動の近く：55b 左 Language・右 Language ／ 6v 左 Somatomotor・右 Somatomotor ／ 6r 左 Cingulo-Opercular・右 Cingulo-Opercular
+③ 前頭前野・眼窩前頭・前帯状 → Glasser の区画 → 人の網（左・右）。区画の当てはめは 10 §16 を Glasser へ【C】
+  前頭前野：46 左 Cingulo-Opercular・右 Cingulo-Opercular ／ 9-46d 左 Cingulo-Opercular・右 Cingulo-Opercular ／ a9-46v 左 Frontoparietal・右 Frontoparietal ／ p9-46v 左 Frontoparietal・右 Frontoparietal ／ 10pp 左 Default・右 Default ／ a10p 左 Frontoparietal・右 Frontoparietal ／ p10p 左 Frontoparietal・右 Frontoparietal ／ 10d 左 Default・右 Default ／ 9a 左 Default・右 Default ／ 9m 左 Default・右 Default ／ 9p 左 Default・右 Default
+  眼窩前頭：11l 左 Frontoparietal・右 Frontoparietal ／ 13l 左 Frontoparietal・右 Frontoparietal ／ OFC 左 Default・右 Frontoparietal ／ pOFC 左 Orbito-Affective・右 Orbito-Affective ／ 47m 左 Default・右 Default ／ 47s 左 Default・右 Default ／ 10v 左 Default・右 Default ／ 10r 左 Default・右 Default
+  前帯状：25 左 Default・右 Default ／ a24 左 Default・右 Default ／ p24 左 Cingulo-Opercular・右 Cingulo-Opercular ／ s32 左 Default・右 Default ／ p32 左 Default・右 Default ／ 33pr 左 Cingulo-Opercular・右 Frontoparietal
