@@ -79,6 +79,7 @@ ap.add_argument("--golgi-ahp-mv", type=float, default=0.0, help="ゴルジが撃
 ap.add_argument("--golgi-ahp-tau", type=float, default=75.0, help="過分極の戻りの時定数 ms（【ラット】撃つ見込みが半分に戻るのに 52 ± 29ms ⇒ 52/ln2 ≒ 75【計算・粗い】）")
 ap.add_argument("--golgi-tau", type=float, default=0.0, help="ゴルジの膜の時定数 ms（0 ＝ 網の 15ms【C】）。【ラット】入力抵抗 約0.5GΩ・容量 約100pF（Dieudonné 1998）⇒ 約50【計算】")
 ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴルジ 1本 ＝ 閾値 ÷ この数（0 ＝ --grgo-rat の 閾値÷4×55/155）。【ラット】過分極の底から閾値まで 約2pC ÷ 1本 55fC ⇒ 約36（Dieudonné 1998）")
+ap.add_argument("--pf-fast-tau", type=float, default=0.0, help="平行線維の学びを 速く消える分にする時定数 秒（0 ＝ 網のまま 消えない）。【マカク】1回の学びは 2試行のうちに消える（Yang & Lisberger 2017）・1試行 約2秒以上 ⇒ 数秒")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -238,6 +239,9 @@ WIN_LO, WIN_HI = (int(x) for x in A.win.split(","))
 WIN_MASK = ((1 << (WIN_HI - WIN_LO + 1)) - 1) << WIN_LO
 cf_age = torch.full((N["プルキンエ"],), 10 ** 6, dtype=torch.long)
 w_pf0 = PF.w.sum().item()
+PF_W0 = PF.w.clone()
+pf_u = torch.zeros_like(PF.w)          # 速く消える分（重さの ln）
+PF_FD = math.exp(-DT / (A.pf_fast_tau * 1000.0)) if A.pf_fast_tau > 0 else 1.0
 n_ltd = n_ltp = 0
 p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
 dcn_trace = []
@@ -275,7 +279,11 @@ for step in range(A.steps):
         cf_age = torch.where(cf_now, torch.zeros_like(cf_age), cf_age + 1)
         ltd = cf_now[PF.tgt] & ((gr_hist[PF.src] & WIN_MASK) != 0)     # 窓の中で 1回でも届いた平行線維は 1回弱まる
         ltp = pf_now[PF.src] & (cf_age[PF.tgt] > PF_WIN)
-        PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float())
+        if A.pf_fast_tau > 0:
+            pf_u = (pf_u + LN_LTD * ltd.float() + LN_LTP * ltp.float()) * PF_FD
+            PF.w = PF_W0 * torch.exp(pf_u)
+        else:
+            PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float())
         if step >= A.skip:
             n_ltd += int(ltd.sum()); n_ltp += int(ltp.sum())
     if A.task:
