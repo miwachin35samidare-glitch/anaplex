@@ -63,8 +63,14 @@ ap.add_argument("--task", action="store_true", help="登上線維の学びと出
 ap.add_argument("--block", type=int, default=47, help="--task の塊の歩数（47 ≒ 0.5秒）")
 ap.add_argument("--pn-lo", type=float, default=8.0)
 ap.add_argument("--rn-err", type=float, default=40.0)
+ap.add_argument("--win", default="1,12", help="弱まりの窓（平行線維が登上線維の何歩前に届いたか、両端を含む）。1,12 ＝ 網（版98）／ 9,23 ＝【マカク】Medina & Lisberger 2008 の 250〜100ms 前")
+ap.add_argument("--err-at", type=int, default=-1, help="--task：A の塊の何歩目に誤りを入れるか（-1 ＝ 塊のあいだずっと、前の形）")
+ap.add_argument("--err-len", type=int, default=10, help="--task：誤りの長さ 歩（10 ≒ 100ms）")
+ap.add_argument("--ltd-x", type=float, default=1.0, help="弱まりの量の倍（1 ＝ 網 ln(0.8)/50）")
+ap.add_argument("--ltp-x", type=float, default=1.0, help="強まりの量の倍（1 ＝ 網 ln(1.05)/50）")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
+LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
 torch.set_grad_enabled(False)
 g = torch.Generator().manual_seed(A.seed)
 STP_PATH = os.path.join(TREE, "synapse_model_human.json")
@@ -185,13 +191,16 @@ if A.dcn_hz > 0:     # 小脳核が自分で撃つ：プルキンエと同じ形
 carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
 fired = {nm: torch.zeros(N[nm]) for nm in CELLS + SRC}
 cnt = {nm: 0.0 for nm in CELLS + SRC}
-gr_age = torch.full((N["顆粒"],), 10 ** 6, dtype=torch.long)
+gr_hist = torch.zeros(N["顆粒"], dtype=torch.long)   # 顆粒が撃った歩の跡（bit k ＝ k 歩前）
+WIN_LO, WIN_HI = (int(x) for x in A.win.split(","))
+WIN_MASK = ((1 << (WIN_HI - WIN_LO + 1)) - 1) << WIN_LO
 cf_age = torch.full((N["プルキンエ"],), 10 ** 6, dtype=torch.long)
 w_pf0 = PF.w.sum().item()
 n_ltd = n_ltp = 0
 p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
 dcn_trace = []
 tk = {}
+trials = []
 
 print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}{f' ＋ 小脳核 自分で {A.dcn_hz}Hz' if A.dcn_hz else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
 t0 = time.time()
@@ -212,10 +221,9 @@ for step in range(A.steps):
         pf_now = fired["顆粒"] > 0
         cf_now = torch.zeros(N["プルキンエ"], dtype=torch.bool)
         cf_now[CF.tgt] = fired["下オリーブ"][CF.src] > 0
-        gr_age = torch.where(pf_now, torch.zeros_like(gr_age), gr_age + 1)
+        gr_hist = ((gr_hist << 1) | pf_now.long()) & ((1 << 62) - 1)
         cf_age = torch.where(cf_now, torch.zeros_like(cf_age), cf_age + 1)
-        a = gr_age[PF.src]
-        ltd = cf_now[PF.tgt] & (a >= 1) & (a <= PF_WIN)
+        ltd = cf_now[PF.tgt] & ((gr_hist[PF.src] & WIN_MASK) != 0)     # 窓の中で 1回でも届いた平行線維は 1回弱まる
         ltp = pf_now[PF.src] & (cf_age[PF.tgt] > PF_WIN)
         PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float())
         if step >= A.skip:
@@ -227,14 +235,33 @@ for step in range(A.steps):
         if blk == 0: rate[:h] = A.pn_hz
         else: rate[h:] = A.pn_hz
         new["橋核"] = (torch.rand(N["橋核"], generator=g) < rate * DT / 1000.0).float()
-        rn = A.rn_err if blk == 0 else A.rn_hz
+        ib = step % A.block
+        err_on = blk == 0 and (A.err_at < 0 or A.err_at <= ib < A.err_at + A.err_len)
+        rn = A.rn_err if err_on else A.rn_hz
         new["赤核"] = (torch.rand(N["赤核"], generator=g) < rn * DT / 1000.0).float()
+        if step >= A.skip and A.err_at >= 0 and blk == 0:
+            if ib == 0:
+                trials.append([0.0, 0, 0])
+            if trials and A.err_at - WIN_HI <= ib <= A.err_at - WIN_LO:
+                trials[-1][0] += float(fired["プルキンエ"].mean()); trials[-1][1] += 1
+            if trials and A.err_at + 7 <= ib < A.err_at + 17 and float(fired["下オリーブ"].sum()) > 0:
+                trials[-1][2] = 1
         if step >= A.skip:
             ph = 0 if (step - A.skip) < (A.steps - A.skip) // 4 else (1 if (step - A.skip) >= 3 * (A.steps - A.skip) // 4 else -1)
             if ph >= 0:
                 for nm in ("プルキンエ", "小脳核", "下オリーブ", "顆粒"):
                     tk[(ph, blk, nm)] = tk.get((ph, blk, nm), 0.0) + float(fired[nm].mean())
                 tk[(ph, blk, "n")] = tk.get((ph, blk, "n"), 0.0) + 1
+                if A.err_at >= 0 and A.err_at - WIN_HI <= ib <= A.err_at - WIN_LO:   # 誤りの 窓ぶん前（弱まるはずの所）のプルキンエ
+                    tk[(ph, blk, "pre")] = tk.get((ph, blk, "pre"), 0.0) + float(fired["プルキンエ"].mean())
+                    tk[(ph, blk, "npre")] = tk.get((ph, blk, "npre"), 0.0) + 1
+                if A.err_at >= 0 and blk == 0 and A.err_at + 7 <= ib < A.err_at + 17:   # 誤りのあと 75〜175ms の複雑スパイク（Medina & Lisberger の窓）
+                    tk[(ph, "cs")] = tk.get((ph, "cs"), 0.0) + float(fired["下オリーブ"].mean())
+                if A.err_at >= 0 and blk == 1 and A.err_at + 7 <= ib < A.err_at + 17:
+                    tk[(ph, "cs0")] = tk.get((ph, "cs0"), 0.0) + float(fired["下オリーブ"].mean())
+                if ib == 0 and blk == 0:
+                    pass
+                    tk[(ph, "nA")] = tk.get((ph, "nA"), 0.0) + 1
     else:
         for nm in SRC:
             new[nm] = (torch.rand(N[nm], generator=g) < p_src[nm]).float()
@@ -258,3 +285,19 @@ if A.task:
     for nm in ("顆粒", "プルキンエ", "小脳核", "下オリーブ"):
         r = {(ph, b): tk.get((ph, b, nm), 0.0) / max(tk.get((ph, b, "n"), 0.0), 1.0) * 1000.0 / DT for ph in (0, 1) for b in (0, 1)}
         print(f"    {nm:6s} A {r[(0,0)]:6.2f} → {r[(1,0)]:6.2f}   B {r[(0,1)]:6.2f} → {r[(1,1)]:6.2f}   A−B {r[(0,0)]-r[(0,1)]:+6.2f} → {r[(1,0)]-r[(1,1)]:+6.2f}")
+    if A.err_at >= 0:
+        for ph, nm in ((0, "初め"), (1, "終わり")):
+            pre = {b: tk.get((ph, b, "pre"), 0.0) / max(tk.get((ph, b, "npre"), 0.0), 1.0) * 1000.0 / DT for b in (0, 1)}
+            nA = max(tk.get((ph, "nA"), 0.0), 1.0)
+            print(f"    {nm} 1/4：誤りの {WIN_HI}〜{WIN_LO} 歩前のプルキンエ A {pre[0]:6.2f}・B {pre[1]:6.2f}（A−B {pre[0]-pre[1]:+6.2f} Hz）"
+                  f"・複雑スパイク（誤りのあと 75〜175ms、下オリーブ1体あたり）A {tk.get((ph, 'cs'), 0.0) / nA:.2f}・B {tk.get((ph, 'cs0'), 0.0) / nA:.2f} 回／塊（【マカク】ふだん 0.1・誤り 0.2〜0.5）")
+    if A.err_at >= 0 and len(trials) > 2:
+        ss = [t[0] / max(t[1], 1) * 1000.0 / DT for t in trials if t[1] > 0]
+        cs = [t[2] for t in trials if t[1] > 0]
+        d10 = [ss[i + 1] - ss[i] for i in range(len(ss) - 1) if cs[i] == 1]
+        d00 = [ss[i + 1] - ss[i] for i in range(len(ss) - 1) if cs[i] == 0]
+        mean = lambda x: sum(x) / len(x) if x else float("nan")
+        sd = lambda x: (sum((v - mean(x)) ** 2 for v in x) / max(len(x) - 1, 1)) ** 0.5 if len(x) > 1 else float("nan")
+        print(f"    試行ごと（Medina & Lisberger の形）：A の塊 {len(ss)}・複雑スパイクあり {sum(cs)}"
+              f"／ 次の塊の誤りの前の窓のプルキンエの変わり：あり の次 {mean(d10):+.2f} ± {sd(d10):.2f} Hz（{len(d10)}）・なし の次 {mean(d00):+.2f} ± {sd(d00):.2f} Hz（{len(d00)}）"
+              f"（【マカク】あり の次 約 −12 spikes/s・なし の次 ほぼ 0）")
