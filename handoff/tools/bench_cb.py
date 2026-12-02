@@ -77,6 +77,8 @@ ap.add_argument("--gogr-n", type=int, default=64, help="ゴルジ → 顆粒 の
 ap.add_argument("--gogr-w", type=float, default=-1.0, help="ゴルジ → 顆粒 1発の分母への足し（-1 ＝ W_INH_BU）")
 ap.add_argument("--golgi-ahp-mv", type=float, default=0.0, help="ゴルジが撃ったあとの過分極の深さ mV（【ラット】約 −80mV まで、Kanichay & Silver 2008 ⇒ 25 を試す【計算・粗い】）")
 ap.add_argument("--golgi-ahp-tau", type=float, default=75.0, help="過分極の戻りの時定数 ms（【ラット】撃つ見込みが半分に戻るのに 52 ± 29ms ⇒ 52/ln2 ≒ 75【計算・粗い】）")
+ap.add_argument("--golgi-tau", type=float, default=0.0, help="ゴルジの膜の時定数 ms（0 ＝ 網の 15ms【C】）。【ラット】入力抵抗 約0.5GΩ・容量 約100pF（Dieudonné 1998）⇒ 約50【計算】")
+ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴルジ 1本 ＝ 閾値 ÷ この数（0 ＝ --grgo-rat の 閾値÷4×55/155）。【ラット】過分極の底から閾値まで 約2pC ÷ 1本 55fC ⇒ 約36（Dieudonné 1998）")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -152,7 +154,7 @@ if A.golgi_mf > 0:
     L.append(Line("橋核→ゴルジ", s, t, N["ゴルジ"], ln_cv(len(s), TH / 4.0, 0.26), 1.0))
 # 顆粒 → ゴルジ（64本、【C】）
 s, t = pick(N["顆粒"], N["ゴルジ"], A.grgo_n)
-w = ln_cv(len(s), TH / 4.0 * 55.0 / 155.0, 0.6) if A.grgo_rat else ln_w(len(s))
+w = ln_cv(len(s), (TH / A.grgo_div) if A.grgo_div > 0 else (TH / 4.0 * 55.0 / 155.0), 0.6) if (A.grgo_rat or A.grgo_div > 0) else ln_w(len(s))
 L.append(Line("顆粒→ゴルジ", s, t, N["ゴルジ"], w, 1.0 if x1 else X_NEW))
 # 顆粒 → 分子層（8本の道）
 s, t = pick(N["顆粒"], N["分子層"], K_NEW)
@@ -195,6 +197,8 @@ TGT_OF = {ln.name: (ln.name.split("→")[1] if "→" in ln.name else None) for l
 TGT_OF.update({"苔状線維": "顆粒", "平行線維": "プルキンエ", "登上線維": "プルキンエ"})
 
 dec = {nm: math.exp(-DT / (TAU_NUC if nm == "プルキンエ" else TAU_X)) for nm in CELLS}
+if A.golgi_tau > 0:
+    dec["ゴルジ"] = math.exp(-DT / A.golgi_tau)
 if A.io_osc:
     dec["下オリーブ"] = math.exp(-DT / 10.0)          # 【マカク】膜の時定数 10.0 ± 0.7ms（Turecek 2016）
 IO_F, IO_AMP = 1.8, 3.0 / 1.12                         # 【マカク】1.8Hz・山から谷 6.0mV の半分（1.12mV ＝ 1）
