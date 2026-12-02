@@ -80,6 +80,7 @@ ap.add_argument("--golgi-ahp-tau", type=float, default=75.0, help="過分極の�
 ap.add_argument("--golgi-tau", type=float, default=0.0, help="ゴルジの膜の時定数 ms（0 ＝ 網の 15ms【C】）。【ラット】入力抵抗 約0.5GΩ・容量 約100pF（Dieudonné 1998）⇒ 約50【計算】")
 ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴルジ 1本 ＝ 閾値 ÷ この数（0 ＝ --grgo-rat の 閾値÷4×55/155）。【ラット】過分極の底から閾値まで 約2pC ÷ 1本 55fC ⇒ 約36（Dieudonné 1998）")
 ap.add_argument("--pf-fast-tau", type=float, default=0.0, help="平行線維の学びを 速く消える分にする時定数 秒（0 ＝ 網のまま 消えない）。【マカク】1回の学びは 2試行のうちに消える（Yang & Lisberger 2017）・1試行 約2秒以上 ⇒ 数秒")
+ap.add_argument("--dcn-learn", action="store_true", help="苔状線維 → 小脳核の学び（【マウス】Person & Raman 2010・Pugh & Raman 2008・【ラット】Zhang & Linden 2006、10 §10b【み】12-03 07:49）")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -239,6 +240,18 @@ WIN_LO, WIN_HI = (int(x) for x in A.win.split(","))
 WIN_MASK = ((1 << (WIN_HI - WIN_LO + 1)) - 1) << WIN_LO
 cf_age = torch.full((N["プルキンエ"],), 10 ** 6, dtype=torch.long)
 w_pf0 = PF.w.sum().item()
+# 小脳核の学び：はじけ（6歩に5発以上 ≒ 80Hz 以上【C】）の1発ごとに弱まり ln(0.814)/30/15（はじけ 150ms ≒ 15発を 30回で −18.6%）。
+# 下ごしらえ pr（1発で +1・数百ms で消える ⇒ τ 200ms【C】）。小脳核が 23歩（≒250ms の過分極）以上黙ったあとの最初の1発（戻り）で
+# 強まり G × pr（G ＝ 30回で +29.9% から はじけの弱まりを引いた分 ÷ 戻りの時の pr 約2.96【計算】）
+DL = {nm: next(ln for ln in L if ln.name == f"橋核→{nm}") for nm in ("小脳核",)}
+DL_W0 = {nm: ln.w.sum().item() for nm, ln in DL.items()}
+dl_pr = {nm: torch.zeros(len(ln.w)) for nm, ln in DL.items()}
+pn_hist = torch.zeros(N["橋核"], dtype=torch.long)
+dcn_quiet = torch.zeros(N["小脳核"], dtype=torch.long)
+DL_LTD = math.log(0.814) / 30.0 / 15.0
+DL_G = (math.log(1.299) / 30.0 - math.log(0.814) / 30.0) / 2.96
+DL_PRD = math.exp(-DT / 200.0)
+n_dl_ltd = n_dl_ltp = 0
 PF_W0 = PF.w.clone()
 pf_u = torch.zeros_like(PF.w)          # 速く消える分（重さの ln）
 PF_FD = math.exp(-DT / (A.pf_fast_tau * 1000.0)) if A.pf_fast_tau > 0 else 1.0
@@ -284,6 +297,20 @@ for step in range(A.steps):
             PF.w = PF_W0 * torch.exp(pf_u)
         else:
             PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float())
+        if A.dcn_learn:
+            pn_now = fired["橋核"] > 0
+            pn_hist = ((pn_hist << 1) | pn_now.long()) & 63
+            burst = torch.tensor([bin(int(v)).count("1") >= 5 for v in pn_hist]) & pn_now
+            dq = fired["小脳核"] > 0
+            reb = dq & (dcn_quiet >= 23)
+            dcn_quiet = torch.where(dq, torch.zeros_like(dcn_quiet), dcn_quiet + 1)
+            for nm, ln in DL.items():
+                pre = pn_now[ln.src].float()
+                dl_pr[nm] = dl_pr[nm] * DL_PRD + pre
+                d = DL_LTD * burst[ln.src].float() + DL_G * dl_pr[nm] * reb[ln.tgt].float()
+                ln.w = ln.w * torch.exp(d)
+                if step >= A.skip:
+                    n_dl_ltd += int(burst[ln.src].sum()); n_dl_ltp += int(reb[ln.tgt].sum())
         if step >= A.skip:
             n_ltd += int(ltd.sum()); n_ltp += int(ltp.sum())
     if A.task:
@@ -339,6 +366,8 @@ NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
+if A.dcn_learn:
+    print(f"  苔状線維 → 小脳核の重さの和 {DL['小脳核'].w.sum().item() / DL_W0['小脳核']:.3f} 倍（初め比）・はじけの弱まり {n_dl_ltd:,} 回・戻りの強まり {n_dl_ltp:,} 回")
 print(f"  平行線維の重さの和 {PF.w.sum().item() / max(w_pf0, 1e-9):.3f} 倍（初め比）・弱まり {n_ltd:,} 組・強まり {n_ltp:,} 組")
 if A.task:
     print("  --task（初め 1/4 → 終わり 1/4、Hz）：A ＝ 誤りあり（赤核 %.0fHz）・B ＝ なし" % A.rn_err)
