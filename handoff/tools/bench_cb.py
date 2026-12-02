@@ -71,6 +71,12 @@ ap.add_argument("--ltp-x", type=float, default=1.0, help="強まりの量の倍�
 ap.add_argument("--golgi-hz", type=float, default=0.0, help="ゴルジが自分で撃つ率（入力なし）。【ラット・切片 35℃】9 ± 5Hz（Kanichay & Silver 2008）・2〜20Hz（Forti 2006）")
 ap.add_argument("--golgi-mf", type=int, default=0, help="苔状線維 → ゴルジ の本数（1体あたり）。哺乳類でも数は分かっていない【C】")
 ap.add_argument("--golgi-ahp", type=int, default=0, help="ゴルジが撃ったあと 苔状線維が効かない歩数。【ラット】約50ms（Kanichay & Silver 2008）⇒ 5")
+ap.add_argument("--grgo-n", type=int, default=64, help="顆粒 → ゴルジ の本数（ゴルジ1体あたり）。64 ＝ 前の【C】／【ラット】上る軸索の接点 約400（Cesana 2013）")
+ap.add_argument("--grgo-rat", action="store_true", help="顆粒 → ゴルジ 1本をラットの値に：電荷 55fC ÷ 苔状線維 155fC × 閾値 ÷ 4・CV 0.6（Cesana 2013）")
+ap.add_argument("--gogr-n", type=int, default=64, help="ゴルジ → 顆粒 の本数（顆粒1体あたり）。64 ＝ 前の【C】（ゴルジ 48 なら全部）／【ラット】4〜8（Jakab & Hámori 1988 からの見積もり）")
+ap.add_argument("--gogr-w", type=float, default=-1.0, help="ゴルジ → 顆粒 1発の分母への足し（-1 ＝ W_INH_BU）")
+ap.add_argument("--golgi-ahp-mv", type=float, default=0.0, help="ゴルジが撃ったあとの過分極の深さ mV（【ラット】約 −80mV まで、Kanichay & Silver 2008 ⇒ 25 を試す【計算・粗い】）")
+ap.add_argument("--golgi-ahp-tau", type=float, default=75.0, help="過分極の戻りの時定数 ms（【ラット】撃つ見込みが半分に戻るのに 52 ± 29ms ⇒ 52/ln2 ≒ 75【計算・粗い】）")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -145,8 +151,9 @@ if A.golgi_mf > 0:
     s, t = pick(N["橋核"], N["ゴルジ"], min(A.golgi_mf, N["橋核"]))
     L.append(Line("橋核→ゴルジ", s, t, N["ゴルジ"], ln_cv(len(s), TH / 4.0, 0.26), 1.0))
 # 顆粒 → ゴルジ（64本、【C】）
-s, t = pick(N["顆粒"], N["ゴルジ"], K_NUC)
-L.append(Line("顆粒→ゴルジ", s, t, N["ゴルジ"], ln_w(len(s)), 1.0 if x1 else X_NEW))
+s, t = pick(N["顆粒"], N["ゴルジ"], A.grgo_n)
+w = ln_cv(len(s), TH / 4.0 * 55.0 / 155.0, 0.6) if A.grgo_rat else ln_w(len(s))
+L.append(Line("顆粒→ゴルジ", s, t, N["ゴルジ"], w, 1.0 if x1 else X_NEW))
 # 顆粒 → 分子層（8本の道）
 s, t = pick(N["顆粒"], N["分子層"], K_NEW)
 L.append(Line("顆粒→分子層", s, t, N["分子層"], ln_w(len(s)), gain(True)))
@@ -177,8 +184,11 @@ L.append(Line("赤核→下オリーブ", s, t, N["下オリーブ"], w, gain(Fa
 for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核"), "プルキンエ→小脳核の抑制": ("プルキンエ", "小脳核の抑制"),
                    "分子層→プルキンエ": ("分子層", "プルキンエ"), "小脳核の抑制→下オリーブ": ("小脳核の抑制", "下オリーブ"),
                    "ゴルジ→顆粒": ("ゴルジ", "顆粒")}.items():
-    s, t = pick(N[a], N[b], K_NUC)
-    L.append(Line(nm, s, t, N[b], torch.full((len(s),), W_INH_BU), 1.0, inh=True))
+    k, wi = K_NUC, W_INH_BU
+    if nm == "ゴルジ→顆粒":
+        k, wi = A.gogr_n, (A.gogr_w if A.gogr_w >= 0 else W_INH_BU)
+    s, t = pick(N[a], N[b], k)
+    L.append(Line(nm, s, t, N[b], torch.full((len(s),), wi), 1.0, inh=True))
 SRC_OF = {ln.name: ln.name.split("→")[0] for ln in L}
 SRC_OF.update({"苔状線維": "橋核", "平行線維": "顆粒", "登上線維": "下オリーブ"})
 TGT_OF = {ln.name: (ln.name.split("→")[1] if "→" in ln.name else None) for ln in L}
@@ -195,9 +205,26 @@ if A.dcn_hz > 0:     # 小脳核が自分で撃つ：プルキンエと同じ形
     for nm in ("小脳核", "小脳核の抑制"):
         vi = 1.0 / (1.0 - math.exp(-(1000.0 / A.dcn_hz) / TAU_X))
         i0[nm] = vi * TH * (1.0 - dec[nm])
-if A.golgi_hz > 0:   # ゴルジが自分で撃つ（【ラット】Forti 2006：速いシナプス・mGluR・GABAB を止めても撃つ）
-    vi = 1.0 / (1.0 - math.exp(-(1000.0 / A.golgi_hz) / TAU_X))
-    i0["ゴルジ"] = vi * TH * (1.0 - dec["ゴルジ"])
+AHP_A = A.golgi_ahp_mv / 1.12
+AHP_D = math.exp(-DT / A.golgi_ahp_tau)
+def _rate_alone(i):          # 入力なしのゴルジ1体の率（過分極ありの式で）
+    c = a = 0.0; n = 0
+    for _ in range(4000):
+        d = c + i
+        if d - a > TH:
+            n += 1; c = 0.0; a = AHP_A
+        else:
+            c = dec["ゴルジ"] * d
+        a *= AHP_D
+    return n * 1000.0 / (4000 * DT)
+if A.golgi_hz > 0:   # ゴルジが自分で撃つ（【ラット】Forti 2006：速いシナプス・mGluR・GABAB を止めても撃つ）。入力なしで golgi_hz になる i0 を探す
+    lo, hi = 0.0, 3.0 * TH
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if _rate_alone(mid) < A.golgi_hz else (lo, mid)
+    i0["ゴルジ"] = 0.5 * (lo + hi)
+    print(f"ゴルジの i0 {i0['ゴルジ']:.3f}（入力なしで {_rate_alone(i0['ゴルジ']):.1f}Hz）", flush=True)
+go_ahp = torch.zeros(N["ゴルジ"])
 go_age = torch.full((N["ゴルジ"],), 10 ** 6, dtype=torch.long)
 carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
 fired = {nm: torch.zeros(N[nm]) for nm in CELLS + SRC}
@@ -225,7 +252,9 @@ for step in range(A.steps):
     for nm in CELLS:
         d = carry[nm] + (X[nm] + i0[nm]) / (1.0 + I[nm])
         osc = IO_AMP * math.sin(2 * math.pi * IO_F * step * DT / 1000.0) if (A.io_osc and nm == "下オリーブ") else 0.0
-        f = (d + osc > TH).float()
+        f = (d + osc - (go_ahp if (nm == "ゴルジ" and AHP_A > 0) else 0.0) > TH).float()   # 過分極は撃つかの判定だけに（持ち越しには入れない）
+        if nm == "ゴルジ" and AHP_A > 0:
+            go_ahp = torch.where(f > 0, torch.full_like(go_ahp, AHP_A), go_ahp) * AHP_D
         if nm == "ゴルジ" and A.golgi_ahp > 0:      # 撃ったあとの過分極のあいだは撃たない（【ラット】約50ms）
             f = f * (go_age >= A.golgi_ahp).float()
             go_age = torch.where(f > 0, torch.zeros_like(go_age), go_age + 1)
