@@ -243,6 +243,7 @@ p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
 dcn_trace = []
 tk = {}
 trials = []
+gr_ab = torch.zeros(2, N["顆粒"])        # --task：顆粒ごとの A・B の塊での発火の数
 
 print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}{f' ＋ 小脳核 自分で {A.dcn_hz}Hz' if A.dcn_hz else ''}{f' ＋ ゴルジ 自分で {A.golgi_hz}Hz・苔状線維 {A.golgi_mf}本・過分極 {A.golgi_ahp}歩' if (A.golgi_hz or A.golgi_mf or A.golgi_ahp) else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
 t0 = time.time()
@@ -288,6 +289,8 @@ for step in range(A.steps):
         err_on = blk == 0 and (A.err_at < 0 or A.err_at <= ib < A.err_at + A.err_len)
         rn = A.rn_err if err_on else A.rn_hz
         new["赤核"] = (torch.rand(N["赤核"], generator=g) < rn * DT / 1000.0).float()
+        if step >= A.skip:
+            gr_ab[blk] += fired["顆粒"]
         if step >= A.skip and A.err_at >= 0 and blk == 0:
             if ib == 0:
                 trials.append([0.0, 0, 0])
@@ -350,3 +353,10 @@ if A.task:
         print(f"    試行ごと（Medina & Lisberger の形）：A の塊 {len(ss)}・複雑スパイクあり {sum(cs)}"
               f"／ 次の塊の誤りの前の窓のプルキンエの変わり：あり の次 {mean(d10):+.2f} ± {sd(d10):.2f} Hz（{len(d10)}）・なし の次 {mean(d00):+.2f} ± {sd(d00):.2f} Hz（{len(d00)}）"
               f"（【マカク】あり の次 約 −12 spikes/s・なし の次 ほぼ 0）")
+    if A.task:
+        a, b = gr_ab[0], gr_ab[1]
+        tot = a + b
+        act = tot > 0
+        si = ((a - b) / tot.clamp(min=1))[act]
+        n = int(act.sum())
+        print(f"    顆粒の A・B の分け（撃った顆粒 {n:,} 体 ＝ {n / N['顆粒'] * 100:.1f}%）：(A−B)/(A+B) が +0.8 以上 {float((si >= 0.8).float().mean()) * 100:.1f}%・−0.8 以下 {float((si <= -0.8).float().mean()) * 100:.1f}%・|.|<0.2 {float((si.abs() < 0.2).float().mean()) * 100:.1f}%")
