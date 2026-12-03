@@ -54,6 +54,7 @@ ap.add_argument("--k", type=int, default=32)
 ap.add_argument("--steps", type=int, default=3000)
 ap.add_argument("--skip", type=int, default=500)
 ap.add_argument("--w-io", type=float, default=1.0, help="mammal：赤核 → 下オリーブ 1本の mV")
+ap.add_argument("--io-inh-x", type=float, default=1.0, help="小脳核の抑制 → 下オリーブ の1本の倍（0 で切る。分けるため）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
 ap.add_argument("--seed", type=int, default=0)
@@ -193,6 +194,8 @@ for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核
     k, wi = K_NUC, W_INH_BU
     if nm == "ゴルジ→顆粒":
         k, wi = A.gogr_n, (A.gogr_w if A.gogr_w >= 0 else W_INH_BU)
+    if nm == "小脳核の抑制→下オリーブ":
+        wi = W_INH_BU * A.io_inh_x
     s, t = pick(N[a], N[b], k)
     L.append(Line(nm, s, t, N[b], torch.full((len(s),), wi), 1.0, inh=True))
 SRC_OF = {ln.name: ln.name.split("→")[0] for ln in L}
