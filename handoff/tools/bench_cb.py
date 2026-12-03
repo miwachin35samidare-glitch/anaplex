@@ -81,6 +81,7 @@ ap.add_argument("--golgi-tau", type=float, default=0.0, help="ゴルジの膜の
 ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴルジ 1本 ＝ 閾値 ÷ この数（0 ＝ --grgo-rat の 閾値÷4×55/155）。【ラット】過分極の底から閾値まで 約2pC ÷ 1本 55fC ⇒ 約36（Dieudonné 1998）")
 ap.add_argument("--pf-fast-tau", type=float, default=0.0, help="平行線維の学びを 速く消える分にする時定数 秒（0 ＝ 網のまま 消えない）。【マカク】1回の学びは 2試行のうちに消える（Yang & Lisberger 2017）・1試行 約2秒以上 ⇒ 数秒")
 ap.add_argument("--dcn-learn", action="store_true", help="苔状線維 → 小脳核の学び（【マウス】Person & Raman 2010・Pugh & Raman 2008・【ラット】Zhang & Linden 2006、10 §10b【み】12-03 07:49）")
+ap.add_argument("--device", default="cpu", help="cpu ／ cuda（arkhe の GPU。配線は CPU で同じ乱数から作ってから移す）")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -263,6 +264,24 @@ trials = []
 gr_ab = torch.zeros(2, N["顆粒"])        # --task：顆粒ごとの A・B の塊での発火の数
 
 print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}{f' ＋ 小脳核 自分で {A.dcn_hz}Hz' if A.dcn_hz else ''}{f' ＋ ゴルジ 自分で {A.golgi_hz}Hz・苔状線維 {A.golgi_mf}本・過分極 {A.golgi_ahp}歩' if (A.golgi_hz or A.golgi_mf or A.golgi_ahp) else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
+DEV = torch.device(A.device)
+if DEV.type != "cpu":                              # 配線は CPU の同じ乱数で作り、ここで GPU へ移す
+    def _mv(o, depth=0):
+        if torch.is_tensor(o):
+            return o.to(DEV)
+        if isinstance(o, dict):
+            return {k: _mv(v, depth) for k, v in o.items()}
+        if isinstance(o, list) and depth < 2:
+            return [_mv(v, depth + 1) for v in o]
+        if depth < 2 and hasattr(o, "__dict__") and type(o).__module__ in (__name__, T.__name__):
+            for k, v in list(vars(o).items()):
+                setattr(o, k, _mv(v, depth + 1))
+        return o
+    for _k, _v in list(globals().items()):
+        if _k.startswith("_") or _k in ("g", "A", "T", "torch", "math", "os", "sys", "time", "argparse", "DEV"):
+            continue
+        globals()[_k] = _mv(_v)
+    torch.set_default_device(DEV)
 t0 = time.time()
 for step in range(A.steps):
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
@@ -319,11 +338,11 @@ for step in range(A.steps):
         rate = torch.full((N["橋核"],), A.pn_lo)
         if blk == 0: rate[:h] = A.pn_hz
         else: rate[h:] = A.pn_hz
-        new["橋核"] = (torch.rand(N["橋核"], generator=g) < rate * DT / 1000.0).float()
+        new["橋核"] = (torch.rand(N["橋核"], generator=g, device="cpu").to(DEV) < rate * DT / 1000.0).float()
         ib = step % A.block
         err_on = blk == 0 and (A.err_at < 0 or A.err_at <= ib < A.err_at + A.err_len)
         rn = A.rn_err if err_on else A.rn_hz
-        new["赤核"] = (torch.rand(N["赤核"], generator=g) < rn * DT / 1000.0).float()
+        new["赤核"] = (torch.rand(N["赤核"], generator=g, device="cpu").to(DEV) < rn * DT / 1000.0).float()
         if step >= A.skip:
             gr_ab[blk] += fired["顆粒"]
         if step >= A.skip and A.err_at >= 0 and blk == 0:
@@ -351,7 +370,7 @@ for step in range(A.steps):
                     tk[(ph, "nA")] = tk.get((ph, "nA"), 0.0) + 1
     else:
         for nm in SRC:
-            new[nm] = (torch.rand(N[nm], generator=g) < p_src[nm]).float()
+            new[nm] = (torch.rand(N[nm], generator=g, device="cpu").to(DEV) < p_src[nm]).float()
     fired = new
     if step >= A.skip:
         for nm in CELLS + SRC:
