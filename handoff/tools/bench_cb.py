@@ -109,7 +109,7 @@ def ln_cv(n, mean, cv):
 def pick(ns, nt, k):
     """受け手1体は送り手の別々の k 体（切片にそれより少なければ全部）"""
     k = min(k, ns)
-    src = torch.stack([torch.randperm(ns, generator=g)[:k] for _ in range(nt)]).reshape(-1)
+    src = torch.stack([torch.randperm(ns, generator=g)[:k].clone() for _ in range(nt)]).reshape(-1)   # clone：切り出しが元の randperm 全体を抱えたままにならないように
     return src, torch.arange(nt).repeat_interleave(k)
 
 
@@ -274,9 +274,9 @@ if DEV.type != "cpu":                              # 配線は CPU の同じ乱�
             return _gdev
         if isinstance(o, dict):
             return {k: _mv(v, depth) for k, v in o.items()}
-        if isinstance(o, list) and depth < 2:
+        if isinstance(o, list) and depth < 3:
             return [_mv(v, depth + 1) for v in o]
-        if depth < 2 and hasattr(o, "__dict__") and type(o).__module__ in (__name__, T.__name__):
+        if depth < 4 and hasattr(o, "__dict__") and type(o).__module__ in (__name__, T.__name__):
             for k, v in list(vars(o).items()):
                 setattr(o, k, _mv(v, depth + 1))
         return o
