@@ -266,9 +266,12 @@ gr_ab = torch.zeros(2, N["顆粒"])        # --task：顆粒ごとの A・B の�
 print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}{f' ＋ 小脳核 自分で {A.dcn_hz}Hz' if A.dcn_hz else ''}{f' ＋ ゴルジ 自分で {A.golgi_hz}Hz・苔状線維 {A.golgi_mf}本・過分極 {A.golgi_ahp}歩' if (A.golgi_hz or A.golgi_mf or A.golgi_ahp) else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
 DEV = torch.device(A.device)
 if DEV.type != "cpu":                              # 配線は CPU の同じ乱数で作り、ここで GPU へ移す
+    _gdev = torch.Generator(device=DEV).manual_seed(A.seed + 1)   # 短期の増減のくじ（STP の binom）は GPU の乱数で
     def _mv(o, depth=0):
         if torch.is_tensor(o):
             return o.to(DEV)
+        if isinstance(o, torch.Generator):
+            return _gdev
         if isinstance(o, dict):
             return {k: _mv(v, depth) for k, v in o.items()}
         if isinstance(o, list) and depth < 2:
