@@ -82,6 +82,7 @@ ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴル�
 ap.add_argument("--pf-fast-tau", type=float, default=0.0, help="平行線維の学びを 速く消える分にする時定数 秒（0 ＝ 網のまま 消えない）。【マカク】1回の学びは 2試行のうちに消える（Yang & Lisberger 2017）・1試行 約2秒以上 ⇒ 数秒")
 ap.add_argument("--dcn-learn", action="store_true", help="苔状線維 → 小脳核の学び（【マウス】Person & Raman 2010・Pugh & Raman 2008・【ラット】Zhang & Linden 2006、10 §10b【み】12-03 07:49）")
 ap.add_argument("--device", default="cpu", help="cpu ／ cuda（arkhe の GPU。配線は CPU で同じ乱数から作ってから移す）")
+ap.add_argument("--pf-per-pc", type=float, default=0.0, help="プルキンエ1体の平行線維の数を K によらず一定に（0 ＝ 前のまま 確率 0.145 × 顆粒の数 ⇒ K とともに増える）。K 32 の 0.145 なら 約13,900")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -163,7 +164,7 @@ L.append(Line("顆粒→ゴルジ", s, t, N["ゴルジ"], w, 1.0 if x1 else X_NE
 s, t = pick(N["顆粒"], N["分子層"], K_NEW)
 L.append(Line("顆粒→分子層", s, t, N["分子層"], ln_w(len(s)), gain(True)))
 # 平行線維 → プルキンエ（確率 P_PF。mammal は 15% だけ応える）
-gm = torch.rand((N["プルキンエ"], N["顆粒"]), generator=g) < P_PF
+gm = torch.rand((N["プルキンエ"], N["顆粒"]), generator=g) < (A.pf_per_pc / N["顆粒"] if A.pf_per_pc > 0 else P_PF)
 t_pf, s_pf = torch.nonzero(gm, as_tuple=True)
 if A.mode == "mammal":
     w = ln_cv(len(s_pf), TH / 150.0, 0.85) * (torch.rand(len(s_pf), generator=g) < 0.15).float()
@@ -350,11 +351,11 @@ for step in range(A.steps):
             gr_ab[blk] += fired["顆粒"]
         if step >= A.skip and A.err_at >= 0 and blk == 0:
             if ib == 0:
-                trials.append([0.0, 0, 0])
+                trials.append([torch.zeros(N["プルキンエ"]), 0, torch.zeros(N["下オリーブ"], dtype=torch.bool)])
             if trials and A.err_at - WIN_HI <= ib <= A.err_at - WIN_LO:
-                trials[-1][0] += float(fired["プルキンエ"].mean()); trials[-1][1] += 1
-            if trials and A.err_at + 7 <= ib < A.err_at + 17 and float(fired["下オリーブ"].sum()) > 0:
-                trials[-1][2] = 1
+                trials[-1][0] = trials[-1][0] + fired["プルキンエ"]; trials[-1][1] += 1
+            if trials and A.err_at + 7 <= ib < A.err_at + 17:
+                trials[-1][2] = trials[-1][2] | (fired["下オリーブ"] > 0)
         if step >= A.skip:
             ph = 0 if (step - A.skip) < (A.steps - A.skip) // 4 else (1 if (step - A.skip) >= 3 * (A.steps - A.skip) // 4 else -1)
             if ph >= 0:
@@ -403,14 +404,18 @@ if A.task:
             print(f"    {nm} 1/4：誤りの {WIN_HI}〜{WIN_LO} 歩前のプルキンエ A {pre[0]:6.2f}・B {pre[1]:6.2f}（A−B {pre[0]-pre[1]:+6.2f} Hz）"
                   f"・複雑スパイク（誤りのあと 75〜175ms、下オリーブ1体あたり）A {tk.get((ph, 'cs'), 0.0) / nA:.2f}・B {tk.get((ph, 'cs0'), 0.0) / nA:.2f} 回／塊（【マカク】ふだん 0.1・誤り 0.2〜0.5）")
     if A.err_at >= 0 and len(trials) > 2:
-        ss = [t[0] / max(t[1], 1) * 1000.0 / DT for t in trials if t[1] > 0]
-        cs = [t[2] for t in trials if t[1] > 0]
-        d10 = [ss[i + 1] - ss[i] for i in range(len(ss) - 1) if cs[i] == 1]
-        d00 = [ss[i + 1] - ss[i] for i in range(len(ss) - 1) if cs[i] == 0]
+        # プルキンエごとに、自分の登上線維（下オリーブ CF.src）に複雑スパイクがあったかで分ける
+        tt = [t for t in trials if t[1] > 0]
+        SS = torch.stack([t[0] / t[1] * 1000.0 / DT for t in tt]).cpu()          # 試行 × プルキンエ
+        CSp = torch.stack([t[2][CF.src] for t in tt]).cpu()                    # 試行 × プルキンエ（自分の下オリーブ）
+        dS = SS[1:] - SS[:-1]
+        d10 = dS[CSp[:-1]].tolist()
+        d00 = dS[~CSp[:-1]].tolist()
+        ss = list(range(len(tt))); cs = [int(c.any()) for c in CSp]
         mean = lambda x: sum(x) / len(x) if x else float("nan")
         sd = lambda x: (sum((v - mean(x)) ** 2 for v in x) / max(len(x) - 1, 1)) ** 0.5 if len(x) > 1 else float("nan")
         print(f"    試行ごと（Medina & Lisberger の形）：A の塊 {len(ss)}・複雑スパイクあり {sum(cs)}"
-              f"／ 次の塊の誤りの前の窓のプルキンエの変わり：あり の次 {mean(d10):+.2f} ± {sd(d10):.2f} Hz（{len(d10)}）・なし の次 {mean(d00):+.2f} ± {sd(d00):.2f} Hz（{len(d00)}）"
+              f"（プルキンエごと・自分の登上線維）／ 次の塊の誤りの前の窓のプルキンエの変わり：あり の次 {mean(d10):+.2f} ± {sd(d10):.2f} Hz（{len(d10)}）・なし の次 {mean(d00):+.2f} ± {sd(d00):.2f} Hz（{len(d00)}）"
               f"（【マカク】あり の次 約 −12 spikes/s・なし の次 ほぼ 0）")
     if A.task:
         a, b = gr_ab[0], gr_ab[1]
