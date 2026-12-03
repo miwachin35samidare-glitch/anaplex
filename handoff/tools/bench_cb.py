@@ -55,7 +55,7 @@ ap.add_argument("--steps", type=int, default=3000)
 ap.add_argument("--skip", type=int, default=500)
 ap.add_argument("--w-io", type=float, default=1.0, help="mammal：赤核 → 下オリーブ 1本の mV")
 ap.add_argument("--io-inh-x", type=float, default=1.0, help="小脳核の抑制 → 下オリーブ の1本の倍（0 で切る。分けるため）")
-ap.add_argument("--io-inh-mem", type=float, default=0.0, help="小脳核の抑制 → 下オリーブ を膜に効く形に：1本 1発の過分極 mV（【マウス】Loyola 2023 の形・強さはノブ）。0 で前の割り算の形")
+ap.add_argument("--io-inh-mem", type=float, default=0.0, help="小脳核の抑制 → 下オリーブ を膜に効く形に：下オリーブ1体へ入る抑制の線が全部 同じ歩に撃ったときの過分極 mV（線の数で割って1本に。K によらない。【マウス】Loyola 2023 の形・強さはノブ）。0 で前の割り算の形")
 ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
@@ -197,7 +197,8 @@ for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核
     if nm == "ゴルジ→顆粒":
         k, wi = A.gogr_n, (A.gogr_w if A.gogr_w >= 0 else W_INH_BU)
     if nm == "小脳核の抑制→下オリーブ":
-        wi = (A.io_inh_mem / 1.12 if A.io_inh_mem > 0 else W_INH_BU) * A.io_inh_x
+        n_in = min(k, N[a])                         # 下オリーブ1体へ入る抑制の線の数（pick は送り手の数までしか引かない）
+        wi = (A.io_inh_mem / 1.12 / n_in if A.io_inh_mem > 0 else W_INH_BU) * A.io_inh_x
     s, t = pick(N[a], N[b], k)
     L.append(Line(nm, s, t, N[b], torch.full((len(s),), wi), 1.0, inh=True))
 SRC_OF = {ln.name: ln.name.split("→")[0] for ln in L}
