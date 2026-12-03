@@ -55,6 +55,8 @@ ap.add_argument("--steps", type=int, default=3000)
 ap.add_argument("--skip", type=int, default=500)
 ap.add_argument("--w-io", type=float, default=1.0, help="mammal：赤核 → 下オリーブ 1本の mV")
 ap.add_argument("--io-inh-x", type=float, default=1.0, help="小脳核の抑制 → 下オリーブ の1本の倍（0 で切る。分けるため）")
+ap.add_argument("--io-inh-mem", type=float, default=0.0, help="小脳核の抑制 → 下オリーブ を膜に効く形に：1本 1発の過分極 mV（【マウス】Loyola 2023 の形・強さはノブ）。0 で前の割り算の形")
+ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
 ap.add_argument("--seed", type=int, default=0)
@@ -195,7 +197,7 @@ for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核
     if nm == "ゴルジ→顆粒":
         k, wi = A.gogr_n, (A.gogr_w if A.gogr_w >= 0 else W_INH_BU)
     if nm == "小脳核の抑制→下オリーブ":
-        wi = W_INH_BU * A.io_inh_x
+        wi = (A.io_inh_mem / 1.12 if A.io_inh_mem > 0 else W_INH_BU) * A.io_inh_x
     s, t = pick(N[a], N[b], k)
     L.append(Line(nm, s, t, N[b], torch.full((len(s),), wi), 1.0, inh=True))
 SRC_OF = {ln.name: ln.name.split("→")[0] for ln in L}
@@ -289,18 +291,24 @@ if DEV.type != "cpu":                              # 配線は CPU の同じ乱�
             continue
         globals()[_k] = _mv(_v)
     torch.set_default_device(DEV)
+IOH_D = math.exp(-DT / A.io_inh_tau)
+io_h = torch.zeros(N["下オリーブ"])          # 小脳核の抑制が下オリーブの膜に作る過分極（撃つかの判定にだけ足す。持ち越しには入れない）
 t0 = time.time()
 for step in range(A.steps):
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
     I = {nm: torch.zeros(N[nm]) for nm in CELLS}
     for ln in L:                                     # 1歩前の発火が届く
         v = ln.drive(fired[SRC_OF[ln.name]])
+        if A.io_inh_mem > 0 and ln.name == "小脳核の抑制→下オリーブ":
+            io_h = io_h * IOH_D + v
+            continue
         (I if ln.inh else X)[TGT_OF[ln.name]] += v
     new = {}
     for nm in CELLS:
         d = carry[nm] + (X[nm] + i0[nm]) / (1.0 + I[nm])
         osc = IO_AMP * math.sin(2 * math.pi * IO_F * step * DT / 1000.0) if (A.io_osc and nm == "下オリーブ") else 0.0
-        f = (d + osc - (go_ahp if (nm == "ゴルジ" and AHP_A > 0) else 0.0) > TH).float()   # 過分極は撃つかの判定だけに（持ち越しには入れない）
+        hyp = (go_ahp if (nm == "ゴルジ" and AHP_A > 0) else 0.0) + (io_h if (nm == "下オリーブ" and A.io_inh_mem > 0) else 0.0)
+        f = (d + osc - hyp > TH).float()   # 過分極は撃つかの判定だけに（持ち越しには入れない）
         if nm == "ゴルジ" and AHP_A > 0:
             go_ahp = torch.where(f > 0, torch.full_like(go_ahp, AHP_A), go_ahp) * AHP_D
         if nm == "ゴルジ" and A.golgi_ahp > 0:      # 撃ったあとの過分極のあいだは撃たない（【ラット】約50ms）
