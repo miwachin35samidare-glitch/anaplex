@@ -62,6 +62,7 @@ ap.add_argument("--mli-hz", type=float, default=0.0, help="分子層の介在が
 ap.add_argument("--pfmli-n", type=int, default=0, help="分子層の介在1体の平行線維の本数（ノブ：哺乳類でも数なし）。0 ＝ 網の 8本の道（盛り 7.14）のまま")
 ap.add_argument("--pfmli-div", type=float, default=3.0, help="平行線維 → 介在 1本の平均 ＝ 閾値 ÷ これ（【ラット】1本の EPSC 70〜100pA・1本で撃ちうる ⇒ 1本 数 mV【計算・粗い】）。盛りなし・短期の表なし・CV 0.5【C】")
 ap.add_argument("--mlipc-x", type=float, default=1.0, help="分子層 → プルキンエ 1本の倍（W_INH_BU × これ）。【マカク】介在1発で つながるプルキンエを 約0.025発 減らす（Herzfeld, Hall & Lisberger 2025 図4C を目で読んだ）に合わせるノブ")
+ap.add_argument("--pc-alone-hz", type=float, default=0.0, help="プルキンエが入力なしで撃つ率 Hz（i0 を決める）。0 ＝ 前のまま 42.4（霊長類の全体の率を そのまま自分で撃つ分に当てた【C】）。全体を霊長類 42.4 に合わせるノブ")
 ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
@@ -225,7 +226,7 @@ if A.golgi_tau > 0:
 if A.io_osc:
     dec["下オリーブ"] = math.exp(-DT / 10.0)          # 【マカク】膜の時定数 10.0 ± 0.7ms（Turecek 2016）
 IO_F, IO_AMP = 1.8, 3.0 / 1.12                         # 【マカク】1.8Hz・山から谷 6.0mV の半分（1.12mV ＝ 1）
-vinf = 1.0 / (1.0 - math.exp(-(1000.0 / PC_HZ) / TAU_NUC))
+vinf = 1.0 / (1.0 - math.exp(-(1000.0 / (A.pc_alone_hz if A.pc_alone_hz > 0 else PC_HZ)) / TAU_NUC))
 i0 = {nm: 0.0 for nm in CELLS}
 i0["プルキンエ"] = vinf * TH * (1.0 - dec["プルキンエ"])
 if A.dcn_hz > 0:     # 小脳核が自分で撃つ：プルキンエと同じ形（抑えも入力も無ければ dcn_hz で閾値に届く）

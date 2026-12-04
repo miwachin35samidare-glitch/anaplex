@@ -1,0 +1,6 @@
+cd ~/anaplex
+C="--mode mammal --io-osc --io-stp-off --w-io 0.6 --w-io-cv 0.2 --dcn-hz 120 --golgi-hz 9 --golgi-mf 8 --grgo-n 400 --grgo-div 36 --gogr-n 6 --gogr-w 0.1 --golgi-ahp-mv 20 --golgi-tau 50 --pn-hz 30 --pn-lo 8 --task --err-at 25 --err-len 10 --rn-err 22 --win 9,23 --pf-fast-tau 3 --pf-per-pc 13900 --mli-hz 10 --pfmli-n 100 --pfmli-div 10 --no-learn --device cuda --skip 200 --k 224 --steps 3000 --seed 1"
+for x in 1 0.5 0.25; do ... --mlipc-x $x ...; done
+=== 介在→プルキンエ ×1：分子層 33.67・プルキンエ 30.63・小脳核 68.47・下オリーブ 0.96 Hz／介在1発の減り 0.0250 発（撃つ見込み 0.302 対 ふだん 0.327）
+=== 介在→プルキンエ ×0.5：分子層 33.68・プルキンエ 37.15・小脳核 61.60・下オリーブ 1.29／減り 0.0330 発（0.363 対 0.396）
+=== 介在→プルキンエ ×0.25：分子層 33.67・プルキンエ 45.07・小脳核 53.69・下オリーブ 1.29／減り 0.0107 発（0.470 対 0.481）
