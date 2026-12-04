@@ -1,0 +1,7 @@
+cd ~/anaplex
+C="--mode mammal --io-osc --io-stp-off --w-io 0.6 --w-io-cv 0.2 --dcn-hz 120 --golgi-hz 9 --golgi-mf 8 --grgo-n 400 --grgo-div 36 --gogr-n 6 --gogr-w 0.1 --golgi-ahp-mv 20 --golgi-tau 50 --pn-hz 30 --pn-lo 8 --task --err-at 25 --err-len 10 --rn-err 22 --win 9,23 --pf-fast-tau 3 --pf-per-pc 13900 --no-learn --device cuda --skip 200 --k 224 --steps 3000 --seed 1"
+for x in 0 0.5 1 2; do ... --pf-x $x ...; done
+=== 平行線維 ×0：分子層 1.40・プルキンエ 31.43・小脳核 63.28・下オリーブ 0.91 Hz（下オリーブ A 1.91 → 1.10・B 0.39 → 0.28）
+=== 平行線維 ×0.5：分子層 1.40・プルキンエ 45.54・小脳核 52.06・下オリーブ 0.94（A 2.27 → 0.90・B 0.25 → 0.18）
+=== 平行線維 ×1：分子層 1.40・プルキンエ 47.47・小脳核 50.26・下オリーブ 1.11（A 2.32 → 1.21・B 0.70 → 0.18）
+=== 平行線維 ×2：分子層 1.40・プルキンエ 56.37・小脳核 48.37・下オリーブ 1.06（A 2.06 → 1.24・B 0.59 → 0.25）
