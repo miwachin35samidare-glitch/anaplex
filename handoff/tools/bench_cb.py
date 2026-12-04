@@ -87,6 +87,7 @@ ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴル�
 ap.add_argument("--pf-fast-tau", type=float, default=0.0, help="平行線維の学びを 速く消える分にする時定数 秒（0 ＝ 網のまま 消えない）。【マカク】1回の学びは 2試行のうちに消える（Yang & Lisberger 2017）・1試行 約2秒以上 ⇒ 数秒")
 ap.add_argument("--dcn-learn", action="store_true", help="苔状線維 → 小脳核の学び（【マウス】Person & Raman 2010・Pugh & Raman 2008・【ラット】Zhang & Linden 2006、10 §10b【み】12-03 07:49）")
 ap.add_argument("--device", default="cpu", help="cpu ／ cuda（arkhe の GPU。配線は CPU で同じ乱数から作ってから移す）")
+ap.add_argument("--pf-x", type=float, default=1.0, help="平行線維 → プルキンエ の初めの重さの倍（0 で切る。プルキンエの率のうち平行線維の分を測るため）")
 ap.add_argument("--pf-per-pc", type=float, default=0.0, help="プルキンエ1体の平行線維の数を K によらず一定に（0 ＝ 前のまま 確率 0.145 × 顆粒の数 ⇒ K とともに増える）。K 32 の 0.145 なら 約13,900")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
@@ -262,6 +263,7 @@ DL_LTD = math.log(0.814) / 30.0 / 15.0
 DL_G = (math.log(1.299) / 30.0 - math.log(0.814) / 30.0) / 2.96
 DL_PRD = math.exp(-DT / 200.0)
 n_dl_ltd = n_dl_ltp = 0
+PF.w *= A.pf_x
 PF_W0 = PF.w.clone()
 pf_u = torch.zeros_like(PF.w)          # 速く消える分（重さの ln）
 PF_FD = math.exp(-DT / (A.pf_fast_tau * 1000.0)) if A.pf_fast_tau > 0 else 1.0
