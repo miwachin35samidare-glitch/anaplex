@@ -57,6 +57,7 @@ ap.add_argument("--w-io", type=float, default=1.0, help="mammal：赤核 → 下
 ap.add_argument("--io-inh-x", type=float, default=1.0, help="小脳核の抑制 → 下オリーブ の1本の倍（0 で切る。分けるため）")
 ap.add_argument("--io-inh-mem", type=float, default=0.0, help="小脳核の抑制 → 下オリーブ を膜に効く形に：下オリーブ1体へ入る抑制の線が全部 同じ歩に撃ったときの過分極 mV（線の数で割って1本に。K によらない。【マウス】Loyola 2023 の形・強さはノブ）。0 で前の割り算の形")
 ap.add_argument("--w-io-cv", type=float, default=0.5, help="mammal：赤核 → 下オリーブ 1本の重さのばらつき CV（対数正規。0.5 は【C】）")
+ap.add_argument("--io-stp-off", action="store_true", help="赤核 → 下オリーブ に皮質の人の短期の増減の表（くじの放出・辺ごとの型）を当てない。当てているのは【C】（下オリーブへ入る線の値は人・霊長類になし）")
 ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
@@ -189,7 +190,7 @@ for nm in ("小脳核", "小脳核の抑制"):
 # 赤核 → 下オリーブ（64）
 s, t = pick(N["赤核"], N["下オリーブ"], K_NUC)
 w = ln_cv(len(s), A.w_io / 1.12, A.w_io_cv) if A.mode == "mammal" else ln_w(len(s))
-L.append(Line("赤核→下オリーブ", s, t, N["下オリーブ"], w, gain(False)))
+L.append(Line("赤核→下オリーブ", s, t, N["下オリーブ"], w, gain(False), stp=not A.io_stp_off))
 # 抑制の線（W_INH_BU を分母へ）
 for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核"), "プルキンエ→小脳核の抑制": ("プルキンエ", "小脳核の抑制"),
                    "分子層→プルキンエ": ("分子層", "プルキンエ"), "小脳核の抑制→下オリーブ": ("小脳核の抑制", "下オリーブ"),
