@@ -1,0 +1,19 @@
+cd ~/anaplex
+C="--mode mammal --io-osc --io-stp-off --dcn-hz 120 --golgi-hz 9 --golgi-mf 8 --grgo-n 400 --grgo-div 36 --gogr-n 6 --gogr-w 0.1 --golgi-ahp-mv 20 --golgi-tau 50 --pn-hz 30 --pn-lo 8 --task --err-at 25 --err-len 10 --rn-err 22 --win 9,23 --pf-fast-tau 3 --pf-per-pc 13900 --no-learn --device cuda --steps 3000 --skip 200 --k 224 --seed 1 --w-io-cv 0.1"
+for w in 0.6 0.7 0.8 0.9 1.0; do echo "=== 表なし ばらつき 0.1 赤核 $w mV"; ANAPLEX_TREE=. python3 bench_cb.py $C --w-io $w 2>&1 | tee logs/cb8_w${w}.txt | grep --color=never --line-buffered -iE "下オリーブ  |下オリーブ1体ごと|プルキンエ  |error|Killed"; done
+（出力は会話に貼られたもの。0.7〜1.0mV は要の数だけ写した）
+=== 表なし ばらつき 0.1 赤核 0.6 mV
+  プルキンエ     47.49 Hz   網   40.1   的 【マカク】42.4
+  下オリーブ      1.08 Hz   網   43.4   的 【マカク】約1
+  下オリーブ1体ごと 10体：中央 1.04・平均 1.08・SD 0.10・CV 0.10・最小 0.94・最大 1.31 Hz
+    プルキンエ  A  47.66 →  47.68   B  47.46 →  47.15   A−B  +0.20 →  +0.53
+    下オリーブ  A   2.32 →   1.07   B   0.67 →   0.15   A−B  +1.65 →  +0.92
+=== 表なし ばらつき 0.1 赤核 0.7 mV
+  プルキンエ     48.15 Hz ／ 下オリーブ 3.91 Hz ／ 1体ごと 中央 3.92・CV 0.08・最小 3.55・最大 4.65
+    下オリーブ  A   4.94 →   4.32   B   3.91 →   1.86
+=== 表なし ばらつき 0.1 赤核 0.8 mV
+  プルキンエ     49.26 Hz ／ 下オリーブ 9.27 Hz ／ 1体ごと 中央 9.14・CV 0.07・最小 8.43・最大 10.68
+=== 表なし ばらつき 0.1 赤核 0.9 mV
+  プルキンエ     50.67 Hz ／ 下オリーブ 16.36 Hz ／ 1体ごと 中央 16.30・CV 0.04
+=== 表なし ばらつき 0.1 赤核 1.0 mV
+  プルキンエ     52.08 Hz ／ 下オリーブ 24.16 Hz ／ 1体ごと 中央 24.13・CV 0.03
