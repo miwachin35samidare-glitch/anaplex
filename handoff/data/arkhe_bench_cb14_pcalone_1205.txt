@@ -1,0 +1,6 @@
+cd ~/anaplex
+C="--mode mammal --io-osc --io-stp-off --w-io 0.6 --w-io-cv 0.2 --dcn-hz 120 --golgi-hz 9 --golgi-mf 8 --grgo-n 400 --grgo-div 36 --gogr-n 6 --gogr-w 0.1 --golgi-ahp-mv 20 --golgi-tau 50 --pn-hz 30 --pn-lo 8 --task --err-at 25 --err-len 10 --rn-err 22 --win 9,23 --pf-fast-tau 3 --pf-per-pc 13900 --mli-hz 10 --pfmli-n 100 --pfmli-div 10 --no-learn --device cuda --skip 200 --k 224 --steps 3000 --seed 1"
+for h in 50 60 70; do ... --pc-alone-hz $h ...; done
+=== 入力なし 50Hz：分子層 33.68・プルキンエ 32.69・小脳核 65.28・下オリーブ 1.16 Hz／介在1発の減り 0.0285 発
+=== 入力なし 60Hz：分子層 33.69・プルキンエ 36.37・小脳核 62.02・下オリーブ 1.24／減り 0.0528 発
+=== 入力なし 70Hz：分子層 33.68・プルキンエ 44.31・小脳核 54.56・下オリーブ 1.39／減り 0.0285 発
