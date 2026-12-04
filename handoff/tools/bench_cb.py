@@ -61,6 +61,7 @@ ap.add_argument("--io-stp-off", action="store_true", help="赤核 → 下オリ�
 ap.add_argument("--mli-hz", type=float, default=0.0, help="分子層の介在が入力なしで撃つ率 Hz（【ラット・切片】興奮の入力なしで撃つ Häusser & Clark 1997・体温近くで 10Hz 超、【み】12-05 03:02）。0 ＝ 自分で撃たない（前のまま）")
 ap.add_argument("--pfmli-n", type=int, default=0, help="分子層の介在1体の平行線維の本数（ノブ：哺乳類でも数なし）。0 ＝ 網の 8本の道（盛り 7.14）のまま")
 ap.add_argument("--pfmli-div", type=float, default=3.0, help="平行線維 → 介在 1本の平均 ＝ 閾値 ÷ これ（【ラット】1本の EPSC 70〜100pA・1本で撃ちうる ⇒ 1本 数 mV【計算・粗い】）。盛りなし・短期の表なし・CV 0.5【C】")
+ap.add_argument("--mlipc-x", type=float, default=1.0, help="分子層 → プルキンエ 1本の倍（W_INH_BU × これ）。【マカク】介在1発で つながるプルキンエを 約0.025発 減らす（Herzfeld, Hall & Lisberger 2025 図4C を目で読んだ）に合わせるノブ")
 ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
@@ -209,6 +210,8 @@ for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核
     if nm == "小脳核の抑制→下オリーブ":
         n_in = min(k, N[a])                         # 下オリーブ1体へ入る抑制の線の数（pick は送り手の数までしか引かない）
         wi = (A.io_inh_mem / 1.12 / n_in if A.io_inh_mem > 0 else W_INH_BU) * A.io_inh_x
+    if nm == "分子層→プルキンエ":
+        wi = W_INH_BU * A.mlipc_x
     s, t = pick(N[a], N[b], k)
     L.append(Line(nm, s, t, N[b], torch.full((len(s),), wi), 1.0, inh=True))
 SRC_OF = {ln.name: ln.name.split("→")[0] for ln in L}
@@ -321,6 +324,8 @@ if DEV.type != "cpu":                              # 配線は CPU の同じ乱�
     torch.set_default_device(DEV)
 IOH_D = math.exp(-DT / A.io_inh_tau)
 io_h = torch.zeros(N["下オリーブ"])          # 小脳核の抑制が下オリーブの膜に作る過分極（撃つかの判定にだけ足す。持ち越しには入れない）
+_MP = [l for l in L if l.name == "分子層→プルキンエ"][0]
+mp_prev = torch.zeros(N["分子層"]); mp_a = 0.0; mp_b = 0.0; mp_pc = 0.0; mp_n = 0   # 介在1発のあと次の歩のつながるプルキンエ（霊長類の介在 → プルキンエの相互相関と比べる）
 io_cnt = torch.zeros(N["下オリーブ"])          # 下オリーブ1体ごとの数（細胞ごとのばらつきを霊長類と比べる）
 t0 = time.time()
 for step in range(A.steps):
@@ -420,7 +425,11 @@ for step in range(A.steps):
         for nm in CELLS + SRC:
             cnt[nm] += float(fired[nm].mean())
         io_cnt += fired["下オリーブ"]
+        _ms = mp_prev[_MP.src]
+        mp_a += float((_ms * fired["プルキンエ"][_MP.tgt]).sum()); mp_b += float(_ms.sum())
+        mp_pc += float(fired["プルキンエ"].mean()); mp_n += 1
         dcn_trace.append(float(fired["小脳核"].mean()))
+    mp_prev = fired["分子層"].clone()
 
 T_s = (A.steps - A.skip) * DT / 1000.0
 print(f"回した {A.steps} 歩（{time.time() - t0:.0f}秒）・数えた {T_s:.1f} 秒")
@@ -430,6 +439,9 @@ NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
+if mp_b > 0:
+    _pbar = mp_pc / max(mp_n, 1)
+    print(f"  介在1発のあと次の歩（{DT:.1f}ms）のつながるプルキンエ：減り {(_pbar - mp_a / mp_b):.4f} 発／介在1発（撃つ見込み {mp_a / mp_b:.3f} 対 ふだん {_pbar:.3f}）（【マカク】約0.025 発、Herzfeld, Hall & Lisberger 2025 図4C を目で読んだ・23組）")
 _io = (io_cnt / max(A.steps - A.skip, 1) * 1000.0 / DT).cpu()
 if len(_io) > 1:
     print(f"  下オリーブ1体ごと {len(_io)}体：中央 {_io.median().item():.2f}・平均 {_io.mean().item():.2f}・SD {_io.std().item():.2f}・CV {_io.std().item() / max(_io.mean().item(), 1e-9):.2f}・最小 {_io.min().item():.2f}・最大 {_io.max().item():.2f} Hz（【霊長類】細胞ごと 約0.9〜1.0・CV 約0.2〜0.3、Sedaghat-Nejad 2021 の平均 ± SE と数から【計算】）")
