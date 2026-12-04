@@ -56,6 +56,7 @@ ap.add_argument("--skip", type=int, default=500)
 ap.add_argument("--w-io", type=float, default=1.0, help="mammal：赤核 → 下オリーブ 1本の mV")
 ap.add_argument("--io-inh-x", type=float, default=1.0, help="小脳核の抑制 → 下オリーブ の1本の倍（0 で切る。分けるため）")
 ap.add_argument("--io-inh-mem", type=float, default=0.0, help="小脳核の抑制 → 下オリーブ を膜に効く形に：下オリーブ1体へ入る抑制の線が全部 同じ歩に撃ったときの過分極 mV（線の数で割って1本に。K によらない。【マウス】Loyola 2023 の形・強さはノブ）。0 で前の割り算の形")
+ap.add_argument("--w-io-cv", type=float, default=0.5, help="mammal：赤核 → 下オリーブ 1本の重さのばらつき CV（対数正規。0.5 は【C】）")
 ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
@@ -187,7 +188,7 @@ for nm in ("小脳核", "小脳核の抑制"):
     L.append(Line(f"下オリーブ→{nm}", s, t, N[nm], ln_w(len(s)), gain(False)))
 # 赤核 → 下オリーブ（64）
 s, t = pick(N["赤核"], N["下オリーブ"], K_NUC)
-w = ln_cv(len(s), A.w_io / 1.12, 0.5) if A.mode == "mammal" else ln_w(len(s))
+w = ln_cv(len(s), A.w_io / 1.12, A.w_io_cv) if A.mode == "mammal" else ln_w(len(s))
 L.append(Line("赤核→下オリーブ", s, t, N["下オリーブ"], w, gain(False)))
 # 抑制の線（W_INH_BU を分母へ）
 for nm, (a, b) in {"プルキンエ→小脳核": ("プルキンエ", "小脳核"), "プルキンエ→小脳核の抑制": ("プルキンエ", "小脳核の抑制"),
@@ -294,6 +295,7 @@ if DEV.type != "cpu":                              # 配線は CPU の同じ乱�
     torch.set_default_device(DEV)
 IOH_D = math.exp(-DT / A.io_inh_tau)
 io_h = torch.zeros(N["下オリーブ"])          # 小脳核の抑制が下オリーブの膜に作る過分極（撃つかの判定にだけ足す。持ち越しには入れない）
+io_cnt = torch.zeros(N["下オリーブ"])          # 下オリーブ1体ごとの数（細胞ごとのばらつきを霊長類と比べる）
 t0 = time.time()
 for step in range(A.steps):
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
@@ -391,6 +393,7 @@ for step in range(A.steps):
     if step >= A.skip:
         for nm in CELLS + SRC:
             cnt[nm] += float(fired[nm].mean())
+        io_cnt += fired["下オリーブ"]
         dcn_trace.append(float(fired["小脳核"].mean()))
 
 T_s = (A.steps - A.skip) * DT / 1000.0
@@ -401,6 +404,9 @@ NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
+_io = (io_cnt / max(A.steps - A.skip, 1) * 1000.0 / DT).cpu()
+if len(_io) > 1:
+    print(f"  下オリーブ1体ごと {len(_io)}体：中央 {_io.median().item():.2f}・平均 {_io.mean().item():.2f}・SD {_io.std().item():.2f}・CV {_io.std().item() / max(_io.mean().item(), 1e-9):.2f}・最小 {_io.min().item():.2f}・最大 {_io.max().item():.2f} Hz（【霊長類】細胞ごと 約0.9〜1.0・CV 約0.2〜0.3、Sedaghat-Nejad 2021 の平均 ± SE と数から【計算】）")
 if A.dcn_learn:
     print(f"  苔状線維 → 小脳核の重さの和 {DL['小脳核'].w.sum().item() / DL_W0['小脳核']:.3f} 倍（初め比）・はじけの弱まり {n_dl_ltd:,} 回・戻りの強まり {n_dl_ltp:,} 回")
 print(f"  平行線維の重さの和 {PF.w.sum().item() / max(w_pf0, 1e-9):.3f} 倍（初め比）・弱まり {n_ltd:,} 組・強まり {n_ltp:,} 組")
