@@ -58,6 +58,9 @@ ap.add_argument("--io-inh-x", type=float, default=1.0, help="小脳核の抑制 
 ap.add_argument("--io-inh-mem", type=float, default=0.0, help="小脳核の抑制 → 下オリーブ を膜に効く形に：下オリーブ1体へ入る抑制の線が全部 同じ歩に撃ったときの過分極 mV（線の数で割って1本に。K によらない。【マウス】Loyola 2023 の形・強さはノブ）。0 で前の割り算の形")
 ap.add_argument("--w-io-cv", type=float, default=0.5, help="mammal：赤核 → 下オリーブ 1本の重さのばらつき CV（対数正規。0.5 は【C】）")
 ap.add_argument("--io-stp-off", action="store_true", help="赤核 → 下オリーブ に皮質の人の短期の増減の表（くじの放出・辺ごとの型）を当てない。当てているのは【C】（下オリーブへ入る線の値は人・霊長類になし）")
+ap.add_argument("--mli-hz", type=float, default=0.0, help="分子層の介在が入力なしで撃つ率 Hz（【ラット・切片】興奮の入力なしで撃つ Häusser & Clark 1997・体温近くで 10Hz 超、【み】12-05 03:02）。0 ＝ 自分で撃たない（前のまま）")
+ap.add_argument("--pfmli-n", type=int, default=0, help="分子層の介在1体の平行線維の本数（ノブ：哺乳類でも数なし）。0 ＝ 網の 8本の道（盛り 7.14）のまま")
+ap.add_argument("--pfmli-div", type=float, default=3.0, help="平行線維 → 介在 1本の平均 ＝ 閾値 ÷ これ（【ラット】1本の EPSC 70〜100pA・1本で撃ちうる ⇒ 1本 数 mV【計算・粗い】）。盛りなし・短期の表なし・CV 0.5【C】")
 ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
@@ -167,8 +170,12 @@ s, t = pick(N["顆粒"], N["ゴルジ"], A.grgo_n)
 w = ln_cv(len(s), (TH / A.grgo_div) if A.grgo_div > 0 else (TH / 4.0 * 55.0 / 155.0), 0.6) if (A.grgo_rat or A.grgo_div > 0) else ln_w(len(s))
 L.append(Line("顆粒→ゴルジ", s, t, N["ゴルジ"], w, 1.0 if x1 else X_NEW))
 # 顆粒 → 分子層（8本の道）
-s, t = pick(N["顆粒"], N["分子層"], K_NEW)
-L.append(Line("顆粒→分子層", s, t, N["分子層"], ln_w(len(s)), gain(True)))
+if A.pfmli_n > 0:   # 平行線維 → 介在 をプルキンエと同じ形に（本数はノブ・1本は【ラット】、【み】12-05 03:02）
+    s, t = pick(N["顆粒"], N["分子層"], A.pfmli_n)
+    L.append(Line("顆粒→分子層", s, t, N["分子層"], ln_cv(len(s), TH / A.pfmli_div, 0.5), 1.0, stp=False))
+else:
+    s, t = pick(N["顆粒"], N["分子層"], K_NEW)
+    L.append(Line("顆粒→分子層", s, t, N["分子層"], ln_w(len(s)), gain(True)))
 # 平行線維 → プルキンエ（確率 P_PF。mammal は 15% だけ応える）
 gm = torch.rand((N["プルキンエ"], N["顆粒"]), generator=g) < (A.pf_per_pc / N["顆粒"] if A.pf_per_pc > 0 else P_PF)
 t_pf, s_pf = torch.nonzero(gm, as_tuple=True)
@@ -241,6 +248,22 @@ if A.golgi_hz > 0:   # ゴルジが自分で撃つ（【ラット】Forti 2006�
         lo, hi = (mid, hi) if _rate_alone(mid) < A.golgi_hz else (lo, mid)
     i0["ゴルジ"] = 0.5 * (lo + hi)
     print(f"ゴルジの i0 {i0['ゴルジ']:.3f}（入力なしで {_rate_alone(i0['ゴルジ']):.1f}Hz）", flush=True)
+if A.mli_hz > 0:     # 分子層の介在が自分で撃つ（【ラット】Häusser & Clark 1997）。入力なしで mli_hz になる i0 を探す
+    def _rate_mli(i):
+        c = 0.0; n = 0
+        for _ in range(4000):
+            d = c + i
+            if d > TH:
+                n += 1; c = 0.0
+            else:
+                c = dec["分子層"] * d
+        return n * 1000.0 / (4000 * DT)
+    lo, hi = 0.0, 3.0 * TH
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if _rate_mli(mid) < A.mli_hz else (lo, mid)
+    i0["分子層"] = 0.5 * (lo + hi)
+    print(f"分子層の i0 {i0['分子層']:.3f}（入力なしで {_rate_mli(i0['分子層']):.1f}Hz）", flush=True)
 go_ahp = torch.zeros(N["ゴルジ"])
 go_age = torch.full((N["ゴルジ"],), 10 ** 6, dtype=torch.long)
 carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
@@ -402,7 +425,7 @@ for step in range(A.steps):
 T_s = (A.steps - A.skip) * DT / 1000.0
 print(f"回した {A.steps} 歩（{time.time() - t0:.0f}秒）・数えた {T_s:.1f} 秒")
 TGT = {"顆粒": "人・霊長類なし", "プルキンエ": "【マカク】42.4", "下オリーブ": "【マカク】約1",
-       "小脳核": "【マカク】歯状核 59.4", "分子層": "", "ゴルジ": "【マカク】休み 10 ± 4（腕の所）", "小脳核の抑制": ""}
+       "小脳核": "【マカク】歯状核 59.4", "分子層": "【マカク】例 約30〜40・【マウス・起】27 ± 23", "ゴルジ": "【マカク】休み 10 ± 4（腕の所）", "小脳核の抑制": ""}
 NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳核": 25.0, "小脳核の抑制": 43.0, "分子層": 13.75}
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
