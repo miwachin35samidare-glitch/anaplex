@@ -1,0 +1,5 @@
+cd ~/anaplex
+C="--mode mammal --io-osc --io-stp-off --w-io 0.6 --w-io-cv 0.2 --dcn-hz 120 --golgi-hz 9 --golgi-mf 8 --grgo-n 400 --grgo-div 36 --gogr-n 6 --gogr-w 0.1 --golgi-ahp-mv 20 --golgi-tau 50 --pn-hz 30 --pn-lo 8 --task --err-at 25 --err-len 10 --rn-err 22 --win 9,23 --pf-fast-tau 3 --pf-per-pc 13900 --mli-hz 10 --pfmli-n 100 --pfmli-div 10 --pc-alone-hz 67 --pf-max 2.5 --device cuda --skip 200 --k 224 --steps 9000"
+for sd in 1 2; do ... --seed $sd ...; done
+=== 量 ×1 種 1：顆粒 1.50・プルキンエ 41.76・小脳核 56.66・下オリーブ 1.21 Hz／重さ 中央 1.000・99% 1.005・最大 1.017／複雑スパイク1回で弱まる応える線 392本（2,082 の 18.8%）／和 0.999倍／試行ごと あり次 +0.03 ± 5.63（5671）・なし次 −0.05 ± 5.75（14937）
+=== 量 ×1 種 2：顆粒 1.51・プルキンエ 41.72・小脳核 56.16・下オリーブ 1.14 Hz／重さ 中央 0.998・99% 1.004・最大 1.017／397本（19.0%）／和 0.996倍／試行ごと あり次 −0.29 ± 5.74（7377）・なし次 +0.11 ± 5.66（13231）
