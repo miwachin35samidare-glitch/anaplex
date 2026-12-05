@@ -460,7 +460,7 @@ for nm in CELLS + SRC:
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
 if A.err_loop > 0 and es_n > 0:
     print(f"  閉じた輪：誤りの大きさ 平均 {es_sum / es_n:.2f}・終わり {err_scale:.2f}（1 ＝ 学ぶ前と同じ）・誤りの前の窓の小脳核 A {loop_ema[0]:.1f}・B {loop_ema[1]:.1f} Hz")
-if A.pf_max > 0:
+if A.pf_max > 0 and bool((PF_W0 > 0).any()):   # --pf-x 0 で線が無いときは出さない
     _m = PF_W0 > 0
     _rel = (PF.w[_m] / PF_W0[_m]).cpu()   # 応える線だけ（mammal は 85% が 0）
     print(f"  平行線維の重さ（初め比）：中央 {_rel.median().item():.3f}・99% {_rel.quantile(0.99).item() if _rel.numel() < 16_000_000 else float('nan'):.3f}・最大 {_rel.max().item():.3f}（強まりの頭打ち {A.pf_max}）")
