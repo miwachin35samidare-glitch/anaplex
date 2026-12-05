@@ -294,6 +294,7 @@ DL_PRD = math.exp(-DT / 200.0)
 n_dl_ltd = n_dl_ltp = 0
 PF.w *= A.pf_x
 PF_W0 = PF.w.clone()
+PF_RESP = PF.w > 0; n_cs_pc = 0; n_ltd_resp = 0          # 応える線（mammal は 15%）・複雑スパイク1回で弱まる応える線を数える
 pf_u = torch.zeros_like(PF.w)          # 速く消える分（重さの ln）
 PF_FD = math.exp(-DT / (A.pf_fast_tau * 1000.0)) if A.pf_fast_tau > 0 else 1.0
 n_ltd = n_ltp = 0
@@ -387,6 +388,7 @@ for step in range(A.steps):
                     n_dl_ltd += int(burst[ln.src].sum()); n_dl_ltp += int(reb[ln.tgt].sum())
         if step >= A.skip:
             n_ltd += int(ltd.sum()); n_ltp += int(ltp.sum())
+            n_cs_pc += int(cf_now.sum()); n_ltd_resp += int((ltd & PF_RESP).sum())
     if A.task:
         blk = (step // A.block) % 2                    # 0 ＝ A（誤りあり）・1 ＝ B
         h = N["橋核"] // 2
@@ -462,6 +464,9 @@ if A.pf_max > 0:
     _m = PF_W0 > 0
     _rel = (PF.w[_m] / PF_W0[_m]).cpu()   # 応える線だけ（mammal は 85% が 0）
     print(f"  平行線維の重さ（初め比）：中央 {_rel.median().item():.3f}・99% {_rel.quantile(0.99).item() if _rel.numel() < 16_000_000 else float('nan'):.3f}・最大 {_rel.max().item():.3f}（強まりの頭打ち {A.pf_max}）")
+if not A.no_learn and n_cs_pc > 0:
+    _resp = int(PF_RESP.sum()) / N["プルキンエ"]
+    print(f"  複雑スパイク1回で弱まる 応える平行線維：{n_ltd_resp / n_cs_pc:.0f} 本／プルキンエ（応える線 {_resp:.0f} 本の {100 * n_ltd_resp / n_cs_pc / max(_resp, 1):.1f}%）・応える線の重さ（初め比）の平均 {float((PF.w[PF_RESP] / PF_W0[PF_RESP]).mean()):.3f}")
 if mp_b > 0:
     _pbar = mp_pc / max(mp_n, 1)
     print(f"  介在1発のあと次の歩（{DT:.1f}ms）のつながるプルキンエ：減り {(_pbar - mp_a / mp_b):.4f} 発／介在1発（撃つ見込み {mp_a / mp_b:.3f} 対 ふだん {_pbar:.3f}）（【マカク】約0.025 発、Herzfeld, Hall & Lisberger 2025 図4C を目で読んだ・23組）")
