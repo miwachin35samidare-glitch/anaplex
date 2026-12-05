@@ -63,6 +63,8 @@ ap.add_argument("--pfmli-n", type=int, default=0, help="分子層の介在1体�
 ap.add_argument("--pfmli-div", type=float, default=3.0, help="平行線維 → 介在 1本の平均 ＝ 閾値 ÷ これ（【ラット】1本の EPSC 70〜100pA・1本で撃ちうる ⇒ 1本 数 mV【計算・粗い】）。盛りなし・短期の表なし・CV 0.5【C】")
 ap.add_argument("--mlipc-x", type=float, default=1.0, help="分子層 → プルキンエ 1本の倍（W_INH_BU × これ）。【マカク】介在1発で つながるプルキンエを 約0.025発 減らす（Herzfeld, Hall & Lisberger 2025 図4C を目で読んだ）に合わせるノブ")
 ap.add_argument("--pc-alone-hz", type=float, default=0.0, help="プルキンエが入力なしで撃つ率 Hz（i0 を決める）。0 ＝ 前のまま 42.4（霊長類の全体の率を そのまま自分で撃つ分に当てた【C】）。全体を霊長類 42.4 に合わせるノブ")
+ap.add_argument("--pf-max", type=float, default=0.0, help="平行線維の強まりの頭打ち（初めの重さの倍）。強まりの量 × (1 − 今の倍 ÷ これ)。弱まりはかけ算で 0 へ近づく（【ラット】Lev-Ram 2003：強まり 1.8〜2.5倍で頭打ち・弱まり 3回で頭打ち、【み】12-05 16:09）。0 ＝ 前のまま")
+ap.add_argument("--err-loop", type=float, default=0.0, help="閉じた輪：誤りの前の窓の 小脳核 A−B（Hz）がこれに届くと誤りが消える。赤核の誤り ＝ ふだん ＋ (誤り − ふだん) × (1 − 学び ÷ これ)。0 ＝ 開いたまま。強さはノブ【C】（【み】12-05 16:09）")
 ap.add_argument("--io-inh-tau", type=float, default=60.0, help="その過分極の戻り ms（【マウス】Loyola 2023：GABA が糸球体に 約60ms 留まる見込み）")
 ap.add_argument("--pn-hz", type=float, default=16.0)
 ap.add_argument("--rn-hz", type=float, default=16.2)
@@ -327,6 +329,7 @@ IOH_D = math.exp(-DT / A.io_inh_tau)
 io_h = torch.zeros(N["下オリーブ"])          # 小脳核の抑制が下オリーブの膜に作る過分極（撃つかの判定にだけ足す。持ち越しには入れない）
 _MP = [l for l in L if l.name == "分子層→プルキンエ"][0]
 mp_prev = torch.zeros(N["分子層"]); mp_a = 0.0; mp_b = 0.0; mp_pc = 0.0; mp_n = 0   # 介在1発のあと次の歩のつながるプルキンエ（霊長類の介在 → プルキンエの相互相関と比べる）
+loop_sum = [0.0, 0.0]; loop_n = [0, 0]; loop_ema = [None, None]; err_scale = 1.0; es_sum = 0.0; es_n = 0
 io_cnt = torch.zeros(N["下オリーブ"])          # 下オリーブ1体ごとの数（細胞ごとのばらつきを霊長類と比べる）
 t0 = time.time()
 for step in range(A.steps):
@@ -362,10 +365,12 @@ for step in range(A.steps):
         ltd = cf_now[PF.tgt] & ((gr_hist[PF.src] & WIN_MASK) != 0)     # 窓の中で 1回でも届いた平行線維は 1回弱まる
         ltp = pf_now[PF.src] & (cf_age[PF.tgt] > PF_WIN)
         if A.pf_fast_tau > 0:
-            pf_u = (pf_u + LN_LTD * ltd.float() + LN_LTP * ltp.float()) * PF_FD
+            _ltp_g = (1.0 - torch.exp(pf_u) / A.pf_max).clamp(min=0.0) if A.pf_max > 0 else 1.0
+            pf_u = (pf_u + LN_LTD * ltd.float() + LN_LTP * ltp.float() * _ltp_g) * PF_FD
             PF.w = PF_W0 * torch.exp(pf_u)
         else:
-            PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float())
+            _ltp_g = (1.0 - PF.w / PF_W0.clamp(min=1e-30) / A.pf_max).clamp(min=0.0) if A.pf_max > 0 else 1.0
+            PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float() * _ltp_g)
         if A.dcn_learn:
             pn_now = fired["橋核"] > 0
             pn_hist = ((pn_hist << 1) | pn_now.long()) & 63
@@ -391,7 +396,18 @@ for step in range(A.steps):
         new["橋核"] = (torch.rand(N["橋核"], generator=g, device="cpu").to(DEV) < rate * DT / 1000.0).float()
         ib = step % A.block
         err_on = blk == 0 and (A.err_at < 0 or A.err_at <= ib < A.err_at + A.err_len)
-        rn = A.rn_err if err_on else A.rn_hz
+        if A.err_loop > 0 and A.err_at >= 0:      # 閉じた輪：誤りの前の窓の小脳核を塊ごとに集め、A−B の学びで誤りを減らす
+            if A.err_at - WIN_HI <= ib <= A.err_at - WIN_LO:
+                loop_sum[blk] += float(fired["小脳核"].mean()); loop_n[blk] += 1
+            if ib == A.block - 1 and loop_n[blk] > 0:
+                r_ = loop_sum[blk] / loop_n[blk] * 1000.0 / DT
+                loop_ema[blk] = r_ if loop_ema[blk] is None else loop_ema[blk] + (r_ - loop_ema[blk]) / 5.0
+                loop_sum[blk] = 0.0; loop_n[blk] = 0
+            if loop_ema[0] is not None and loop_ema[1] is not None:
+                err_scale = min(max(1.0 - (loop_ema[0] - loop_ema[1]) / A.err_loop, 0.0), 1.0)
+            if step >= A.skip:
+                es_sum += err_scale; es_n += 1
+        rn = (A.rn_hz + (A.rn_err - A.rn_hz) * err_scale) if err_on else A.rn_hz
         new["赤核"] = (torch.rand(N["赤核"], generator=g, device="cpu").to(DEV) < rn * DT / 1000.0).float()
         if step >= A.skip:
             gr_ab[blk] += fired["顆粒"]
@@ -440,6 +456,12 @@ NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
+if A.err_loop > 0 and es_n > 0:
+    print(f"  閉じた輪：誤りの大きさ 平均 {es_sum / es_n:.2f}・終わり {err_scale:.2f}（1 ＝ 学ぶ前と同じ）・誤りの前の窓の小脳核 A {loop_ema[0]:.1f}・B {loop_ema[1]:.1f} Hz")
+if A.pf_max > 0:
+    _m = PF_W0 > 0
+    _rel = (PF.w[_m] / PF_W0[_m]).cpu()   # 応える線だけ（mammal は 85% が 0）
+    print(f"  平行線維の重さ（初め比）：中央 {_rel.median().item():.3f}・99% {_rel.quantile(0.99).item() if _rel.numel() < 16_000_000 else float('nan'):.3f}・最大 {_rel.max().item():.3f}（強まりの頭打ち {A.pf_max}）")
 if mp_b > 0:
     _pbar = mp_pc / max(mp_n, 1)
     print(f"  介在1発のあと次の歩（{DT:.1f}ms）のつながるプルキンエ：減り {(_pbar - mp_a / mp_b):.4f} 発／介在1発（撃つ見込み {mp_a / mp_b:.3f} 対 ふだん {_pbar:.3f}）（【マカク】約0.025 発、Herzfeld, Hall & Lisberger 2025 図4C を目で読んだ・23組）")
