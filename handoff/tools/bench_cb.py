@@ -99,6 +99,7 @@ ap.add_argument("--dcn-learn", action="store_true", help="苔状線維 → 小�
 ap.add_argument("--device", default="cpu", help="cpu ／ cuda（arkhe の GPU。配線は CPU で同じ乱数から作ってから移す）")
 ap.add_argument("--pf-x", type=float, default=1.0, help="平行線維 → プルキンエ の初めの重さの倍（0 で切る。プルキンエの率のうち平行線維の分を測るため）")
 ap.add_argument("--pf-per-pc", type=float, default=0.0, help="プルキンエ1体の平行線維の数を K によらず一定に（0 ＝ 前のまま 確率 0.145 × 顆粒の数 ⇒ K とともに増える）。K 32 の 0.145 なら 約13,900")
+ap.add_argument("--cyc", type=int, default=1, help="小脳の皮質（顆粒・ゴルジ・分子層・プルキンエ）を 1歩の中で この数の周（1歩 ÷ これ ms）で回す。中の線（平行線維・顆粒→ゴルジ・顆粒→分子層・分子層→プルキンエ・ゴルジ→顆粒）は周ごと・外から来る線は 送り手ごとに でたらめな1周に届く・外へは 1歩に1回 撃ったか。不応期 3周（網と同じ）。1 ＝ 今まで（12-07【み】「数値の合わせ直しがどのくらい要るのか見てから」）")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -240,16 +241,23 @@ if A.dcn_hz > 0:     # 小脳核が自分で撃つ：プルキンエと同じ形
         i0[nm] = vi * TH * (1.0 - dec[nm])
 AHP_A = A.golgi_ahp_mv / 1.12
 AHP_D = math.exp(-DT / A.golgi_ahp_tau)
-def _rate_alone(i):          # 入力なしのゴルジ1体の率（過分極ありの式で）
-    c = a = 0.0; n = 0
-    for _ in range(4000):
+R_CYC = max(1, A.cyc)
+GROUP = ("顆粒", "ゴルジ", "分子層", "プルキンエ") if R_CYC > 1 else ()
+INNER = {"顆粒→ゴルジ", "顆粒→分子層", "平行線維", "分子層→プルキンエ", "ゴルジ→顆粒"} if R_CYC > 1 else set()
+DTC = DT / R_CYC
+if R_CYC > 1 and A.golgi_ahp > 0:
+    sys.exit("--cyc と --golgi-ahp（歩で数える過分極）は一緒に使えない")
+def _rate_alone(i, dt=DT, ref=1):          # 入力なしのゴルジ1体の率（過分極ありの式で）。dt ＝ 刻み ms・ref ＝ 不応の刻み
+    dd = math.exp(-dt / (A.golgi_tau if A.golgi_tau > 0 else TAU_X)); ad = math.exp(-dt / A.golgi_ahp_tau)
+    c = a = 0.0; n = 0; last = -10 ** 9; nst = int(4000 * DT / dt)
+    for k in range(nst):
         d = c + i
-        if d - a > TH:
-            n += 1; c = 0.0; a = AHP_A
+        if d - a > TH and k - last >= ref:
+            n += 1; c = 0.0; a = AHP_A; last = k
         else:
-            c = dec["ゴルジ"] * d
-        a *= AHP_D
-    return n * 1000.0 / (4000 * DT)
+            c = dd * d
+        a *= ad
+    return n * 1000.0 / (nst * dt)
 if A.golgi_hz > 0:   # ゴルジが自分で撃つ（【ラット】Forti 2006：速いシナプス・mGluR・GABAB を止めても撃つ）。入力なしで golgi_hz になる i0 を探す
     lo, hi = 0.0, 3.0 * TH
     for _ in range(40):
@@ -258,25 +266,45 @@ if A.golgi_hz > 0:   # ゴルジが自分で撃つ（【ラット】Forti 2006�
     i0["ゴルジ"] = 0.5 * (lo + hi)
     print(f"ゴルジの i0 {i0['ゴルジ']:.3f}（入力なしで {_rate_alone(i0['ゴルジ']):.1f}Hz）", flush=True)
 if A.mli_hz > 0:     # 分子層の介在が自分で撃つ（【ラット】Häusser & Clark 1997）。入力なしで mli_hz になる i0 を探す
-    def _rate_mli(i):
-        c = 0.0; n = 0
-        for _ in range(4000):
+    def _rate_mli(i, dt=DT, ref=1):
+        dd = math.exp(-dt / TAU_X); c = 0.0; n = 0; last = -10 ** 9; nst = int(4000 * DT / dt)
+        for k in range(nst):
             d = c + i
-            if d > TH:
-                n += 1; c = 0.0
+            if d > TH and k - last >= ref:
+                n += 1; c = 0.0; last = k
             else:
-                c = dec["分子層"] * d
-        return n * 1000.0 / (4000 * DT)
+                c = dd * d
+        return n * 1000.0 / (nst * dt)
     lo, hi = 0.0, 3.0 * TH
     for _ in range(40):
         mid = 0.5 * (lo + hi)
         lo, hi = (mid, hi) if _rate_mli(mid) < A.mli_hz else (lo, mid)
     i0["分子層"] = 0.5 * (lo + hi)
     print(f"分子層の i0 {i0['分子層']:.3f}（入力なしで {_rate_mli(i0['分子層']):.1f}Hz）", flush=True)
+decc = {nm: math.exp(-DTC / (TAU_NUC if nm == "プルキンエ" else (A.golgi_tau if (nm == "ゴルジ" and A.golgi_tau > 0) else TAU_X))) for nm in GROUP}
+i0c = {}
+if R_CYC > 1:    # 周の刻みで 入力なしの率が同じになる i0（プルキンエは式・ゴルジ・分子層は探す）
+    i0c["プルキンエ"] = vinf * TH * (1.0 - decc["プルキンエ"])
+    i0c["顆粒"] = 0.0
+    for nm, hz, fn in (("ゴルジ", A.golgi_hz, _rate_alone), ("分子層", A.mli_hz, _rate_mli if A.mli_hz > 0 else None)):
+        if hz > 0 and fn is not None:
+            lo, hi = 0.0, 3.0 * TH
+            for _ in range(40):
+                mid = 0.5 * (lo + hi)
+                lo, hi = (mid, hi) if fn(mid, DTC, 3) < hz else (lo, mid)
+            i0c[nm] = 0.5 * (lo + hi)
+            print(f"周 {R_CYC}：{nm}の i0 {i0c[nm]:.4f}（入力なしで {fn(i0c[nm], DTC, 3):.1f}Hz）", flush=True)
+        else:
+            i0c[nm] = i0[nm] * (1.0 - decc[nm]) / (1.0 - dec[nm])
+    AHP_DC = math.exp(-DTC / A.golgi_ahp_tau)
+    print(f"周 {R_CYC}（1周 {DTC:.2f}ms）：中の線 " + "・".join(sorted(INNER)) + "・不応期 3周", flush=True)
 go_ahp = torch.zeros(N["ゴルジ"])
 go_age = torch.full((N["ゴルジ"],), 10 ** 6, dtype=torch.long)
 carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
 fired = {nm: torch.zeros(N[nm]) for nm in CELLS + SRC}
+fc = {nm: torch.zeros(N[nm]) for nm in GROUP}            # 周：一つ前の周に撃ったか
+refr = {nm: torch.full((N[nm],), 99, dtype=torch.long) for nm in GROUP}   # 周：撃ってからの周の数
+cntd = fired                                                # 率を数える分（周では 1歩の発火の数）
 cnt = {nm: 0.0 for nm in CELLS + SRC}
 gr_hist = torch.zeros(N["顆粒"], dtype=torch.long)   # 顆粒が撃った歩の跡（bit k ＝ k 歩前）
 WIN_LO, WIN_HI = (int(x) for x in A.win.split(","))
@@ -342,10 +370,15 @@ mp_prev = torch.zeros(N["分子層"]); mp_a = 0.0; mp_b = 0.0; mp_pc = 0.0; mp_n
 loop_sum = [0.0, 0.0]; loop_n = [0, 0]; loop_ema = [None, None]; err_scale = 1.0; es_sum = 0.0; es_n = 0
 io_cnt = torch.zeros(N["下オリーブ"])          # 下オリーブ1体ごとの数（細胞ごとのばらつきを霊長類と比べる）
 t0 = time.time()
+DUTY = min(max(float(os.environ.get("ANAPLEX_DUTY", "0.95")), 0.05), 1.0)   # 休み：1歩ごとに GPU の終わりを待ち、かかった時間の (1/DUTY − 1) 倍休む（life.py と同じ・60_環境 11-10）
 for step in range(A.steps):
+    if DUTY < 1.0 and DEV.type != "cpu":
+        torch.cuda.synchronize(); _ts = time.perf_counter()
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
     I = {nm: torch.zeros(N[nm]) for nm in CELLS}
     for ln in L:                                     # 1歩前の発火が届く
+        if ln.name in INNER or TGT_OF[ln.name] in GROUP:
+            continue                                 # 周で回す（下）
         v = ln.drive(fired[SRC_OF[ln.name]])
         if A.io_inh_mem > 0 and ln.name == "小脳核の抑制→下オリーブ":
             io_h = io_h * IOH_D + v
@@ -353,6 +386,8 @@ for step in range(A.steps):
         (I if ln.inh else X)[TGT_OF[ln.name]] += v
     new = {}
     for nm in CELLS:
+        if nm in GROUP:
+            continue
         d = carry[nm] + (X[nm] + i0[nm]) / (1.0 + I[nm])
         osc = IO_AMP * math.sin(2 * math.pi * IO_F * step * DT / 1000.0) if (A.io_osc and nm == "下オリーブ") else 0.0
         hyp = (go_ahp if (nm == "ゴルジ" and AHP_A > 0) else 0.0) + (io_h if (nm == "下オリーブ" and A.io_inh_mem > 0) else 0.0)
@@ -366,6 +401,39 @@ for step in range(A.steps):
         if nm == "ゴルジ" and A.golgi_ahp > 0:      # 過分極のあいだは入力を持ち越さない
             carry[nm] = carry[nm] * (go_age >= A.golgi_ahp).float()
         new[nm] = f
+    if R_CYC > 1:                                    # 小脳の皮質を周で回す
+        OUT = [ln for ln in L if ln.name not in INNER and TGT_OF[ln.name] in GROUP]
+        src_cyc = {}
+        for ln in OUT:
+            sp = SRC_OF[ln.name]
+            if sp not in src_cyc:
+                src_cyc[sp] = torch.randint(0, R_CYC, (N[sp],), generator=g, device="cpu").to(DEV)   # 外の送り手の発火は 1歩の中の でたらめな1周に
+        spk = {nm: torch.zeros(N[nm]) for nm in GROUP}
+        for c in range(R_CYC):
+            Xg = {nm: torch.zeros(N[nm]) for nm in GROUP}
+            Ig = {nm: torch.zeros(N[nm]) for nm in GROUP}
+            for ln in OUT + [l for l in L if l.name in INNER]:
+                t_keep = ln.t
+                sp = SRC_OF[ln.name]
+                v_src = fc[sp] if ln.name in INNER else fired[sp] * (src_cyc[sp] == c).float()
+                v = ln.drive(v_src)
+                ln.t = t_keep + (1 if c == R_CYC - 1 else 0)   # 短期の増減の時計は 1歩に1つ進める
+                (Ig if ln.inh else Xg)[TGT_OF[ln.name]] += v
+            nfc = {}
+            for nm in GROUP:
+                d = carry[nm] + (Xg[nm] + i0c[nm]) / (1.0 + Ig[nm])
+                hyp = go_ahp if (nm == "ゴルジ" and AHP_A > 0) else 0.0
+                f = ((d - hyp > TH) & (refr[nm] >= 3)).float()
+                if nm == "ゴルジ" and AHP_A > 0:
+                    go_ahp = torch.where(f > 0, torch.full_like(go_ahp, AHP_A), go_ahp) * AHP_DC
+                carry[nm] = torch.where(f > 0, torch.zeros_like(d), decc[nm] * d)
+                refr[nm] = torch.where(f > 0, torch.zeros_like(refr[nm]), refr[nm] + 1)
+                nfc[nm] = f
+                spk[nm] += f
+            fc = nfc
+        for nm in GROUP:
+            new[nm] = (spk[nm] > 0).float()          # 外へは 1歩に1回 撃ったか（網の領野どうしと同じ）
+        cntd_new = dict(spk)
     if not A.no_learn:                               # 平行線維の学び（網の _pf_learn と同じ）
         pf_now = fired["顆粒"] > 0
         cf_now = torch.zeros(N["プルキンエ"], dtype=torch.bool)
@@ -432,22 +500,22 @@ for step in range(A.steps):
         rn = (A.rn_hz + (A.rn_err - A.rn_hz) * err_scale) if err_on else A.rn_hz
         new["赤核"] = (torch.rand(N["赤核"], generator=g, device="cpu").to(DEV) < rn * DT / 1000.0).float()
         if step >= A.skip:
-            gr_ab[blk] += fired["顆粒"]
+            gr_ab[blk] += cntd["顆粒"]
         if step >= A.skip and A.err_at >= 0 and blk == 0:
             if ib == 0:
                 trials.append([torch.zeros(N["プルキンエ"]), 0, torch.zeros(N["下オリーブ"], dtype=torch.bool)])
             if trials and A.err_at - WIN_HI <= ib <= A.err_at - WIN_LO:
-                trials[-1][0] = trials[-1][0] + fired["プルキンエ"]; trials[-1][1] += 1
+                trials[-1][0] = trials[-1][0] + cntd["プルキンエ"]; trials[-1][1] += 1
             if trials and A.err_at + 7 <= ib < A.err_at + 17:
                 trials[-1][2] = trials[-1][2] | (fired["下オリーブ"] > 0)
         if step >= A.skip:
             ph = 0 if (step - A.skip) < (A.steps - A.skip) // 4 else (1 if (step - A.skip) >= 3 * (A.steps - A.skip) // 4 else -1)
             if ph >= 0:
                 for nm in ("プルキンエ", "小脳核", "下オリーブ", "顆粒"):
-                    tk[(ph, blk, nm)] = tk.get((ph, blk, nm), 0.0) + float(fired[nm].mean())
+                    tk[(ph, blk, nm)] = tk.get((ph, blk, nm), 0.0) + float(cntd[nm].mean())
                 tk[(ph, blk, "n")] = tk.get((ph, blk, "n"), 0.0) + 1
                 if A.err_at >= 0 and A.err_at - WIN_HI <= ib <= A.err_at - WIN_LO:   # 誤りの 窓ぶん前（弱まるはずの所）のプルキンエ
-                    tk[(ph, blk, "pre")] = tk.get((ph, blk, "pre"), 0.0) + float(fired["プルキンエ"].mean())
+                    tk[(ph, blk, "pre")] = tk.get((ph, blk, "pre"), 0.0) + float(cntd["プルキンエ"].mean())
                     tk[(ph, blk, "npre")] = tk.get((ph, blk, "npre"), 0.0) + 1
                 if A.err_at >= 0 and blk == 0 and A.err_at + 7 <= ib < A.err_at + 17:   # 誤りのあと 75〜175ms の複雑スパイク（Medina & Lisberger の窓）
                     tk[(ph, "cs")] = tk.get((ph, "cs"), 0.0) + float(fired["下オリーブ"].mean())
@@ -460,15 +528,20 @@ for step in range(A.steps):
         for nm in SRC:
             new[nm] = (torch.rand(N[nm], generator=g, device="cpu").to(DEV) < p_src[nm]).float()
     fired = new
+    cntd = dict(fired)
+    if R_CYC > 1:
+        cntd.update(cntd_new)
     if step >= A.skip:
         for nm in CELLS + SRC:
-            cnt[nm] += float(fired[nm].mean())
+            cnt[nm] += float(cntd[nm].mean())
         io_cnt += fired["下オリーブ"]
         _ms = mp_prev[_MP.src]
         mp_a += float((_ms * fired["プルキンエ"][_MP.tgt]).sum()); mp_b += float(_ms.sum())
         mp_pc += float(fired["プルキンエ"].mean()); mp_n += 1
         dcn_trace.append(float(fired["小脳核"].mean()))
     mp_prev = fired["分子層"].clone()
+    if DUTY < 1.0 and DEV.type != "cpu":
+        torch.cuda.synchronize(); time.sleep((time.perf_counter() - _ts) * (1.0 / DUTY - 1.0))
 
 T_s = (A.steps - A.skip) * DT / 1000.0
 print(f"回した {A.steps} 歩（{time.time() - t0:.0f}秒）・数えた {T_s:.1f} 秒")
