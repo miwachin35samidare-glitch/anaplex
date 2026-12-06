@@ -5,7 +5,7 @@
 import sys, time, math, torch
 
 K = int(sys.argv[1]) if len(sys.argv) > 1 else 32
-STEPS = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
+STEPS = int(sys.argv[2]) if len(sys.argv) > 2 else 300
 DEV = "cuda"
 RECUR = 10
 DT_MS = 10.67
@@ -45,13 +45,22 @@ def step_cyc():                  # 周の形：1歩に 10回（1周ぶんの発�
     for _ in range(RECUR):
         add_once(GR_HZ * DT_MS / RECUR / 1000, MLI_HZ * DT_MS / RECUR / 1000)
 
+import os
+DUTY = float(os.environ.get("ANAPLEX_DUTY", "0.5"))   # 休みの割合：1歩ごとに GPU の終わりを待ち、かかった時間の (1/DUTY − 1) 倍休む
+                                                      # （life.py と同じ形、60_環境 11-10。この測りは既定 0.5 ＝ 半分休む【み】12-06「グラボ全開で回さないで」）
 def timeit(fn, label):
-    for _ in range(50): fn()
-    torch.cuda.synchronize(); t = time.perf_counter()
-    for _ in range(STEPS): fn()
-    torch.cuda.synchronize()
-    ms = (time.perf_counter() - t) * 1000 / STEPS
-    print(f"  {label}：1歩 {ms:.3f} ms")
+    for _ in range(20):
+        fn(); torch.cuda.synchronize(); time.sleep(0.005)
+    tot, hist = 0.0, []
+    for i in range(STEPS):
+        t = time.perf_counter(); fn(); torch.cuda.synchronize()
+        dt = time.perf_counter() - t
+        tot += dt; hist.append(dt)
+        if i >= 20 and sorted(hist[-9:])[4] > 2 * sorted(hist[:10])[5]:   # 止め（ANAPLEX_BRAKE と同じ：直近 9歩の中央値が はじめの 2倍）
+            print(f"  止め：{i}歩目で遅くなった"); break
+        time.sleep(dt * (1.0 / DUTY - 1.0))
+    ms = tot * 1000 / len(hist)
+    print(f"  {label}：1歩 {ms:.3f} ms（1歩ごとに待つので 少し多めに出る）")
     return ms
 
 def graphed(fn):
