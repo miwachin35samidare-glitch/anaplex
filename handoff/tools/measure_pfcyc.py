@@ -31,12 +31,22 @@ print(f"K {K}：顆粒 {N_GR:,}・分子層 {N_MLI:,}・平行線維 → プル�
 gr = torch.zeros(N_GR, device=DEV); mli = torch.zeros(N_MLI, device=DEV)
 pc_in = torch.zeros(K, device=DEV); mli_in = torch.zeros(N_MLI, device=DEV); pc_inh = torch.zeros(K, device=DEV)
 
+# 網と同じ足し方（torch_brain _segsum、版95b・版103e）：受け手の順に並んだ線の値を 累積和の差で 受け手ごとに合計する
+# ⟲ 前の版は index_add で、受け手 32体に 44万本が集まって渋滞した（網でも版103 に measure_pf103 で 5.05ms と測って やめた形）
+def _ends(t, n):
+    return torch.searchsorted(t, torch.arange(n, device=DEV, dtype=t.dtype), right=True)
+def _segsum(v, ends):
+    cs = torch.cat([torch.zeros(1, dtype=torch.float64, device=v.device), v.double().cumsum(0)])
+    starts = torch.cat([torch.zeros(1, dtype=ends.dtype, device=ends.device), ends[:-1]])
+    return (cs[ends] - cs[starts]).to(v.dtype)
+pf_e, pm_e, mp_e = _ends(pf_t, K), _ends(pm_t, N_MLI), _ends(mp_t, K)
+
 def add_once(p_gr, p_mli):
     gr.copy_((torch.rand(N_GR, device=DEV) < p_gr).float())
     mli.copy_((torch.rand(N_MLI, device=DEV) < p_mli).float())
-    pc_in.zero_().index_add_(0, pf_t, pf_w * gr[pf_s])
-    mli_in.zero_().index_add_(0, pm_t, pm_w * gr[pm_s])
-    pc_inh.zero_().index_add_(0, mp_t, mp_w * mli[mp_s])
+    pc_in.copy_(_segsum(pf_w * gr[pf_s], pf_e))
+    mli_in.copy_(_segsum(pm_w * gr[pm_s], pm_e))
+    pc_inh.copy_(_segsum(mp_w * mli[mp_s], mp_e))
 
 def step_once():                 # 今の形：1歩に1回（1歩ぶんの発火の見込み）
     add_once(GR_HZ * DT_MS / 1000, MLI_HZ * DT_MS / 1000)
