@@ -281,30 +281,15 @@ if A.mli_hz > 0:     # 分子層の介在が自分で撃つ（【ラット】Hä
         lo, hi = (mid, hi) if _rate_mli(mid) < A.mli_hz else (lo, mid)
     i0["分子層"] = 0.5 * (lo + hi)
     print(f"分子層の i0 {i0['分子層']:.3f}（入力なしで {_rate_mli(i0['分子層']):.1f}Hz）", flush=True)
-decc = {nm: math.exp(-DTC / (TAU_NUC if nm == "プルキンエ" else (A.golgi_tau if (nm == "ゴルジ" and A.golgi_tau > 0) else TAU_X))) for nm in GROUP}
-i0c = {}
-if R_CYC > 1:    # 周の刻みで 入力なしの率が同じになる i0（プルキンエは式・ゴルジ・分子層は探す）
-    i0c["プルキンエ"] = vinf * TH * (1.0 - decc["プルキンエ"])
-    i0c["顆粒"] = 0.0
-    for nm, hz, fn in (("ゴルジ", A.golgi_hz, _rate_alone), ("分子層", A.mli_hz, _rate_mli if A.mli_hz > 0 else None)):
-        if hz > 0 and fn is not None:
-            lo, hi = 0.0, 3.0 * TH
-            for _ in range(40):
-                mid = 0.5 * (lo + hi)
-                lo, hi = (mid, hi) if fn(mid, DTC, 3) < hz else (lo, mid)
-            i0c[nm] = 0.5 * (lo + hi)
-            print(f"周 {R_CYC}：{nm}の i0 {i0c[nm]:.4f}（入力なしで {fn(i0c[nm], DTC, 3):.1f}Hz）", flush=True)
-        else:
-            i0c[nm] = i0[nm] * (1.0 - decc[nm]) / (1.0 - dec[nm])
-    AHP_DC = math.exp(-DTC / A.golgi_ahp_tau)
-    print(f"周 {R_CYC}（1周 {DTC:.2f}ms）：中の線 " + "・".join(sorted(INNER)) + "・不応期 3周", flush=True)
+if R_CYC > 1:
+    print(f"周 {R_CYC}（1周 {DTC:.2f}ms、網の Group2 と同じ形）：1歩前の発火（外の線・中の線とも）は どの周にも同じに効く・中の線は この歩の中で撃った送り手が 次の周から足される（歩の終わりまで残る）・周の中では積み上げない（持ち越しは 1歩ごと）・不応期 3周・外へは 1歩に1回 撃ったか。中の線 " + "・".join(sorted(INNER)), flush=True)
 go_ahp = torch.zeros(N["ゴルジ"])
 go_age = torch.full((N["ゴルジ"],), 10 ** 6, dtype=torch.long)
 carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
 fired = {nm: torch.zeros(N[nm]) for nm in CELLS + SRC}
-fc = {nm: torch.zeros(N[nm]) for nm in GROUP}            # 周：一つ前の周に撃ったか
 refr = {nm: torch.full((N[nm],), 99, dtype=torch.long) for nm in GROUP}   # 周：撃ってからの周の数
-cntd = fired                                                # 率を数える分（周では 1歩の発火の数）
+cntd = fired                                                # 率を数える分（網と同じ 1歩に撃ったか）
+spk_tot = {nm: 0.0 for nm in GROUP}; spk_steps = {nm: 0.0 for nm in GROUP}   # 周：撃った歩の中の発火の数
 cnt = {nm: 0.0 for nm in CELLS + SRC}
 gr_hist = torch.zeros(N["顆粒"], dtype=torch.long)   # 顆粒が撃った歩の跡（bit k ＝ k 歩前）
 WIN_LO, WIN_HI = (int(x) for x in A.win.split(","))
@@ -377,8 +362,6 @@ for step in range(A.steps):
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
     I = {nm: torch.zeros(N[nm]) for nm in CELLS}
     for ln in L:                                     # 1歩前の発火が届く
-        if ln.name in INNER or TGT_OF[ln.name] in GROUP:
-            continue                                 # 周で回す（下）
         v = ln.drive(fired[SRC_OF[ln.name]])
         if A.io_inh_mem > 0 and ln.name == "小脳核の抑制→下オリーブ":
             io_h = io_h * IOH_D + v
@@ -401,39 +384,40 @@ for step in range(A.steps):
         if nm == "ゴルジ" and A.golgi_ahp > 0:      # 過分極のあいだは入力を持ち越さない
             carry[nm] = carry[nm] * (go_age >= A.golgi_ahp).float()
         new[nm] = f
-    if R_CYC > 1:                                    # 小脳の皮質を周で回す
-        OUT = [ln for ln in L if ln.name not in INNER and TGT_OF[ln.name] in GROUP]
-        src_cyc = {}
-        for ln in OUT:
-            sp = SRC_OF[ln.name]
-            if sp not in src_cyc:
-                src_cyc[sp] = torch.randint(0, R_CYC, (N[sp],), generator=g, device="cpu").to(DEV)   # 外の送り手の発火は 1歩の中の でたらめな1周に
+    if R_CYC > 1:                                    # 小脳の皮質を周で回す（網の torch_group2 _drive_core・within と同じ形）
+        INL = [l for l in L if l.name in INNER]
+        sofar = {nm: torch.zeros(N[nm]) for nm in GROUP}   # この歩の中で撃った（新しく）送り手（網の within − base_on）
         spk = {nm: torch.zeros(N[nm]) for nm in GROUP}
+        dlast = {}
         for c in range(R_CYC):
-            Xg = {nm: torch.zeros(N[nm]) for nm in GROUP}
-            Ig = {nm: torch.zeros(N[nm]) for nm in GROUP}
-            for ln in OUT + [l for l in L if l.name in INNER]:
-                t_keep = ln.t
-                sp = SRC_OF[ln.name]
-                v_src = fc[sp] if ln.name in INNER else fired[sp] * (src_cyc[sp] == c).float()
-                v = ln.drive(v_src)
-                ln.t = t_keep + (1 if c == R_CYC - 1 else 0)   # 短期の増減の時計は 1歩に1つ進める
-                (Ig if ln.inh else Xg)[TGT_OF[ln.name]] += v
-            nfc = {}
+            Xw = {nm: torch.zeros(N[nm]) for nm in GROUP}
+            Iw = {nm: torch.zeros(N[nm]) for nm in GROUP}
+            if c > 0:
+                for ln in INL:
+                    sp = SRC_OF[ln.name]
+                    nw = sofar[sp] * (1.0 - (fired[sp] > 0).float())     # 1歩前にも撃った送り手は もう足してある
+                    if float(nw.sum()) == 0.0:
+                        continue
+                    t_keep = ln.t
+                    v = ln.drive(nw)
+                    ln.t = t_keep                    # 短期の増減の時計は 1歩に1つ（上の 1歩前の分で進めた）
+                    (Iw if ln.inh else Xw)[TGT_OF[ln.name]] += v
             for nm in GROUP:
-                d = carry[nm] + (Xg[nm] + i0c[nm]) / (1.0 + Ig[nm])
+                d = carry[nm] + (X[nm] + Xw[nm] + i0[nm]) / (1.0 + I[nm] + Iw[nm])
                 hyp = go_ahp if (nm == "ゴルジ" and AHP_A > 0) else 0.0
                 f = ((d - hyp > TH) & (refr[nm] >= 3)).float()
-                if nm == "ゴルジ" and AHP_A > 0:
-                    go_ahp = torch.where(f > 0, torch.full_like(go_ahp, AHP_A), go_ahp) * AHP_DC
-                carry[nm] = torch.where(f > 0, torch.zeros_like(d), decc[nm] * d)
                 refr[nm] = torch.where(f > 0, torch.zeros_like(refr[nm]), refr[nm] + 1)
-                nfc[nm] = f
                 spk[nm] += f
-            fc = nfc
+                sofar[nm] = torch.maximum(sofar[nm], f)
+                dlast[nm] = d
         for nm in GROUP:
-            new[nm] = (spk[nm] > 0).float()          # 外へは 1歩に1回 撃ったか（網の領野どうしと同じ）
-        cntd_new = dict(spk)
+            f = (spk[nm] > 0).float()
+            if nm == "ゴルジ" and AHP_A > 0:
+                go_ahp = torch.where(f > 0, torch.full_like(go_ahp, AHP_A), go_ahp) * AHP_D
+            carry[nm] = torch.where(f > 0, torch.zeros_like(dlast[nm]), dec[nm] * dlast[nm])
+            new[nm] = f                              # 外へは 1歩に1回 撃ったか（網の領野どうしと同じ）
+            if step >= A.skip:
+                spk_tot[nm] += float(spk[nm].sum()); spk_steps[nm] += float(f.sum())
     if not A.no_learn:                               # 平行線維の学び（網の _pf_learn と同じ）
         pf_now = fired["顆粒"] > 0
         cf_now = torch.zeros(N["プルキンエ"], dtype=torch.bool)
@@ -528,9 +512,7 @@ for step in range(A.steps):
         for nm in SRC:
             new[nm] = (torch.rand(N[nm], generator=g, device="cpu").to(DEV) < p_src[nm]).float()
     fired = new
-    cntd = dict(fired)
-    if R_CYC > 1:
-        cntd.update(cntd_new)
+    cntd = fired
     if step >= A.skip:
         for nm in CELLS + SRC:
             cnt[nm] += float(cntd[nm].mean())
@@ -551,6 +533,8 @@ NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
+if R_CYC > 1:
+    print("  周：撃った歩の中の発火の数（平均）" + "・".join(f"{nm} {spk_tot[nm] / max(spk_steps[nm], 1):.2f}" for nm in GROUP) + "（網は 1歩に1回 撃ったかだけを外へ渡す。上の率も 1歩に撃ったかで数える）")
 if A.err_loop > 0 and es_n > 0:
     print(f"  閉じた輪：誤りの大きさ 平均 {es_sum / es_n:.2f}・終わり {err_scale:.2f}（1 ＝ 学ぶ前と同じ）・誤りの前の窓の小脳核 A {loop_ema[0]:.1f}・B {loop_ema[1]:.1f} Hz")
 if A.pf_max > 0 and bool((PF_W0 > 0).any()):   # --pf-x 0 で線が無いときは出さない
