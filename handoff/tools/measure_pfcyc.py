@@ -1,0 +1,73 @@
+# measure_pfcyc.py — 小脳の皮質の線（平行線維 → プルキンエ・平行線維 → 分子層・分子層 → プルキンエ）を
+# 1歩に1回 足すときと、1歩の中の 10周（1.1ms）ごとに足すときの GPU の時間を比べる（12-06【み】「1msにして実時間に合わせる見込みはあるのか？」）
+# 網そのものは使わない。線の数・発火の率は網・試し台と同じ形で置いた【C】。HIP グラフに撮った形（網と同じ）と、撮らない形の両方を測る
+#   使い方：python3 measure_pfcyc.py [K_CB=32] [歩=2000]
+import sys, time, math, torch
+
+K = int(sys.argv[1]) if len(sys.argv) > 1 else 32
+STEPS = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
+DEV = "cuda"
+RECUR = 10
+DT_MS = 10.67
+N_GR = round(K * 2991)            # 顆粒（プルキンエ1体に 2,991、10 §10b）
+N_MLI = round(K * 50.1)           # 分子層
+PF_PER_PC = 13900                 # 平行線維 → プルキンエ（--pf-per-pc）
+PF_PER_MLI = 100                  # 平行線維 → 分子層（--pfmli-n）
+MLI_PER_PC = 64                   # 分子層 → プルキンエ（網のまま）
+GR_HZ, MLI_HZ = 1.5, 34.0         # 試し台の率（顆粒 1.5Hz・分子層 約34Hz）
+
+g = torch.Generator(device="cpu").manual_seed(0)
+def lines(n_src, n_tgt, per_tgt):
+    src = torch.randint(0, n_src, (n_tgt * per_tgt,), generator=g)
+    tgt = torch.arange(n_tgt).repeat_interleave(per_tgt)
+    w = torch.exp(torch.randn(n_tgt * per_tgt, generator=g) * 0.5)
+    return src.to(DEV), tgt.to(DEV), w.to(DEV)
+
+pf_s, pf_t, pf_w = lines(N_GR, K, PF_PER_PC)
+pm_s, pm_t, pm_w = lines(N_GR, N_MLI, PF_PER_MLI)
+mp_s, mp_t, mp_w = lines(N_MLI, K, MLI_PER_PC)
+print(f"K {K}：顆粒 {N_GR:,}・分子層 {N_MLI:,}・平行線維 → プルキンエ {len(pf_s):,} 本・→ 分子層 {len(pm_s):,} 本・分子層 → プルキンエ {len(mp_s):,} 本")
+
+gr = torch.zeros(N_GR, device=DEV); mli = torch.zeros(N_MLI, device=DEV)
+pc_in = torch.zeros(K, device=DEV); mli_in = torch.zeros(N_MLI, device=DEV); pc_inh = torch.zeros(K, device=DEV)
+
+def add_once(p_gr, p_mli):
+    gr.copy_((torch.rand(N_GR, device=DEV) < p_gr).float())
+    mli.copy_((torch.rand(N_MLI, device=DEV) < p_mli).float())
+    pc_in.zero_().index_add_(0, pf_t, pf_w * gr[pf_s])
+    mli_in.zero_().index_add_(0, pm_t, pm_w * gr[pm_s])
+    pc_inh.zero_().index_add_(0, mp_t, mp_w * mli[mp_s])
+
+def step_once():                 # 今の形：1歩に1回（1歩ぶんの発火の見込み）
+    add_once(GR_HZ * DT_MS / 1000, MLI_HZ * DT_MS / 1000)
+
+def step_cyc():                  # 周の形：1歩に 10回（1周ぶんの発火の見込み）
+    for _ in range(RECUR):
+        add_once(GR_HZ * DT_MS / RECUR / 1000, MLI_HZ * DT_MS / RECUR / 1000)
+
+def timeit(fn, label):
+    for _ in range(50): fn()
+    torch.cuda.synchronize(); t = time.perf_counter()
+    for _ in range(STEPS): fn()
+    torch.cuda.synchronize()
+    ms = (time.perf_counter() - t) * 1000 / STEPS
+    print(f"  {label}：1歩 {ms:.3f} ms")
+    return ms
+
+def graphed(fn):
+    s = torch.cuda.Stream(); s.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(s):
+        for _ in range(5): fn()
+    torch.cuda.current_stream().wait_stream(s)
+    gph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(gph): fn()
+    return gph.replay
+
+print("グラフなし")
+a = timeit(step_once, "1歩に1回")
+b = timeit(step_cyc, "10周ごと")
+print("グラフあり（網と同じ撮り方）")
+c = timeit(graphed(step_once), "1歩に1回")
+d = timeit(graphed(step_cyc), "10周ごと")
+print(f"⇒ 10周ごとにして増える分：グラフなし +{b - a:.3f} ms・グラフあり +{d - c:.3f} ms（実時間の1歩 {DT_MS} ms）")
+print(f"  GPU 使用の山 {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")
