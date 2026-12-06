@@ -48,6 +48,31 @@ def add_once(p_gr, p_mli):
     mli_in.copy_(_segsum(pm_w * gr[pm_s], pm_e))
     pc_inh.copy_(_segsum(mp_w * mli[mp_s], mp_e))
 
+# 疎の形（網と同じ考え：撃った送り手の線だけを触る。torch_area の _fired_edges・torch_brain _BUSyn.drive の nonzero）
+def _by_src(s, t, w, n_src):
+    o = torch.argsort(s, stable=True)
+    s, t, w = s[o], t[o], w[o]
+    start = torch.searchsorted(s, torch.arange(n_src, device=DEV, dtype=s.dtype))
+    lens = torch.bincount(s, minlength=n_src)
+    return t, w, start, lens
+pf_sp, pm_sp, mp_sp = _by_src(pf_s, pf_t, pf_w, N_GR), _by_src(pm_s, pm_t, pm_w, N_GR), _by_src(mp_s, mp_t, mp_w, N_MLI)
+def _sparse_add(spk, sp, out):
+    t, w, start, lens = sp
+    f = torch.nonzero(spk > 0).squeeze(1)              # 撃った送り手（ここで CPU が GPU を待つ）
+    ln = lens[f]
+    e = start[f].repeat_interleave(ln) + (torch.arange(int(ln.sum()), device=DEV) -
+                                          torch.cat([ln.new_zeros(1), ln.cumsum(0)[:-1]]).repeat_interleave(ln))
+    out.zero_().index_add_(0, t[e], w[e])
+def add_sparse(p_gr, p_mli):
+    gr.copy_((torch.rand(N_GR, device=DEV) < p_gr).float())
+    mli.copy_((torch.rand(N_MLI, device=DEV) < p_mli).float())
+    _sparse_add(gr, pf_sp, pc_in); _sparse_add(gr, pm_sp, mli_in); _sparse_add(mli, mp_sp, pc_inh)
+def step_once_sp():
+    add_sparse(GR_HZ * DT_MS / 1000, MLI_HZ * DT_MS / 1000)
+def step_cyc_sp():
+    for _ in range(RECUR):
+        add_sparse(GR_HZ * DT_MS / RECUR / 1000, MLI_HZ * DT_MS / RECUR / 1000)
+
 def step_once():                 # 今の形：1歩に1回（1歩ぶんの発火の見込み）
     add_once(GR_HZ * DT_MS / 1000, MLI_HZ * DT_MS / 1000)
 
@@ -82,11 +107,13 @@ def graphed(fn):
     with torch.cuda.graph(gph): fn()
     return gph.replay
 
-print("グラフなし")
-a = timeit(step_once, "1歩に1回")
-b = timeit(step_cyc, "10周ごと")
-print("グラフあり（網と同じ撮り方）")
-c = timeit(graphed(step_once), "1歩に1回")
-d = timeit(graphed(step_cyc), "10周ごと")
-print(f"⇒ 10周ごとにして増える分：グラフなし +{b - a:.3f} ms・グラフあり +{d - c:.3f} ms（実時間の1歩 {DT_MS} ms）")
+print("疎（撃った送り手の線だけ・網と同じ考え。nonzero があるのでグラフに撮れない）")
+s1 = timeit(step_once_sp, "1歩に1回")
+s2 = timeit(step_cyc_sp, "10周ごと")
+print("密（線を全部 毎回足す・前の測り）")
+a = timeit(step_once, "1歩に1回（グラフなし）")
+b = timeit(step_cyc, "10周ごと（グラフなし）")
+c = timeit(graphed(step_once), "1歩に1回（グラフあり）")
+d = timeit(graphed(step_cyc), "10周ごと（グラフあり）")
+print(f"⇒ 10周ごとにして増える分：疎 +{s2 - s1:.3f} ms・密 グラフなし +{b - a:.3f} ms・密 グラフあり +{d - c:.3f} ms（実時間の1歩 {DT_MS} ms）")
 print(f"  GPU 使用の山 {torch.cuda.max_memory_allocated() / 2**20:.0f} MiB")
