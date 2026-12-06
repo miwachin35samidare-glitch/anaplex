@@ -126,7 +126,9 @@ with torch.no_grad():
         g.stp.redraw(new_final, g.e_inh[new_final], g.is_inh_r[g.e_recv[new_final].long()])
     g.start = g._starts()
     g._amp_buf = None; g._amp_prev = None; g._rr_idx = None
-    g._fS = None; g._gX = {}; g._graphs = {}; g._gpins = None
+    g._fS = None                                                          # 辺の数で決まる置き場所を作り直させる
+    getattr(g, "_graphs", {}).clear()                                                    # 撮ったグラフは古い辺の置き場所を覚えている ⇒ 撮り直す
+    #   ⟲ 12-06 23:1x：_gX も空にして KeyError "send_gain"（_galias が「直に読む値」を覚えたまま X にだけ無くなった）。_gX は入力の置き場所で辺によらない ⇒ 触らない
     pf.w.zero_()                                                         # 網の外の分は 0（入力を二重にしない）
     if cuda:
         torch.cuda.empty_cache()
