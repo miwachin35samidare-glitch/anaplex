@@ -91,6 +91,9 @@ ap.add_argument("--golgi-ahp-mv", type=float, default=0.0, help="ゴルジが撃
 ap.add_argument("--golgi-ahp-tau", type=float, default=75.0, help="過分極の戻りの時定数 ms（【ラット】撃つ見込みが半分に戻るのに 52 ± 29ms ⇒ 52/ln2 ≒ 75【計算・粗い】）")
 ap.add_argument("--golgi-tau", type=float, default=0.0, help="ゴルジの膜の時定数 ms（0 ＝ 網の 15ms【C】）。【ラット】入力抵抗 約0.5GΩ・容量 約100pF（Dieudonné 1998）⇒ 約50【計算】")
 ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴルジ 1本 ＝ 閾値 ÷ この数（0 ＝ --grgo-rat の 閾値÷4×55/155）。【ラット】過分極の底から閾値まで 約2pC ÷ 1本 55fC ⇒ 約36（Dieudonné 1998）")
+ap.add_argument("--ecb", type=float, default=0.0, help="登上線維1回で 窓の中で撃った平行線維を一時に抑える割合（内因性カンナビノイド・前シナプス）。【ラット・切片 34℃】平行線維のはじけ（3〜7発）＋登上線維 3発で 42 ± 7%（Carey & Regehr 2009）【み】12-06 19:42「入れていいよ」。0 ＝ なし")
+ap.add_argument("--ecb-tau", type=float, default=3.0, help="その抑えが戻る時定数 秒（【マカク】次の試行の下がりは 2.5秒で残り 6秒で消える、Yang & Lisberger 2014 ／【ラット】数秒、Brenowitz & Regehr 2005）")
+ap.add_argument("--ecb-n", type=int, default=1, help="抑えに要る 窓の中の発火の数（【ラット】はじけ 3〜7発。1歩 10.67ms に1発までなので 3 ＝ 窓の中 3歩で撃った線）")
 ap.add_argument("--pf-fast-tau", type=float, default=0.0, help="平行線維の学びを 速く消える分にする時定数 秒（0 ＝ 網のまま 消えない）。【マカク】1回の学びは 2試行のうちに消える（Yang & Lisberger 2017）・1試行 約2秒以上 ⇒ 数秒")
 ap.add_argument("--dcn-learn", action="store_true", help="苔状線維 → 小脳核の学び（【マウス】Person & Raman 2010・Pugh & Raman 2008・【ラット】Zhang & Linden 2006、10 §10b【み】12-03 07:49）")
 ap.add_argument("--device", default="cpu", help="cpu ／ cuda（arkhe の GPU。配線は CPU で同じ乱数から作ってから移す）")
@@ -297,6 +300,11 @@ PF_W0 = PF.w.clone()
 w_pf0 = PF.w.sum().item()   # 重さの和の「初め」は --pf-x を掛けたあと（前は掛ける前で、和が ×pf-x に見えた）
 PF_RESP = PF.w > 0; n_cs_pc = 0; n_ltd_resp = 0          # 応える線（mammal は 15%）・複雑スパイク1回で弱まる応える線を数える
 pf_u = torch.zeros_like(PF.w)          # 速く消える分（重さの ln）
+PF_L = PF.w.clone()                    # 学んだ重さ（内因性カンナビノイドの一時の抑えを掛ける前）
+pf_e = torch.zeros_like(PF.w)          # 一時の抑え（ln）。登上線維1回ごとに ln(1 − ecb)・ecb-tau で戻る
+ECB_LN = math.log(1.0 - A.ecb) if A.ecb > 0 else 0.0
+ECB_D = math.exp(-DT / (A.ecb_tau * 1000.0)) if A.ecb > 0 else 1.0
+n_ecb_resp = 0
 PF_FD = math.exp(-DT / (A.pf_fast_tau * 1000.0)) if A.pf_fast_tau > 0 else 1.0
 n_ltd = n_ltp = 0
 p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
@@ -369,10 +377,21 @@ for step in range(A.steps):
         if A.pf_fast_tau > 0:
             _ltp_g = (1.0 - torch.exp(pf_u) / A.pf_max).clamp(min=0.0) if A.pf_max > 0 else 1.0
             pf_u = (pf_u + LN_LTD * ltd.float() + LN_LTP * ltp.float() * _ltp_g) * PF_FD
-            PF.w = PF_W0 * torch.exp(pf_u)
+            PF_L = PF_W0 * torch.exp(pf_u)
         else:
-            _ltp_g = (1.0 - PF.w / PF_W0.clamp(min=1e-30) / A.pf_max).clamp(min=0.0) if A.pf_max > 0 else 1.0
-            PF.w = PF.w * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float() * _ltp_g)
+            _ltp_g = (1.0 - PF_L / PF_W0.clamp(min=1e-30) / A.pf_max).clamp(min=0.0) if A.pf_max > 0 else 1.0
+            PF_L = PF_L * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float() * _ltp_g)
+        if A.ecb > 0:                                 # 一時の抑え（窓の中で ecb-n 回以上撃った線・登上線維の来た歩）
+            g_cnt = torch.zeros(N["顆粒"], dtype=torch.long)
+            for k in range(WIN_LO, WIN_HI + 1):
+                g_cnt += (gr_hist >> k) & 1
+            ecb_hit = cf_now[PF.tgt] & (g_cnt[PF.src] >= A.ecb_n)
+            pf_e = (pf_e + ECB_LN * ecb_hit.float()) * ECB_D
+            PF.w = PF_L * torch.exp(pf_e)
+            if step >= A.skip:
+                n_ecb_resp += int((ecb_hit & PF_RESP).sum())
+        else:
+            PF.w = PF_L
         if A.dcn_learn:
             pn_now = fired["橋核"] > 0
             pn_hist = ((pn_hist << 1) | pn_now.long()) & 63
@@ -467,6 +486,8 @@ if A.pf_max > 0 and bool((PF_W0 > 0).any()):   # --pf-x 0 で線が無いとき�
     print(f"  平行線維の重さ（初め比）：中央 {_rel.median().item():.3f}・99% {_rel.quantile(0.99).item() if _rel.numel() < 16_000_000 else float('nan'):.3f}・最大 {_rel.max().item():.3f}（強まりの頭打ち {A.pf_max}）")
 if not A.no_learn and n_cs_pc > 0:
     _resp = int(PF_RESP.sum()) / N["プルキンエ"]
+    if A.ecb > 0:
+        print(f"  複雑スパイク1回で一時に抑える 応える平行線維（窓で {A.ecb_n} 発以上）：{n_ecb_resp / max(n_cs_pc, 1):.0f} 本／プルキンエ・抑え {A.ecb:.2f}・戻り {A.ecb_tau:g}秒・終わりの抑えの平均（応える線）{float(torch.exp(pf_e[PF_RESP]).mean()):.3f}")
     print(f"  複雑スパイク1回で弱まる 応える平行線維：{n_ltd_resp / n_cs_pc:.0f} 本／プルキンエ（応える線 {_resp:.0f} 本の {100 * n_ltd_resp / n_cs_pc / max(_resp, 1):.1f}%）・応える線の重さ（初め比）の平均 {float((PF.w[PF_RESP] / PF_W0[PF_RESP]).mean()):.3f}")
 if mp_b > 0:
     _pbar = mp_pc / max(mp_n, 1)
