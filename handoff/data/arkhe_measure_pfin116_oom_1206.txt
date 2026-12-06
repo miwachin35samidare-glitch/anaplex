@@ -1,0 +1,8 @@
+cd ~/anaplex
+ANAPLEX_DUTY=0.5 python3 measure_pfin116.py 2000 300 2>&1 | grep --color=never --line-buffered -iE "版 |A 今|足す辺|網の中の辺|B 平行|⇒|止め|error|Killed"
+版 116 ／ 温め 2000・記録 300 歩 ／ 網の中の辺 102,409,894
+［守り］VRAM 12GB まで・1歩 0.5秒 で止める・2秒 進まなければ別のプロセスが落とす（GPU の働き：読める）
+A 今の網：1歩ぜんぶ 中央 91.44ms・平均 93.12ms（300 歩）
+足す辺 442,349（顆粒 95,712 → プルキンエ 32）・受け手の行 215170〜215201（プルキンエの受け手 215138〜215201）
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 1.54 GiB. GPU 0 has a total capacity of 15.92 GiB of which 3.71 GiB is free. 12.00 GiB allowed; Of the allocated memory 10.43 GiB is allocated by PyTorch, with 182.00 MiB allocated in private pools (e.g., CUDA Graphs), and 998.44 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+［VRAM］この回の GPU 全体の山は少なくとも 12.68GB（PyTorch の取り置きの山 11.99 ＋ 外の一番小さい値 0.25）・1秒ごとに見た山 12.68GB（始めから 205秒）・網を組む前 0.25GB・全体 15.92GB）⇒ logs/vram_peak.log

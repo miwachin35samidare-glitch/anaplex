@@ -1,6 +1,6 @@
 """measure_pfin116 — 平行線維 → プルキンエを 網の中（Group2 の辺・周ごと・撃った送り手だけ・グラフの中）へ移したときの 1歩の時間を測る
   （12-06【み】20:21「皮質は疎でやってるのに小脳はやってないの？」・20:29「じゃあ測って」。arkhe の ~/anaplex で。保存しない・網のファイルは変えない）
-  python3 measure_pfin116.py [温め=2000] [記録=300]
+  ANAPLEX_OCC=0 python3 measure_pfin116.py [温め=2000] [記録=300]（ふさがり（版104）は A・B とも切って比べる）
   （コンテナ：python3 measure_pfin116.py 20 10 --test ⇒ CPU・相手 200）
   A：今の網のまま 記録の歩を測る（平行線維は 1歩に1回・網の外の下からの線）
   B：平行線維の線を 網の中の辺に足し（重さはそのまま・網の外の分は重さ 0 にして入力は二重にしない）、温め 300歩のあと 記録の歩を測る
@@ -82,40 +82,56 @@ wn = pf.w.clone().to(g.w.dtype)
 print(f"足す辺 {len(send):,}（顆粒 {ag.n_ch:,} → プルキンエ {ap.n_ch}）・受け手の行 {int(recv.min())}〜{int(recv.max())}"
       f"（プルキンエの受け手 {off_recv[ip]}〜{off_recv[ip + 1] - 1}）", flush=True)
 
+# 差し込み：VRAM の山を増やさないよう、並べ替え（argsort）も全部の写しも作らない（版107h の _order_after_cut と同じ考え）。
+#   今の辺は送り手の順に並んでいる ⇒ 新しい辺の行き先 ＝ 「その送り手以下の今の辺の数 ＋ 自分より前の新しい辺の数」・
+#   今の辺の行き先 ＝ 自分の番号 ＋ 「自分の送り手より小さい新しい辺の数」（塊ごとに数える）。配列は1本ずつ作って古いのをすぐ手放す
+#   ⟲ 12-06 22:4x 初めの版：cat ＋ argsort（64bit 1億本）で 1.54GiB を取ろうとして VRAM 12GB の守りで落ちた
+CH = 1 << 22
 with torch.no_grad():
+    if getattr(g, "_occ", None) is not None:
+        sys.exit("⚠️ ふさがり（版104）が入っている：ANAPLEX_OCC=0 で回す（A・B とも同じ条件で比べる）")
     g.flush_all()
-    occ = getattr(g, "_occ", None)
-    if occ is not None:
-        occ.rewire_pre()
-    E0 = len(g.w)
+    if cuda:
+        torch.cuda.empty_cache()
+    E0, n = len(g.w), len(send)
     k0 = g.k_start[0].item()
-    ref = int(torch.nonzero(~g.e_inh).squeeze(1)[0])                    # 短期の増減の行の置き場（あとで引き直す）
-    cat = lambda t, add: torch.cat([t, add.to(t.dtype)])
-    e_src = cat(g.e_src, send)
-    o = torch.argsort(e_src.long(), stable=True)                        # 今の辺の順は変えず、送り手の所へ差し込む
-    g.e_src = e_src[o]
-    g.e_recv = cat(g.e_recv, recv)[o]
-    g.w = cat(g.w, wn)[o]
-    g.e_inh = g.is_inh_all[g.e_src.long()]
-    g.elig = torch.zeros_like(g.w)
-    g.k_start = torch.full((len(g.w),), k0, dtype=g.k_start.dtype, device=g.w.device)
+    ref = int(torch.nonzero(~g.e_inh[:CH]).squeeze(1)[0])                 # 短期の増減の行の置き場（あとで引き直す）
+    ns, nperm = torch.sort(send.long())
+    ns32 = ns.to(g.e_src.dtype)
+    new_final = torch.searchsorted(g.e_src, ns32, right=True) + torch.arange(n, device=ns.device)
+    old_src = g.e_src
+
+    def place(t_old, new_vals):
+        out = torch.empty(E0 + n, dtype=t_old.dtype, device=t_old.device)
+        out[new_final] = new_vals.to(t_old.dtype)
+        for a in range(0, E0, CH):
+            b_ = min(E0, a + CH)
+            idx = torch.arange(a, b_, device=t_old.device) + torch.searchsorted(ns32, old_src[a:b_], right=False)   # 同じ送り手では 今の辺が先・新しい辺が後
+            out[idx] = t_old[a:b_]
+        return out
+
+    g.e_recv = place(g.e_recv, recv[nperm])
+    g.w = place(g.w, wn[nperm])
+    g.elig = place(g.elig, torch.zeros(n, device=wn.device))
+    g.k_start = torch.full((E0 + n,), k0, dtype=g.k_start.dtype, device=g.w.device)
     if g.stp is not None:
         for nm in ("row", "state", "fac", "last", "deplete"):
             t_ = getattr(g.stp, nm)
-            setattr(g.stp, nm, torch.cat([t_, t_[ref].repeat(len(send))])[o])
-    pos = torch.empty_like(o)
-    pos[o] = torch.arange(len(o), device=o.device)
-    newpos = pos[E0:]
+            setattr(g.stp, nm, place(t_, t_[ref].expand(n) if t_.dim() == 1 else t_[ref].expand(n, *t_.shape[1:])))
+    g.e_src = place(old_src, ns32)
+    del old_src
+    g.e_inh = torch.empty(E0 + n, dtype=torch.bool, device=g.w.device)
+    torch.index_select(g.is_inh_all, 0, g.e_src, out=g.e_inh)          # 32bit の番号のまま（64bit の写しを作らない）
     if g.stp is not None:
-        g.stp.redraw(newpos, g.e_inh[newpos], g.is_inh_r[g.e_recv[newpos].long()])
-    if occ is not None:
-        occ.rewire_map(pos.to(torch.int32), newpos)
+        g.stp.redraw(new_final, g.e_inh[new_final], g.is_inh_r[g.e_recv[new_final].long()])
     g.start = g._starts()
     g._amp_buf = None; g._amp_prev = None; g._rr_idx = None
     g._fS = None; g._gX = {}; g._graphs = {}; g._gpins = None
-    if occ is not None:
-        occ.rewire_done()
     pf.w.zero_()                                                         # 網の外の分は 0（入力を二重にしない）
+    if cuda:
+        torch.cuda.empty_cache()
+    ok = bool((g.e_src[1:] >= g.e_src[:-1]).all())
+    print(f"  送り手の順に並んでいるか：{ok}", flush=True)
 print(f"網の中の辺 {E0:,} → {len(g.w):,}", flush=True)
 
 run(300, "B の温め")
