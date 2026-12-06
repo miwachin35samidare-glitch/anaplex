@@ -294,6 +294,7 @@ DL_PRD = math.exp(-DT / 200.0)
 n_dl_ltd = n_dl_ltp = 0
 PF.w *= A.pf_x
 PF_W0 = PF.w.clone()
+w_pf0 = PF.w.sum().item()   # 重さの和の「初め」は --pf-x を掛けたあと（前は掛ける前で、和が ×pf-x に見えた）
 PF_RESP = PF.w > 0; n_cs_pc = 0; n_ltd_resp = 0          # 応える線（mammal は 15%）・複雑スパイク1回で弱まる応える線を数える
 pf_u = torch.zeros_like(PF.w)          # 速く消える分（重さの ln）
 PF_FD = math.exp(-DT / (A.pf_fast_tau * 1000.0)) if A.pf_fast_tau > 0 else 1.0
