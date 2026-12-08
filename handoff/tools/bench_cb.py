@@ -106,7 +106,7 @@ ap.add_argument("--e3-golgi-ahp-tau", type=float, default=75.0, help="--elem3：
 ap.add_argument("--e3-nmda", type=float, default=0.35, help="--elem3：苔状線維 → 顆粒 の NMDA。−82mV で 1発の電荷のうち NMDA の割合（【ラット P17〜30・33℃】ひとつずつの EPSC 35 ± 20%・はじけの中 39〜46%、Schwartz 2012）。0 ＝ なし")
 ap.add_argument("--e3-set", default="", help="--elem3：部品を置き換えて試す（分けるためだけ）。例 顆粒.tm=7,ゴルジ.th=20")
 ap.add_argument("--e3-ext", default="rand", choices=("rand", "c0"), help="--elem3：外から来る線（苔状線維・登上線維）が この歩のどの周に届くか。rand ＝ 送り手ごとに でたらめな1周（人は連続の時刻）／ c0 ＝ 歩の頭")
-ap.add_argument("--e3-onebit", action="store_true", help="--elem3：前の渡し方に戻す（外へは 1歩に撃ったか 0／1・外から来る1発は でたらめな1周）。既定は 1歩の中の発火を全部 その周で渡す（10 §4 の B、【み】12-08 19:02「変えて」）")
+ap.add_argument("--e3-onebit", action="store_true", help="--elem3：前の渡し方に戻す（外へは 1歩に撃ったか 0／1）。既定は 1歩に撃った数を渡す（10 §4 の B、【み】12-08 19:02「変えて」。領野どうしは 1歩に1回のまま【み】19:22）")
 ap.add_argument("--e3-acg", type=int, default=200, help="--elem3：撃ったあとの倍率（自己相関 ÷ 30〜50ms の平均）を出す体の数（型ごと）。マーモセットの倍率（Fakharian 2025）と比べる確かめ")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
@@ -468,9 +468,8 @@ cntd = fired                                                # 率を数える分
 spk_tot = {nm: 0.0 for nm in GROUP}; spk_steps = {nm: 0.0 for nm in GROUP}   # 周：撃った歩の中の発火の数
 cnt = {nm: 0.0 for nm in CELLS + SRC}
 gr_hist = torch.zeros(N["顆粒"], dtype=torch.long)   # 顆粒が撃った歩の跡（bit k ＝ k 歩前）
-# 1歩の中の発火を全部渡す（B）：送り手（橋核・赤核）を周ごとに撃たせ、外から小脳の皮質へ来る1発は 撃った周の位置のまま 1歩遅れて届く
+# 1歩に撃った数を渡す（B）：送り手（橋核・赤核）は自分の中で周ごとに撃ち、外へは 1歩に撃った数だけ渡す（周の位置は渡さない）
 BURST = E3 and not A.e3_onebit
-src_cyc = {}                                          # 1歩前の送り手の 周ごとの発火（R_CYC × 体）
 n_multi, n_fstep = {}, {}                             # 確かめ：撃った歩のうち 2発以上の割合
 if BURST:
     # 橋核（苔状線維）：撃ってからの撃ちやすさ ＝【マーモセット】苔状線維（軸索）1,716本の 自己相関 ÷ 30〜50ms の平均 の中央（Fakharian 2025、
@@ -628,8 +627,11 @@ for step in range(A.steps):
                 sp = SRC_OF[l.name]
                 if l.name in INNER:
                     src = e3_prev[sp]
-                elif BURST and sp in src_cyc:
-                    src = src_cyc[sp][c]                 # 1歩前の送り手の その周の発火（周の位置を保ったまま 1歩遅れて届く）
+                elif BURST:
+                    # 領野どうしは 1歩に1回・渡すのは 撃った数だけ（周の位置は渡さない：1歩はハードの制約【み】10-11・10-14、10 §4）。
+                    #   受け手の側で 送り手ごとに でたらめな周から 1周に1発ずつ置く【C】
+                    k_ = c - torch.minimum(ext_c[sp], (R_CYC - fired[sp]).clamp(min=0).long())   # 歩の中に収まるよう始めを前へ
+                    src = ((k_ >= 0) & (k_.float() < fired[sp])).float()
                 else:
                     src = fired[sp] * (ext_c[sp] == c).float()
                 if float(src.sum()) == 0.0:
@@ -818,7 +820,6 @@ for step in range(A.steps):
             else:
                 new[nm] = (torch.rand(N[nm], generator=g, device="cpu").to(DEV) < p_src[nm]).float()
     fired = new
-    src_cyc = src_next
     if BURST and step >= A.skip:
         for nm in src_next:
             n_multi[nm] = n_multi.get(nm, 0.0) + float((new[nm] >= 2).sum()); n_fstep[nm] = n_fstep.get(nm, 0.0) + float((new[nm] > 0).sum())
@@ -846,7 +847,7 @@ for nm in CELLS + SRC:
 if E3:
     print("  型3：発火の数そのもの（Hz、周で数えた）" + "・".join(f"{nm} {spk_tot[nm] / ((A.steps - A.skip) * DT / 1000.0) / N[nm]:.1f}" for nm in GROUP)
           + "（【マカク】ゴルジ 12.5・分子層 20.8・プルキンエ 46.9（片葉の側、見つめる、Herzfeld & Lisberger）／【マーモセット】分子層 27・プルキンエ 52・顆粒の層の介在 12.5（Fakharian））")
-    print("  型3 渡し方：" + ("1歩の中の発火を全部 その周で（B）。撃った歩のうち 2発以上：" + "・".join(f"{nm} {n_multi.get(nm, 0) / max(1.0, n_fstep.get(nm, 0)):.1%}" for nm in list(GROUP) + list(SRC))
+    print("  型3 渡し方：" + ("1歩に撃った数（B、受け手で でたらめな周から 1周に1発）。撃った歩のうち 2発以上：" + "・".join(f"{nm} {n_multi.get(nm, 0) / max(1.0, n_fstep.get(nm, 0)):.1%}" for nm in list(GROUP) + list(SRC))
                          if BURST else "1歩に撃ったか（前の形、--e3-onebit）"))
     MARM = {"プルキンエ": "1ms 0.01・3ms 0.02・5ms 0.09・7ms 0.30・10ms 0.85・15ms 1.16・半分 9ms",
             "分子層": "1ms 0.04・2ms 0.16・3ms 0.38・5ms 0.56・半分 5ms", "ゴルジ": "10ms 0.14・20ms 0.48・30ms 0.82・半分 21ms（顆粒の層の介在）", "顆粒": "（霊長類に無い）"}
