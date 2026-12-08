@@ -101,7 +101,8 @@ ap.add_argument("--pf-x", type=float, default=1.0, help="平行線維 → プル
 ap.add_argument("--pf-per-pc", type=float, default=0.0, help="プルキンエ1体の平行線維の数を K によらず一定に（0 ＝ 前のまま 確率 0.145 × 顆粒の数 ⇒ K とともに増える）。K 32 の 0.145 なら 約13,900")
 ap.add_argument("--cyc", type=int, default=1, help="小脳の皮質（顆粒・ゴルジ・分子層・プルキンエ）を 1歩の中で この数の周（1歩 ÷ これ ms）で回す。中の線（平行線維・顆粒→ゴルジ・顆粒→分子層・分子層→プルキンエ・ゴルジ→顆粒）は周ごと・外から来る線は 送り手ごとに でたらめな1周に届く・外へは 1歩に1回 撃ったか。不応期 3周（網と同じ）。1 ＝ 今まで（12-07【み】「数値の合わせ直しがどのくらい要るのか見てから」）")
 ap.add_argument("--elem3", action="store_true", help="--cyc と一緒に：小脳の皮質の4型を 周ごとのコンダクタンスの膜（皮質の型3 と同じ式）にする。部品（膜の時定数・閾値・撃ったあとの谷・不応・線ごとの届いた1発の減り）は 哺乳類の細胞の性質の測り（【み】12-08 12:18、10 §10b・組み表_小脳の周_案 §3）。届いた1発は1回だけ届き 線の時定数で減る・外から来る線は 送り手ごとに でたらめな1周に届く・外へは 1歩に1回 撃ったか")
-ap.add_argument("--e3-golgi-ahp", type=float, default=-1.0, help="--elem3：ゴルジが撃つたびに足す 遅い過分極のコンダクタンス（漏れの倍、逆転は谷 −80mV）。負 ＝ 測りから出す【計算】：【ラット P25・35℃】苔状線維 4本をそろえて入れると でたらめな時刻で 50% 撃つ（1本 EPSP 8.5mV、Kanichay & Silver 2008）を 素子1つで満たす大きさを二分で探す。0 ＝ なし")
+ap.add_argument("--e3-golgi-ahp", type=float, default=-1.0, help="--elem3：ゴルジが撃つたびに足す 遅い過分極のコンダクタンス（漏れの倍、逆転は谷 −80mV）。負 ＝ calib_golgi_e3 の値【計算】（苔状線維 4本で でたらめな時刻に 50%、Kanichay & Silver 2008）。0 ＝ なし")
+ap.add_argument("--e3-golgi-noise", type=float, default=-1.0, help="--elem3：ゴルジの膜のゆらぎ（定常の SD、mV）。負 ＝ calib_golgi_e3 の値【計算】（自分で撃つ CV 9.7%%、35〜37℃、Forti 2006）。0 ＝ なし")
 ap.add_argument("--e3-golgi-ahp-tau", type=float, default=75.0, help="--elem3：遅い過分極の戻りの時定数 ms。測りは無い（【ラット】撃つ見込みが半分に戻る 52 ± 29ms、Kanichay & Silver 2008 ⇒ 52/ln2【計算・粗い】）")
 ap.add_argument("--e3-nmda", type=float, default=0.35, help="--elem3：苔状線維 → 顆粒 の NMDA。−82mV で 1発の電荷のうち NMDA の割合（【ラット P17〜30・33℃】ひとつずつの EPSC 35 ± 20%・はじけの中 39〜46%、Schwartz 2012）。0 ＝ なし")
 ap.add_argument("--e3-set", default="", help="--elem3：部品を置き換えて試す（分けるためだけ）。例 顆粒.tm=7,ゴルジ.th=20")
@@ -317,8 +318,10 @@ if E3:
     #   平行線維 → 分子層 0.7（Beierlein & Regehr 2006）・平行線維 → プルキンエ 11.1（大人のラット 32℃、Isope & Barbour 2002）・登上線維 6.4（Llano 1991）・
     #   分子層 → プルキンエ 10【C】（ラット 7〜13ms・温度不明、Vincent 1992 の要旨。⚠️ 体温近くの値なし）・
     #   ゴルジ → 顆粒 15.6【計算】（1本の半分になる時間 平均 10.8ms ÷ ln2、Crowley 2009）
+    # 12-08 20時：登上線維 6.4 → 4.5ms【マウス P13〜22・30〜33℃・0.05Hz】Rudolph 2011 Neuron（doi 10.1016/j.neuron.2011.03.029。2Hz で 5.3ms）
+    #             分子層 → プルキンエ 10.0 → 1.9ms【ラット P12・37℃・中の Cl 10mM（生理に近い）】Houston 2009 J Neurosci（doi 10.1523/JNEUROSCI.1670-09.2009。Cl 150mM で 2.7ms・室温では 10ms）⚠️ P12（若い）
     TAU_SYN = {"苔状線維": [(0.43, 0.914 * 0.94), (4.38, 0.086 * 0.94), (12.1, 0.06)], "橋核→ゴルジ": [(0.6, 0.79), (4.4, 0.21)], "顆粒→ゴルジ": [(1.3, 1.0)],
-               "顆粒→分子層": [(0.7, 1.0)], "平行線維": [(11.1, 1.0)], "登上線維": [(6.4, 1.0)], "分子層→プルキンエ": [(10.0, 1.0)],
+               "顆粒→分子層": [(0.7, 1.0)], "平行線維": [(11.1, 1.0)], "登上線維": [(4.5, 1.0)], "分子層→プルキンエ": [(1.9, 1.0)],
                "ゴルジ→顆粒": [(15.6, 1.0)]}
     #   2つの成分（山の割合）：苔状線維 → 顆粒 速い 0.43ms 91.4%・遅い 4.38ms（1量子、Cathala 2003 表1）＋ 溢れ（spillover）山の 6%・12.1ms【計算】
     #     （【ラット P25〜35・36℃】溢れは 山の 約6%（180pS ÷ 2.3nS）で 1発の電荷の半分、DiGregorio 2007 ⇒ 6% × τ ＝ 94% × 0.77ms の積分 ⇒ τ 12.1ms。
@@ -368,65 +371,50 @@ if E3:
             mid = 0.5 * (lo_ + hi_)
             lo_, hi_ = (mid, hi_) if _e3_rate(nm, mid, ah) < hz else (lo_, mid)
         return 0.5 * (lo_ + hi_)
-    # ゴルジの遅い過分極の大きさを 測りから出す【計算】（--e3-golgi-ahp 負）：
-    #   【ラット P25・35℃】苔状線維 4本をそろえて（−260pA）入れると 自分で撃っている途中の でたらめな時刻で 50% 撃つ・1本の EPSP 8.5 ± 2.2mV（Kanichay & Silver 2008）
-    #   ⇒ 素子1つ（入力なしで --golgi-hz）の 撃ってからの各周に 4本（1本が 谷から 8.5mV の山）を入れ、5ms のうちに撃つ割合が 50% になる大きさを二分で探す
-    GO_MF_COMPS = [(0.6, 0.79), (4.4, 0.21)]
-    def _go_volley_p(ah, i0v, n_mf=4, epsp=8.5, win_ms=5.0):
-        p = PARTS["ゴルジ"]; tm, th, r = p["tm"], p["th"], p["r"]
-        g1 = epsp / _peak_mv(p, GO_MF_COMPS)
-        v = 0.0; a = 0.0; last = -10 ** 9; spikes = []
-        def stepf(v, a, G):
-            ge = sum(Gk * ts / DTC * (1.0 - math.exp(-DTC / ts)) for Gk, (ts, _) in zip(G, GO_MF_COMPS))
-            gt = 1.0 + ge + a; vi = (p["erev"] * ge + i0v) / gt
-            return vi + (v - vi) * math.exp(-DTC * gt / tm)
-        st = []
-        for k in range(int(3000.0 / DTC)):          # 落ち着くまで回し、最後の2発の間を1周期として覚える
-            v = stepf(v, a, [0.0, 0.0]); a *= E3_AHP_D
-            if v > th and k - last >= r:
-                v = p["reset"]; last = k; a += ah; spikes.append(k); st.append((v, a))
-        if len(spikes) < 3:
-            return None, None
-        isi = spikes[-1] - spikes[-2]; v0, a0 = st[-2]
-        nwin = max(1, int(round(win_ms / DTC))); hit = []
-        for ph in range(1, isi + 1):
-            v, a, age = v0, a0, 0; G = [0.0, 0.0]; fired = False
-            for k in range(ph + nwin):
-                if k == ph - 1:
-                    G = [n_mf * g1 * fr for _, fr in GO_MF_COMPS]
-                v = stepf(v, a, G); a *= E3_AHP_D; G = [Gk * math.exp(-DTC / ts) for Gk, (ts, _) in zip(G, GO_MF_COMPS)]
-                age += 1
-                if v > th and age >= r:
-                    if k >= ph - 1:
-                        fired = True; break
-                    v = p["reset"]; age = 0; a += ah   # 入れる前に自分で撃った（周期の端）
-            hit.append(fired)
-        first = next((i + 1 for i, h in enumerate(hit) if h), None)
-        return sum(hit) / len(hit), (first * DTC if first else None, isi * DTC)
-    E3_GO_AHP = A.e3_golgi_ahp
-    if "ゴルジ" in GROUP and A.e3_golgi_ahp < 0 and A.golgi_hz > 0:
-        p0, _ = _go_volley_p(0.0, _i0_for("ゴルジ", A.golgi_hz, 0.0))
-        if p0 is not None and p0 > 0.5:
-            lo_, hi_ = 0.0, 50.0
-            for _ in range(30):
-                mid = 0.5 * (lo_ + hi_)
-                pm, _ = _go_volley_p(mid, _i0_for("ゴルジ", A.golgi_hz, mid))
-                lo_, hi_ = (mid, hi_) if (pm is None or pm > 0.5) else (lo_, mid)
-            E3_GO_AHP = 0.5 * (lo_ + hi_)
-        else:
-            E3_GO_AHP = 0.0
-        pp, (t1, per) = _go_volley_p(E3_GO_AHP, _i0_for("ゴルジ", A.golgi_hz, E3_GO_AHP))
-        print(f"型3 ゴルジの遅い過分極【計算】：過分極なしなら 苔状線維 4本で {p0:.0%} 撃つ ⇒ 1発ごと {E3_GO_AHP:.3f}（漏れの倍・戻り {A.e3_golgi_ahp_tau:g}ms）で {pp:.0%}。"
-              f"撃ってから 4本で撃てるまで {t1:.1f}ms（周期 {per:.0f}ms。【ラット】半分に戻る 52 ± 29ms・撃てる最短 58 ± 17ms ⇒ 50% を合わせると 周期の半分になる形なので 別の確かめにはならない）", flush=True)
-    elif A.e3_golgi_ahp < 0:
-        E3_GO_AHP = 0.0
+    # ゴルジの膜のゆらぎ σ と 遅い過分極 A（漏れの倍）【計算】：calib_golgi_e3.py（data/container_calib_golgi_e3_1208.txt）
+    #   自分で撃つ 9.3Hz・CV 9.7%（35〜37℃、シナプスを止めても CV は変わらない、Forti 2006）・苔状線維 4本で でたらめな時刻に 50%（35℃、Kanichay & Silver 2008）
+    #   ⟲ 12-08 16時の 雑音の無い素子での二分（A 15.4）は「周期の半分まで撃てない壁」になった ⇒ 膜のゆらぎを 測りの CV から入れて出し直した
+    #   出した値：τa 75ms σ 3.25・A 13.68 ／ 40ms 3.94・18.02 ／ 20ms 3.38・49.42（どれも 9.3Hz・CV 約0.10・4本で 50%）
+    #   確かめ：撃ってから 4本で撃つ割合が一番高い所の半分に戻るのは 約55〜60ms（【ラット】52 ± 29ms）
+    GO_CAL = {75.0: (3.25, 13.682), 40.0: (3.94, 18.018), 20.0: (3.38, 49.424)}   # 戻りの時定数 τa（ms）→ (σ mV, A)。τa の測りは無い
+    _cal = GO_CAL.get(float(A.e3_golgi_ahp_tau))
+    if _cal is None:
+        print(f"⚠️ 型3 ゴルジ：τa {A.e3_golgi_ahp_tau:g}ms の calib が無い（{sorted(GO_CAL)}）⇒ σ・A は --e3-golgi-noise・--e3-golgi-ahp で渡す（無ければ 0）", flush=True)
+        _cal = (0.0, 0.0)
+    E3_GO_AHP = _cal[1] if A.e3_golgi_ahp < 0 else A.e3_golgi_ahp
+    E3_SIG = {nm: 0.0 for nm in GROUP}
+    E3_SIG["ゴルジ"] = _cal[0] if A.e3_golgi_noise < 0 else A.e3_golgi_noise
+    def _e3_rate_v(nm, i0v, ahp, sig, n=200, n_ms=3000.0):   # 膜のゆらぎありの率（n 体を並べて、calib と同じ式）
+        p = PARTS[nm]; v = torch.zeros(n); a = torch.zeros(n); age = torch.full((n,), 99, dtype=torch.long); cnt = 0.0
+        gen = torch.Generator().manual_seed(1); nst = int(n_ms / DTC)
+        for k in range(nst):
+            gt = 1.0 + a; vi = i0v / gt; e = torch.exp(-DTC * gt / p["tm"])
+            v = vi + (v - vi) * e + sig * torch.sqrt(1 - e * e) * torch.randn(n, generator=gen)
+            a = a * E3_AHP_D; age += 1
+            f = (v > p["th"]) & (age >= p["r"])
+            v = torch.where(f, torch.full_like(v, p["reset"]), v); a = a + ahp * f.float(); age = torch.where(f, torch.zeros_like(age), age)
+            if k * DTC >= 500.0:
+                cnt += float(f.sum())
+        return cnt * 1000.0 / (n * (n_ms - 500.0))
+    _i0_scalar = _i0_for
+    def _i0_for(nm, hz, ah):
+        if E3_SIG[nm] <= 0:
+            return _i0_scalar(nm, hz, ah)
+        lo_, hi_ = 0.0, PARTS[nm]["th"] * 20.0
+        for _ in range(18):
+            mid = 0.5 * (lo_ + hi_)
+            lo_, hi_ = (mid, hi_) if _e3_rate_v(nm, mid, ah, E3_SIG[nm]) < hz else (lo_, mid)
+        return 0.5 * (lo_ + hi_)
+    if "ゴルジ" in GROUP:
+        print(f"型3 ゴルジ：膜のゆらぎ σ {E3_SIG['ゴルジ']:.2f}mV・遅い過分極 1発ごと {E3_GO_AHP:.3f}（漏れの倍・戻り {A.e3_golgi_ahp_tau:g}ms）【計算 calib_golgi_e3】", flush=True)
     E3_I0 = {nm: 0.0 for nm in GROUP}
     for nm, hz in (("プルキンエ", (A.pc_alone_hz if A.pc_alone_hz > 0 else PC_HZ)), ("分子層", A.mli_hz), ("ゴルジ", A.golgi_hz)):
         if hz <= 0:
             continue
         ah = E3_GO_AHP if nm == "ゴルジ" else 0.0
         E3_I0[nm] = _i0_for(nm, hz, ah)
-        print(f"型3 {nm}：入力なしで {_e3_rate(nm, E3_I0[nm], ah):.1f}Hz になる定常の電位 {E3_I0[nm]:.2f}mV（閾値 {PARTS[nm]['th']}）", flush=True)
+        _hz = _e3_rate_v(nm, E3_I0[nm], ah, E3_SIG[nm]) if E3_SIG[nm] > 0 else _e3_rate(nm, E3_I0[nm], ah)
+        print(f"型3 {nm}：入力なしで {_hz:.1f}Hz になる定常の電位 {E3_I0[nm]:.2f}mV（閾値 {PARTS[nm]['th']}）", flush=True)
     # 苔状線維 → 顆粒 の NMDA【ラット P17〜30・33℃・Mg 1.5mM】Schwartz 2012：
     #   形 上がり 1.14ms・減り 8.10ms 64.12%＋37.0ms 35.88% ⇒ 上がりは入れず（1周ほど）電荷を保つ山にする【計算】
     #   Mg の外れ m(V)（Woodhull、C1 3.70mM・C2 0.033mM・δ_bind 0.34・δ_perm 0.47、z 2・33℃）。式の形は PDF の抜き出しで符号が落ちていた ⇒
@@ -482,12 +470,20 @@ if BURST:
         tab = torch.tensor(_MF_LAG)
         m = tab[lo] * (1 - fr) + tab[hi] * fr
         return torch.where(lag < 1.0, torch.full_like(m, _MF_LAG[0]) * lag.clamp(min=0.0), m).where(lag < 10.0, torch.ones_like(m))
+    def _mf_mult_f(age_cyc):                          # 同じ倍を ふつうの数で（割り戻しの計算用、GPU を呼ばない）
+        lag = age_cyc * DTC
+        if lag >= 10.0:
+            return 1.0
+        if lag < 1.0:
+            return _MF_LAG[0] * lag
+        i = lag - 1.0; lo = min(int(i), 9); hi = min(lo + 1, 9); fr = min(max(i - lo, 0.0), 1.0)
+        return _MF_LAG[lo] * (1 - fr) + _MF_LAG[hi] * fr
     def _mf_scale(hz):                                # 戻りで減る分を割り戻し、平均の率を hz に保つ倍【計算】（くり返しの間隔の平均 ＝ 1/hz）
         lo_, hi_ = 1.0, 3.0
         for _ in range(30):
             mid = 0.5 * (lo_ + hi_); surv = 1.0; mean = 0.0
             for a in range(1, 20000):
-                h = min(1.0, hz * DTC / 1000.0 * mid * float(_mf_mult(torch.tensor([a]))[0]))
+                h = min(1.0, hz * DTC / 1000.0 * mid * _mf_mult_f(a))
                 mean += surv * h * a * DTC; surv *= (1 - h)
                 if surv < 1e-9:
                     break
@@ -660,7 +656,10 @@ for step in range(A.steps):
                     ge = ge + sum(x * av for x, av in zip(e3_N, E3_N_AVG)) * _mg_unblock(e3_v[nm] - p["erev"])
                 gt = 1.0 + ge + gi
                 vinf_ = (p["erev"] * ge + E3_I0[nm]) / gt
-                e3_v[nm] = vinf_ + (e3_v[nm] - vinf_) * torch.exp(-DTC * gt / p["tm"])
+                _e = torch.exp(-DTC * gt / p["tm"])
+                e3_v[nm] = vinf_ + (e3_v[nm] - vinf_) * _e
+                if E3_SIG[nm] > 0:                   # 膜のゆらぎ（ゴルジ、calib_golgi_e3）
+                    e3_v[nm] = e3_v[nm] + E3_SIG[nm] * torch.sqrt(1 - _e * _e) * torch.randn(N[nm], generator=g, device="cpu").to(DEV)
                 f = (e3_v[nm] > E3_TH[nm]) & (refr[nm] >= p["r"])
                 e3_v[nm] = torch.where(f, torch.full_like(e3_v[nm], p["reset"]), e3_v[nm])
                 refr[nm] = torch.where(f, torch.zeros_like(refr[nm]), refr[nm] + 1)
