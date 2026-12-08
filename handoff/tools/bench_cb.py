@@ -106,6 +106,7 @@ ap.add_argument("--e3-golgi-ahp-tau", type=float, default=75.0, help="--elem3：
 ap.add_argument("--e3-nmda", type=float, default=0.35, help="--elem3：苔状線維 → 顆粒 の NMDA。−82mV で 1発の電荷のうち NMDA の割合（【ラット P17〜30・33℃】ひとつずつの EPSC 35 ± 20%・はじけの中 39〜46%、Schwartz 2012）。0 ＝ なし")
 ap.add_argument("--e3-set", default="", help="--elem3：部品を置き換えて試す（分けるためだけ）。例 顆粒.tm=7,ゴルジ.th=20")
 ap.add_argument("--e3-ext", default="rand", choices=("rand", "c0"), help="--elem3：外から来る線（苔状線維・登上線維）が この歩のどの周に届くか。rand ＝ 送り手ごとに でたらめな1周（人は連続の時刻）／ c0 ＝ 歩の頭")
+ap.add_argument("--e3-onebit", action="store_true", help="--elem3：前の渡し方に戻す（外へは 1歩に撃ったか 0／1・外から来る1発は でたらめな1周）。既定は 1歩の中の発火を全部 その周で渡す（10 §4 の B、【み】12-08 19:02「変えて」）")
 ap.add_argument("--e3-acg", type=int, default=200, help="--elem3：撃ったあとの倍率（自己相関 ÷ 30〜50ms の平均）を出す体の数（型ごと）。マーモセットの倍率（Fakharian 2025）と比べる確かめ")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
@@ -150,7 +151,7 @@ class Line:
         e = torch.nonzero(fired_src[self.src] > 0).squeeze(1)
         if len(e):
             a = self.w[e] if self.stp is None else self.w[e] * self.stp.release_at(e, self.t)
-            out.index_add_(0, self.tgt[e], a)
+            out.index_add_(0, self.tgt[e], a * fired_src[self.src][e])   # 1歩に 2発以上なら その数だけ（短期の増減は 1歩に1回引いた値を使い回す【C】）
         self.t += 1
         return out * self.gain
 
@@ -467,7 +468,54 @@ cntd = fired                                                # 率を数える分
 spk_tot = {nm: 0.0 for nm in GROUP}; spk_steps = {nm: 0.0 for nm in GROUP}   # 周：撃った歩の中の発火の数
 cnt = {nm: 0.0 for nm in CELLS + SRC}
 gr_hist = torch.zeros(N["顆粒"], dtype=torch.long)   # 顆粒が撃った歩の跡（bit k ＝ k 歩前）
+# 1歩の中の発火を全部渡す（B）：送り手（橋核・赤核）を周ごとに撃たせ、外から小脳の皮質へ来る1発は 撃った周の位置のまま 1歩遅れて届く
+BURST = E3 and not A.e3_onebit
+src_cyc = {}                                          # 1歩前の送り手の 周ごとの発火（R_CYC × 体）
+n_multi, n_fstep = {}, {}                             # 確かめ：撃った歩のうち 2発以上の割合
+if BURST:
+    # 橋核（苔状線維）：撃ってからの撃ちやすさ ＝【マーモセット】苔状線維（軸索）1,716本の 自己相関 ÷ 30〜50ms の平均 の中央（Fakharian 2025、
+    #   data/marmoset_cb_afterspike_curves_fakharian.csv）の 10ms までの戻り（1 未満の所）。11〜40ms の 1 を越える肩は 課題の率の動きが混ざる見込み【見】⇒ 1 とする【C】
+    _MF_LAG = [0.0819, 0.3333, 0.4582, 0.5639, 0.6488, 0.7229, 0.7970, 0.8704, 0.9393, 1.0]   # 1〜10ms
+    def _mf_mult(age_cyc):                            # age：撃ってからの周（撃った周 ＝ 0）
+        lag = age_cyc.float() * DTC
+        i = (lag - 1.0).clamp(min=0.0)
+        lo = i.floor().long().clamp(max=9); hi = (lo + 1).clamp(max=9); fr = (i - lo.float()).clamp(0.0, 1.0)
+        tab = torch.tensor(_MF_LAG)
+        m = tab[lo] * (1 - fr) + tab[hi] * fr
+        return torch.where(lag < 1.0, torch.full_like(m, _MF_LAG[0]) * lag.clamp(min=0.0), m).where(lag < 10.0, torch.ones_like(m))
+    def _mf_scale(hz):                                # 戻りで減る分を割り戻し、平均の率を hz に保つ倍【計算】（くり返しの間隔の平均 ＝ 1/hz）
+        lo_, hi_ = 1.0, 3.0
+        for _ in range(30):
+            mid = 0.5 * (lo_ + hi_); surv = 1.0; mean = 0.0
+            for a in range(1, 20000):
+                h = min(1.0, hz * DTC / 1000.0 * mid * float(_mf_mult(torch.tensor([a]))[0]))
+                mean += surv * h * a * DTC; surv *= (1 - h)
+                if surv < 1e-9:
+                    break
+            lo_, hi_ = (mid, hi_) if mean > 1000.0 / hz else (lo_, mid)
+        return 0.5 * (lo_ + hi_)
+    _MF_SC = {}
+    src_age = {nm: torch.full((N[nm],), 10 ** 6, dtype=torch.long) for nm in SRC}
+    def src_gen(nm, rate_hz):
+        """送り手を周ごとに撃たせる。返す：この歩の発火の数・周ごとの発火（R_CYC × 体）。橋核は苔状線維の戻り、赤核は戻りなし（値なし【C】）"""
+        rate_hz = torch.as_tensor(rate_hz, dtype=torch.float32).expand(N[nm]).clone()
+        if nm == "橋核":
+            for hz in set(float(x) for x in rate_hz.unique()):
+                if hz > 0 and hz not in _MF_SC:
+                    _MF_SC[hz] = _mf_scale(hz)
+            sc = torch.tensor([_MF_SC.get(float(x), 1.0) for x in rate_hz])
+        ras = torch.zeros((R_CYC, N[nm]))
+        for c in range(R_CYC):
+            src_age[nm] += 1
+            p_ = rate_hz * DTC / 1000.0
+            if nm == "橋核":
+                p_ = p_ * sc * _mf_mult(src_age[nm])
+            f = (torch.rand(N[nm], generator=g, device="cpu").to(DEV) < p_).float()
+            src_age[nm] = torch.where(f > 0, torch.zeros_like(src_age[nm]), src_age[nm])
+            ras[c] = f
+        return ras.sum(0), ras
 WIN_LO, WIN_HI = (int(x) for x in A.win.split(","))
+gr_cnt_hist = torch.zeros((WIN_HI + 1, N["顆粒"]), dtype=torch.int16)   # 顆粒の 歩ごとの発火の数（k 歩前）
 WIN_MASK = ((1 << (WIN_HI - WIN_LO + 1)) - 1) << WIN_LO
 cf_age = torch.full((N["プルキンエ"],), 10 ** 6, dtype=torch.long)
 w_pf0 = PF.w.sum().item()
@@ -545,6 +593,7 @@ for step in range(A.steps):
             continue
         (I if ln.inh else X)[TGT_OF[ln.name]] += v
     new = {}
+    src_next = {}
     for nm in CELLS:
         if nm in GROUP:
             continue
@@ -579,6 +628,8 @@ for step in range(A.steps):
                 sp = SRC_OF[l.name]
                 if l.name in INNER:
                     src = e3_prev[sp]
+                elif BURST and sp in src_cyc:
+                    src = src_cyc[sp][c]                 # 1歩前の送り手の その周の発火（周の位置を保ったまま 1歩遅れて届く）
                 else:
                     src = fired[sp] * (ext_c[sp] == c).float()
                 if float(src.sum()) == 0.0:
@@ -622,8 +673,9 @@ for step in range(A.steps):
             l.t += 1
         for nm in GROUP:
             f = (spk[nm] > 0).float()
-            new[nm] = f                              # 外へは 1歩に1回 撃ったか（網の領野どうしと同じ）
+            new[nm] = spk[nm].clone() if BURST else f    # 外へ：この歩に撃った数（B）／ 撃ったか（前の形）
             if step >= A.skip:
+                n_multi[nm] = n_multi.get(nm, 0.0) + float((spk[nm] >= 2).sum()); n_fstep[nm] = n_fstep.get(nm, 0.0) + float(f.sum())
                 spk_tot[nm] += float(spk[nm].sum()); spk_steps[nm] += float(f.sum())
     elif R_CYC > 1:                                  # 小脳の皮質を周で回す（網の torch_group2 _drive_core・within と同じ形）
         INL = [l for l in L if l.name in INNER]
@@ -675,9 +727,13 @@ for step in range(A.steps):
             _ltp_g = (1.0 - PF_L / PF_W0.clamp(min=1e-30) / A.pf_max).clamp(min=0.0) if A.pf_max > 0 else 1.0
             PF_L = PF_L * torch.exp(LN_LTD * ltd.float() + LN_LTP * ltp.float() * _ltp_g)
         if A.ecb > 0:                                 # 一時の抑え（窓の中で ecb-n 回以上撃った線・登上線維の来た歩）
-            g_cnt = torch.zeros(N["顆粒"], dtype=torch.long)
-            for k in range(WIN_LO, WIN_HI + 1):
-                g_cnt += (gr_hist >> k) & 1
+            if BURST:                                 # 窓の中の平行線維の 発火の数（1歩に 2発以上も数える。【ラット】3〜7発の はじけ、Carey & Regehr 2009）
+                gr_cnt_hist = torch.roll(gr_cnt_hist, 1, 0); gr_cnt_hist[0] = fired["顆粒"].to(torch.int16)
+                g_cnt = gr_cnt_hist[WIN_LO:WIN_HI + 1].sum(0)
+            else:
+                g_cnt = torch.zeros(N["顆粒"], dtype=torch.long)
+                for k in range(WIN_LO, WIN_HI + 1):
+                    g_cnt += (gr_hist >> k) & 1
             ecb_hit = cf_now[PF.tgt] & (g_cnt[PF.src] >= A.ecb_n)
             pf_e = (pf_e + ECB_LN * ecb_hit.float()) * ECB_D
             PF.w = PF_L * torch.exp(pf_e)
@@ -708,7 +764,10 @@ for step in range(A.steps):
         rate = torch.full((N["橋核"],), A.pn_lo)
         if blk == 0: rate[:h] = A.pn_hz
         else: rate[h:] = A.pn_hz
-        new["橋核"] = (torch.rand(N["橋核"], generator=g, device="cpu").to(DEV) < rate * DT / 1000.0).float()
+        if BURST:
+            new["橋核"], src_next["橋核"] = src_gen("橋核", rate)
+        else:
+            new["橋核"] = (torch.rand(N["橋核"], generator=g, device="cpu").to(DEV) < rate * DT / 1000.0).float()
         ib = step % A.block
         err_on = blk == 0 and (A.err_at < 0 or A.err_at <= ib < A.err_at + A.err_len)
         if A.err_loop > 0 and A.err_at >= 0:      # 閉じた輪：誤りの前の窓の小脳核を塊ごとに集め、A−B の学びで誤りを減らす
@@ -723,7 +782,10 @@ for step in range(A.steps):
             if step >= A.skip:
                 es_sum += err_scale; es_n += 1
         rn = (A.rn_hz + (A.rn_err - A.rn_hz) * err_scale) if err_on else A.rn_hz
-        new["赤核"] = (torch.rand(N["赤核"], generator=g, device="cpu").to(DEV) < rn * DT / 1000.0).float()
+        if BURST:
+            new["赤核"], src_next["赤核"] = src_gen("赤核", rn)
+        else:
+            new["赤核"] = (torch.rand(N["赤核"], generator=g, device="cpu").to(DEV) < rn * DT / 1000.0).float()
         if step >= A.skip:
             gr_ab[blk] += cntd["顆粒"]
         if step >= A.skip and A.err_at >= 0 and blk == 0:
@@ -751,12 +813,19 @@ for step in range(A.steps):
                     tk[(ph, "nA")] = tk.get((ph, "nA"), 0.0) + 1
     else:
         for nm in SRC:
-            new[nm] = (torch.rand(N[nm], generator=g, device="cpu").to(DEV) < p_src[nm]).float()
+            if BURST:
+                new[nm], src_next[nm] = src_gen(nm, (A.pn_hz if nm == "橋核" else A.rn_hz))
+            else:
+                new[nm] = (torch.rand(N[nm], generator=g, device="cpu").to(DEV) < p_src[nm]).float()
     fired = new
+    src_cyc = src_next
+    if BURST and step >= A.skip:
+        for nm in src_next:
+            n_multi[nm] = n_multi.get(nm, 0.0) + float((new[nm] >= 2).sum()); n_fstep[nm] = n_fstep.get(nm, 0.0) + float((new[nm] > 0).sum())
     cntd = fired
     if step >= A.skip:
         for nm in CELLS + SRC:
-            cnt[nm] += float(cntd[nm].mean())
+            cnt[nm] += float((cntd[nm] > 0).float().mean())     # 1歩に撃ったか（表の率は前と同じ意味）
         io_cnt += fired["下オリーブ"]
         _ms = mp_prev[_MP.src]
         mp_a += float((_ms * fired["プルキンエ"][_MP.tgt]).sum()); mp_b += float(_ms.sum())
@@ -777,6 +846,8 @@ for nm in CELLS + SRC:
 if E3:
     print("  型3：発火の数そのもの（Hz、周で数えた）" + "・".join(f"{nm} {spk_tot[nm] / ((A.steps - A.skip) * DT / 1000.0) / N[nm]:.1f}" for nm in GROUP)
           + "（【マカク】ゴルジ 12.5・分子層 20.8・プルキンエ 46.9（片葉の側、見つめる、Herzfeld & Lisberger）／【マーモセット】分子層 27・プルキンエ 52・顆粒の層の介在 12.5（Fakharian））")
+    print("  型3 渡し方：" + ("1歩の中の発火を全部 その周で（B）。撃った歩のうち 2発以上：" + "・".join(f"{nm} {n_multi.get(nm, 0) / max(1.0, n_fstep.get(nm, 0)):.1%}" for nm in list(GROUP) + list(SRC))
+                         if BURST else "1歩に撃ったか（前の形、--e3-onebit）"))
     MARM = {"プルキンエ": "1ms 0.01・3ms 0.02・5ms 0.09・7ms 0.30・10ms 0.85・15ms 1.16・半分 9ms",
             "分子層": "1ms 0.04・2ms 0.16・3ms 0.38・5ms 0.56・半分 5ms", "ゴルジ": "10ms 0.14・20ms 0.48・30ms 0.82・半分 21ms（顆粒の層の介在）", "顆粒": "（霊長類に無い）"}
     for nm in GROUP:
