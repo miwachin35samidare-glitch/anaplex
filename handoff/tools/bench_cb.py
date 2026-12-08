@@ -100,6 +100,11 @@ ap.add_argument("--device", default="cpu", help="cpu ／ cuda（arkhe の GPU。
 ap.add_argument("--pf-x", type=float, default=1.0, help="平行線維 → プルキンエ の初めの重さの倍（0 で切る。プルキンエの率のうち平行線維の分を測るため）")
 ap.add_argument("--pf-per-pc", type=float, default=0.0, help="プルキンエ1体の平行線維の数を K によらず一定に（0 ＝ 前のまま 確率 0.145 × 顆粒の数 ⇒ K とともに増える）。K 32 の 0.145 なら 約13,900")
 ap.add_argument("--cyc", type=int, default=1, help="小脳の皮質（顆粒・ゴルジ・分子層・プルキンエ）を 1歩の中で この数の周（1歩 ÷ これ ms）で回す。中の線（平行線維・顆粒→ゴルジ・顆粒→分子層・分子層→プルキンエ・ゴルジ→顆粒）は周ごと・外から来る線は 送り手ごとに でたらめな1周に届く・外へは 1歩に1回 撃ったか。不応期 3周（網と同じ）。1 ＝ 今まで（12-07【み】「数値の合わせ直しがどのくらい要るのか見てから」）")
+ap.add_argument("--elem3", action="store_true", help="--cyc と一緒に：小脳の皮質の4型を 周ごとのコンダクタンスの膜（皮質の型3 と同じ式）にする。部品（膜の時定数・閾値・撃ったあとの谷・不応・線ごとの届いた1発の減り）は 哺乳類の細胞の性質の測り（【み】12-08 12:18、10 §10b・組み表_小脳の周_案 §3）。届いた1発は1回だけ届き 線の時定数で減る・外から来る線は 送り手ごとに でたらめな1周に届く・外へは 1歩に1回 撃ったか")
+ap.add_argument("--e3-golgi-ahp", type=float, default=0.0, help="--elem3：ゴルジが撃つたびに足す 遅い過分極のコンダクタンス（漏れの倍）。戻り 75ms（【ラット】撃つ見込みが半分に戻る 52 ± 29ms、Kanichay & Silver 2008 ⇒ 52/ln2【計算】）。大きさは哺乳類でも無い ⇒ 0（なし）が既定")
+ap.add_argument("--e3-set", default="", help="--elem3：部品を置き換えて試す（分けるためだけ）。例 顆粒.tm=7,ゴルジ.th=20")
+ap.add_argument("--e3-ext", default="rand", choices=("rand", "c0"), help="--elem3：外から来る線（苔状線維・登上線維）が この歩のどの周に届くか。rand ＝ 送り手ごとに でたらめな1周（人は連続の時刻）／ c0 ＝ 歩の頭")
+ap.add_argument("--e3-acg", type=int, default=200, help="--elem3：撃ったあとの倍率（自己相関 ÷ 30〜50ms の平均）を出す体の数（型ごと）。マーモセットの倍率（Fakharian 2025）と比べる確かめ")
 ap.add_argument("--io-osc", action="store_true", help="下オリーブが自分で揺れる【マカク】Turecek 2016（【み】12-01 20:40、10 §10b）")
 A = ap.parse_args()
 LN_LTD, LN_LTP = LN_LTD * A.ltd_x, LN_LTP * A.ltp_x
@@ -283,6 +288,91 @@ if A.mli_hz > 0:     # 分子層の介在が自分で撃つ（【ラット】Hä
     print(f"分子層の i0 {i0['分子層']:.3f}（入力なしで {_rate_mli(i0['分子層']):.1f}Hz）", flush=True)
 if R_CYC > 1:
     print(f"周 {R_CYC}（1周 {DTC:.2f}ms、網の Group2 と同じ形）：1歩前の発火（外の線・中の線とも）は どの周にも同じに効く・中の線は この歩の中で撃った送り手が 次の周から足される（歩の終わりまで残る）・周の中では積み上げない（持ち越しは 1歩ごと）・不応期 3周・外へは 1歩に1回 撃ったか。中の線 " + "・".join(sorted(INNER)), flush=True)
+E3 = bool(A.elem3)
+if E3 and R_CYC <= 1:
+    sys.exit("--elem3 は --cyc 2 以上と一緒に")
+if E3:
+    # 型ごとの部品（組み表_小脳の周_案 §3。v は基準からの mV・閾値 th・戻り先 reset・不応 r 周・興奮の逆転 erev ＝ 基準から 0mV まで）
+    #   顆粒【マウス P39・37℃】静止 −78.6・閾値 −36.5（Cathala 2003）⇒ th 42.1 ／ 谷は閾値の 23.4mV 下（Eshra 2019、P70〜80・36℃）／
+    #        膜 3.0pF ÷ 1.48nS ＝ 2.0ms【計算】／ 最短の間隔 2.0ms（はじめの2発 495.5Hz、Eshra）⇒ 不応 2周
+    #   ゴルジ【ラット P25・35℃】閾値 −55・谷 −80（Kanichay & Silver 2008）⇒ 基準を谷（−80）に：th 25・reset 0 ／ 膜 330MΩ × 37pF ＝ 12.2ms【計算】
+    #        ⚠️ 室温の Dieudonné 1998 からは 50ms。不応は 未 ⇒ 3周【C】
+    #   分子層【マウス P18〜30・室温】静止 −50.6・閾値 −39.7（全細胞の初め）・自発の谷 −55.4（閾値 −38.7 の 16.7mV 下）（Alexander 2019）⇒ th 10.9・reset −5.8 ／
+    #        膜 1.3GΩ × 6.7pF ＝ 8.7ms【計算】（P18〜25・32℃、Rizza 2021）／ 不応 未 ⇒ 3周【C】
+    #   プルキンエ【ラット P21〜23・30℃】閾値 −45.1（−70mV に止めて測った）・谷は閾値の 12.2mV 下（Kim 2012）⇒ 基準 −70：th 25.1・reset 12.9 ／
+    #        膜 見かけの 64.6ms（P12〜21・23℃、Roth & Häusser 2001）・R × C 55ms【計算】（Kim 2012）⇒ 60ms【C、2つの間】／ 250Hz まで撃てる（McKay & Turner 2005）⇒ 不応 3周（3.2ms）【C、4ms 以下】
+    #   抑制の逆転 ＝ 基準（E_GABA ≈ 静止、皮質と同じ扱い【ヒト】Liu 2022。小脳で同じかは未確かめ）
+    PARTS = {"顆粒": dict(tm=2.0, th=42.1, reset=42.1 - 23.4, r=2, erev=78.6),
+             "ゴルジ": dict(tm=12.2, th=25.0, reset=0.0, r=3, erev=80.0),
+             "分子層": dict(tm=8.7, th=10.9, reset=10.9 - 16.7, r=3, erev=50.6),
+             "プルキンエ": dict(tm=60.0, th=25.1, reset=25.1 - 12.2, r=3, erev=70.0)}
+    for kv in filter(None, A.e3_set.split(",")):
+        k_, v_ = kv.split("="); nm_, prm_ = k_.split(".")
+        PARTS[nm_][prm_] = type(PARTS[nm_][prm_])(float(v_)) if prm_ != "r" else int(float(v_))
+    # 線ごとの届いた1発の減り ms（受け手で測った値、組み表 §3）
+    #   苔状線維 → 顆粒 0.79（1量子・速い 0.43ms 91%＋遅い 4.38、Cathala 2003）・苔状線維 → ゴルジ 1.6（Kanichay & Silver）・顆粒 → ゴルジ 1.3（Cesana 2013）・
+    #   平行線維 → 分子層 0.7（Beierlein & Regehr 2006）・平行線維 → プルキンエ 11.1（大人のラット 32℃、Isope & Barbour 2002）・登上線維 6.4（Llano 1991）・
+    #   分子層 → プルキンエ 10【C】（ラット 7〜13ms・温度不明、Vincent 1992 の要旨。⚠️ 体温近くの値なし）・
+    #   ゴルジ → 顆粒 15.6【計算】（1本の半分になる時間 平均 10.8ms ÷ ln2、Crowley 2009）
+    TAU_SYN = {"苔状線維": [(0.43, 0.914), (4.38, 0.086)], "橋核→ゴルジ": [(0.6, 0.79), (4.4, 0.21)], "顆粒→ゴルジ": [(1.3, 1.0)],
+               "顆粒→分子層": [(0.7, 1.0)], "平行線維": [(11.1, 1.0)], "登上線維": [(6.4, 1.0)], "分子層→プルキンエ": [(10.0, 1.0)],
+               "ゴルジ→顆粒": [(15.6, 1.0)]}
+    #   2つの成分（山の割合）：苔状線維 → 顆粒 速い 0.43ms 91.4%・遅い 4.38ms（1量子、Cathala 2003 表1）／ 苔状線維 → ゴルジ 0.6ms 79%・4.4ms 21%（Kanichay & Silver）
+    E3_IN = [l for l in L if TGT_OF[l.name] in GROUP]
+    E3_EXT = [l for l in E3_IN if l.name not in INNER]
+    for l in E3_IN:
+        if l.name not in TAU_SYN:
+            sys.exit(f"--elem3：線 {l.name} の減りが無い")
+    def _peak_mv(p, comps, g_unit=1e-4):   # 静止から 山 g_unit（成分の割合で分けた）の1発を、周の解き方そのままで受けたときの膜の山 mV
+        G = [g_unit * fr for _, fr in comps]; v = 0.0; pk = 0.0
+        for _ in range(int(200.0 / DTC)):
+            ge = sum(Gk * ts / DTC * (1.0 - math.exp(-DTC / ts)) for Gk, (ts, _) in zip(G, comps))
+            gt = 1.0 + ge; vi = p["erev"] * ge / gt
+            v = vi + (v - vi) * math.exp(-DTC * gt / p["tm"])
+            pk = max(pk, v)
+            G = [Gk * math.exp(-DTC / ts) for Gk, (ts, _) in zip(G, comps)]
+        return pk / g_unit
+    # 網の重さ（閾値 TH に対する割合）→ 山のコンダクタンス：1発で静止から「重さ ÷ TH × その型の閾値」mV の山になるように【計算】（型が変わっても 線の重さと閾値の比を保つ）
+    # 抑制：前の形（1発が その歩 10.67ms のあいだ 漏れの w 倍）と同じ積分 ⇒ 山 ＝ w × 10.67 ÷ Σ 割合 × τ【C】
+    E3_CONV, E3_DEC, E3_AVG = {}, {}, {}
+    for l in E3_IN:
+        p = PARTS[TGT_OF[l.name]]; comps = TAU_SYN[l.name]
+        for k, (ts, fr) in enumerate(comps):
+            E3_DEC[(l.name, k)] = math.exp(-DTC / ts)
+            E3_AVG[(l.name, k)] = fr * ts / DTC * (1.0 - math.exp(-DTC / ts))   # 周のあいだの平均 ÷ 周の頭の山（割合を含む）
+        E3_CONV[l.name] = (DT / sum(fr * ts for ts, fr in comps)) if l.inh else (p["th"] / TH / _peak_mv(p, comps))
+    print("型3 1発の平均の山（静止から mV、重さの平均 × 換算）：" + "・".join(
+        f"{l.name} {float(l.w[l.w > 0].mean()) / TH * PARTS[TGT_OF[l.name]]['th']:.2f}" for l in E3_IN if not l.inh and bool((l.w > 0).any())), flush=True)
+    E3_TH = {nm: torch.full((N[nm],), PARTS[nm]["th"]) for nm in GROUP}
+    e3_v = {nm: torch.zeros(N[nm]) for nm in GROUP}
+    e3_G = {(l.name, k): torch.zeros(l.n_tgt) for l in E3_IN for k in range(len(TAU_SYN[l.name]))}
+    e3_prev = {nm: torch.zeros(N[nm]) for nm in GROUP}        # 1周前に撃った（次の周に中の線で届く）
+    e3_ahp = torch.zeros(N["ゴルジ"]); E3_AHP_D = math.exp(-DTC / 75.0)
+    def _e3_rate(nm, i0v, ahp=0.0, n_ms=4000.0):  # 入力なしの1体の率（i0v は 定常の電位 mV ＝ 電流 × 漏れの抵抗）
+        p = PARTS[nm]; v = 0.0; a = 0.0; last = -10 ** 9; n = 0; nst = int(n_ms / DTC)
+        for k in range(nst):
+            gt = 1.0 + a; vi = i0v / gt
+            v = vi + (v - vi) * math.exp(-DTC * gt / p["tm"])
+            a *= E3_AHP_D
+            if v > p["th"] and k - last >= p["r"]:
+                v = p["reset"]; last = k; n += 1; a += ahp
+        return n * 1000.0 / (nst * DTC)
+    E3_I0 = {nm: 0.0 for nm in GROUP}
+    for nm, hz in (("プルキンエ", (A.pc_alone_hz if A.pc_alone_hz > 0 else PC_HZ)), ("分子層", A.mli_hz), ("ゴルジ", A.golgi_hz)):
+        if hz <= 0:
+            continue
+        ah = A.e3_golgi_ahp if nm == "ゴルジ" else 0.0
+        lo_, hi_ = PARTS[nm]["th"] * 0.5, PARTS[nm]["th"] * 20.0
+        for _ in range(40):
+            mid = 0.5 * (lo_ + hi_)
+            lo_, hi_ = (mid, hi_) if _e3_rate(nm, mid, ah) < hz else (lo_, mid)
+        E3_I0[nm] = 0.5 * (lo_ + hi_)
+        print(f"型3 {nm}：入力なしで {_e3_rate(nm, E3_I0[nm], ah):.1f}Hz になる定常の電位 {E3_I0[nm]:.2f}mV（閾値 {PARTS[nm]['th']}）", flush=True)
+    print("型3（--elem3）部品：" + "　".join(f"{nm} 膜 {p['tm']}ms・閾値 {p['th']}・戻り {p['reset']:.1f}・不応 {p['r']}周" for nm, p in PARTS.items())
+          + "　／ 届いた1発の減り " + "・".join(f"{k} " + "+".join(f"{ts}ms×{fr:g}" for ts, fr in v) for k, v in TAU_SYN.items()) + f" ／ 外から来る線 {A.e3_ext}", flush=True)
+    E3_NS = {nm: min(A.e3_acg, N[nm]) for nm in GROUP}
+    E3_NC = max(1, (A.steps - A.skip) * R_CYC)
+    e3_rast = {nm: torch.zeros((E3_NC, E3_NS[nm]), dtype=torch.bool) for nm in GROUP}   # 確かめ：体の一部の 周ごとの発火（撃ったあとの倍率）
 go_ahp = torch.zeros(N["ゴルジ"])
 go_age = torch.full((N["ゴルジ"],), 10 ** 6, dtype=torch.long)
 carry = {nm: torch.zeros(N[nm]) for nm in CELLS}
@@ -362,6 +452,8 @@ for step in range(A.steps):
     X = {nm: torch.zeros(N[nm]) for nm in CELLS}
     I = {nm: torch.zeros(N[nm]) for nm in CELLS}
     for ln in L:                                     # 1歩前の発火が届く
+        if E3 and TGT_OF[ln.name] in GROUP:          # 型3：小脳の皮質へ入る線は 下の周の中で1発ずつ届ける（短期の増減を2度引かない）
+            continue
         v = ln.drive(fired[SRC_OF[ln.name]])
         if A.io_inh_mem > 0 and ln.name == "小脳核の抑制→下オリーブ":
             io_h = io_h * IOH_D + v
@@ -384,7 +476,65 @@ for step in range(A.steps):
         if nm == "ゴルジ" and A.golgi_ahp > 0:      # 過分極のあいだは入力を持ち越さない
             carry[nm] = carry[nm] * (go_age >= A.golgi_ahp).float()
         new[nm] = f
-    if R_CYC > 1:                                    # 小脳の皮質を周で回す（網の torch_group2 _drive_core・within と同じ形）
+    if E3:                                           # 型3 の素子で周を回す（--elem3）
+        spk = {nm: torch.zeros(N[nm]) for nm in GROUP}
+        # 外から来る線：1歩前に撃った送り手の1発を この歩の1周に届ける（送り手ごとに でたらめな周、または歩の頭）
+        ext_c = {}
+        for l in E3_EXT:
+            sp = SRC_OF[l.name]
+            if sp not in ext_c:
+                ext_c[sp] = (torch.randint(0, R_CYC, (N[sp],), generator=g, device="cpu").to(DEV) if A.e3_ext == "rand"
+                             else torch.zeros(N[sp], dtype=torch.long))
+        for c in range(R_CYC):
+            for key in e3_G:
+                e3_G[key] = e3_G[key] * E3_DEC[key]
+            for l in E3_IN:
+                sp = SRC_OF[l.name]
+                if l.name in INNER:
+                    src = e3_prev[sp]
+                else:
+                    src = fired[sp] * (ext_c[sp] == c).float()
+                if float(src.sum()) == 0.0:
+                    continue
+                t_keep = l.t
+                kick = l.drive(src)
+                l.t = t_keep                         # 短期の増減の時計は 1歩に1つ（周の終わりで進める）
+                for k in range(len(TAU_SYN[l.name])):
+                    e3_G[(l.name, k)] = e3_G[(l.name, k)] + kick * E3_CONV[l.name]
+            for nm in GROUP:
+                p = PARTS[nm]
+                ge = torch.zeros(N[nm]); gi = torch.zeros(N[nm])
+                for l in E3_IN:
+                    if TGT_OF[l.name] != nm:
+                        continue
+                    for k in range(len(TAU_SYN[l.name])):
+                        if l.inh:
+                            gi = gi + e3_G[(l.name, k)] * E3_AVG[(l.name, k)]
+                        else:
+                            ge = ge + e3_G[(l.name, k)] * E3_AVG[(l.name, k)]
+                if nm == "ゴルジ":
+                    gi = gi + e3_ahp
+                gt = 1.0 + ge + gi
+                vinf_ = (p["erev"] * ge + E3_I0[nm]) / gt
+                e3_v[nm] = vinf_ + (e3_v[nm] - vinf_) * torch.exp(-DTC * gt / p["tm"])
+                f = (e3_v[nm] > E3_TH[nm]) & (refr[nm] >= p["r"])
+                e3_v[nm] = torch.where(f, torch.full_like(e3_v[nm], p["reset"]), e3_v[nm])
+                refr[nm] = torch.where(f, torch.zeros_like(refr[nm]), refr[nm] + 1)
+                ff = f.float()
+                if nm == "ゴルジ":
+                    e3_ahp = e3_ahp * E3_AHP_D + A.e3_golgi_ahp * ff
+                spk[nm] += ff
+                e3_prev[nm] = ff
+                if step >= A.skip and E3_NS[nm] > 0:
+                    e3_rast[nm][(step - A.skip) * R_CYC + c] = f[:E3_NS[nm]]
+        for l in E3_IN:
+            l.t += 1
+        for nm in GROUP:
+            f = (spk[nm] > 0).float()
+            new[nm] = f                              # 外へは 1歩に1回 撃ったか（網の領野どうしと同じ）
+            if step >= A.skip:
+                spk_tot[nm] += float(spk[nm].sum()); spk_steps[nm] += float(f.sum())
+    elif R_CYC > 1:                                  # 小脳の皮質を周で回す（網の torch_group2 _drive_core・within と同じ形）
         INL = [l for l in L if l.name in INNER]
         sofar = {nm: torch.zeros(N[nm]) for nm in GROUP}   # この歩の中で撃った（新しく）送り手（網の within − base_on）
         spk = {nm: torch.zeros(N[nm]) for nm in GROUP}
@@ -533,6 +683,29 @@ NET = {"顆粒": 10.5, "プルキンエ": 40.1, "下オリーブ": 43.4, "小脳
 for nm in CELLS + SRC:
     hz = cnt[nm] / (A.steps - A.skip) * 1000.0 / DT
     print(f"  {nm:8s} {hz:6.2f} Hz   網 {NET.get(nm, '')!s:>6}   的 {TGT.get(nm, '入力')}")
+if E3:
+    print("  型3：発火の数そのもの（Hz、周で数えた）" + "・".join(f"{nm} {spk_tot[nm] / ((A.steps - A.skip) * DT / 1000.0) / N[nm]:.1f}" for nm in GROUP)
+          + "（【マカク】ゴルジ 12.5・分子層 20.8・プルキンエ 46.9（片葉の側、見つめる、Herzfeld & Lisberger）／【マーモセット】分子層 27・プルキンエ 52・顆粒の層の介在 12.5（Fakharian））")
+    MARM = {"プルキンエ": "1ms 0.01・3ms 0.02・5ms 0.09・7ms 0.30・10ms 0.85・15ms 1.16・半分 9ms",
+            "分子層": "1ms 0.04・2ms 0.16・3ms 0.38・5ms 0.56・半分 5ms", "ゴルジ": "10ms 0.14・20ms 0.48・30ms 0.82・半分 21ms（顆粒の層の介在）", "顆粒": "（霊長類に無い）"}
+    for nm in GROUP:
+        if E3_NS[nm] == 0:
+            continue
+        X_ = e3_rast[nm].float().cpu()                        # 周 × 体
+        tot_ = X_.sum(0)
+        okc = tot_ >= 20                                     # 20発以上の体だけ
+        if int(okc.sum()) < 3:
+            print(f"  型3 撃ったあとの倍率 {nm}：20発以上の体が {int(okc.sum())}（出せない）"); continue
+        X_ = X_[:, okc]
+        maxl = int(round(50.0 / DTC))
+        ac = torch.stack([(X_[:-k] * X_[k:]).sum(0) if k > 0 else X_.sum(0) for k in range(maxl + 1)])   # lag × 体
+        lo30 = int(round(30.0 / DTC))
+        base = ac[lo30:maxl + 1].mean(0).clamp(min=1e-9)
+        mult = (ac / base).median(1).values
+        def at(ms):
+            return float(mult[max(1, int(round(ms / DTC)))])
+        half = next((k * DTC for k in range(1, maxl + 1) if float(mult[k]) >= 0.5), float("nan"))
+        print(f"  型3 撃ったあとの倍率 {nm}（{int(okc.sum())}体・体ごとに割って中央）：1ms {at(1):.2f}・2ms {at(2):.2f}・3ms {at(3):.2f}・5ms {at(5):.2f}・7ms {at(7):.2f}・10ms {at(10):.2f}・15ms {at(15):.2f}・20ms {at(20):.2f}・30ms {at(30):.2f}・半分 {half:.1f}ms ／ 【マーモセット】{MARM[nm]}")
 if R_CYC > 1:
     print("  周：撃った歩の中の発火の数（平均）" + "・".join(f"{nm} {spk_tot[nm] / max(spk_steps[nm], 1):.2f}" for nm in GROUP) + "（網は 1歩に1回 撃ったかだけを外へ渡す。上の率も 1歩に撃ったかで数える）")
 if A.err_loop > 0 and es_n > 0:
