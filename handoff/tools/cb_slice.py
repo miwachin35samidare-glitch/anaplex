@@ -244,7 +244,9 @@ class CBSlice:
         """pn・rn：橋核・赤核の 1歩前の発火の数（0／1 でもよい）。返す：この歩に撃った数（体ごと、CELLS）"""
         N, dev, R = self.N, self.dev, self.R
         fired = self.fired
+        self.fired_prev = {k: v for k, v in fired.items()}      # 学び（網の _BUSyn.learn）の送り手：1歩前の発火
         fired["橋核"], fired["赤核"] = pn.float(), rn.float()
+        self.fired_prev["橋核"], self.fired_prev["赤核"] = fired["橋核"], fired["赤核"]
         X = {nm: torch.zeros(N[nm], device=dev) for nm in CELLS}
         I = {nm: torch.zeros(N[nm], device=dev) for nm in CELLS}
         for ln in self.L:                                   # 1歩前の発火が届く（皮質へ入る線は 下の周の中で）

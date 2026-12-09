@@ -552,6 +552,15 @@ V116B = os.environ.get("ANAPLEX_V116B", "1") != "0"
 TC_EI_R = float(os.environ.get("ANAPLEX_V116B_R", "2.0"))
 TC_EI_F = float(os.environ.get("ANAPLEX_V116B_F", str(TC_W_DIST)))
 V116C = os.environ.get("ANAPLEX_V116C", "1") != "0"
+# 版117：小脳の切片を 試し台の形の組で回す（cb_slice.CBSlice：皮質の4型は型3・周 10、小脳核・下オリーブは試し台の 1歩の形。組み表_小脳の周_案 §5）
+#   【み】12-10 01:32「周にしていい」・【み選】12-10「試し台の小脳を全部」。誤差の体は置かない（10 §10b）
+#   段2：網の Group2 の小脳の 6領野は回したまま、出力（表現の発火・学びの受け手の発火）を組の出力に置き換える。6領野を外すのは段3
+#   ANAPLEX_V117=0 で版116c と同じ
+V117 = os.environ.get("ANAPLEX_V117", "1") != "0"
+CB117 = ("顆粒", "分子層", "プルキンエ", "小脳核", "小脳核の抑制", "下オリーブ")
+#   組の線のうち、網で 皮質の下からの線と同じ学び（10 §3【み】10-12「全体をシナプスに」）だった線 ⇒ 組でも同じ式（_BUSyn.learn）で学ぶ
+#   ⚠️ 表の滑る境目（_bcm107）は入れていない【C】（30 §4）
+CB117_LEARN = ("苔状線維", "顆粒→分子層", "登上線維", "橋核→小脳核", "橋核→小脳核の抑制", "下オリーブ→小脳核", "下オリーブ→小脳核の抑制", "赤核→下オリーブ")
 TC_EI_TOT = int(os.environ.get("ANAPLEX_V116C_TOT", "470"))
 N_TC_EI = (TC_EI_TOT - INH_N_EXC) if V116C else (int(round(9100 * 0.84 * TC_EI_R)) - INH_N_EXC)
 assert N_TC_EI > 0, f"ANAPLEX_V116C_TOT={TC_EI_TOT} は切片の中の {INH_N_EXC} 本より多くする"
@@ -1830,6 +1839,18 @@ class Brain:
             self.bu[PF_KEY] = _BUSyn(self.p_pf[0], self.p_pf[1], self.p_pf[2], self.off_ch[NAMES.index("プルキンエ")], stp_path, dev, gb)
             self.gr_age = torch.full((nn["顆粒"],), 10 ** 6, dtype=torch.long, device=dev)   # 顆粒が何歩前に撃ったか
             self.cf_age = torch.full((nn["プルキンエ"],), 10 ** 6, dtype=torch.long, device=dev)   # 登上線維が何歩前に来たか
+            if V117:                                                 # 版117：小脳の切片の組
+                import cb_slice as _cbs
+                n_cb = {k_: nn[k_] for k_ in ("顆粒", "分子層", "プルキンエ", "小脳核", "小脳核の抑制", "下オリーブ", "橋核", "赤核")}
+                n_cb["ゴルジ"] = max(1, int(round(K_CB * GOLGI_PER_PC)))
+                self.cbs = _cbs.CBSlice(n_cb, dev, seed=seed + 117, stp_path=stp_path)
+                self.cbs_out = {k_: torch.zeros(nn[k_], device=dev) for k_ in CB117}
+                self.cbs_syn = {}
+                for ln_ in self.cbs.L:
+                    if ln_.name in CB117_LEARN:
+                        sy_ = _BUSyn(ln_.src, ln_.tgt, ln_.n_tgt, 0, stp_path, dev, gb)
+                        sy_.w = ln_.w
+                        self.cbs_syn[ln_.name] = (sy_, ln_)
             o_t = int(self.off_ch[NAMES.index("視床")])                # 版71：視床の閾値（シナプスのとき）
             ft = self.g.fire_th.clone(); ft[o_t:o_t + self.n["視床"]] = FIRE_TH_THAL_SYN
             self.g.fire_th = ft
@@ -2792,6 +2813,13 @@ class Brain:
         if V116:
             self._v116_pre()                                  # 版116 C
         outs = self.g.step(x, e, learn)
+        if V117 and getattr(self, "cbs", None) is not None:      # 版117：小脳の切片の組（入りは 1歩前の橋核・赤核）
+            o_ = self.cbs.step(self.nuc["橋核"], self.nuc["赤核"], learn)
+            self.cbs_out = {k_: o_[k_] for k_ in CB117}
+            a0_ = self.g._any[0].clone()
+            for k_ in CB117:                                      # 学びの受け手の発火も組の出力に（表の線・NucNet の学び）
+                o0 = int(self.off_ch[NAMES.index(k_)]); a0_[o0:o0 + self.n[k_]] = (o_[k_] > 0).float()
+            self._any0_cb = a0_                                   # 表の線の学びにだけ使う（Group2 の中の _any は触らない）
         self.inh_prev = self.g._any[2].clone()   # 版107c：抑制の体の発火（1歩前として 海馬 → 中隔 に使う）
         if self.cl_on and learn:                                   # 版67：CL → 皮質 の学び（三つの因子）
           import torch_group2 as _G
@@ -2812,7 +2840,7 @@ class Brain:
             self.cl_pre_prev = self.cl_spk
             self.cl_post_prev = post
         if self.bu_on and learn:                                   # 版69：下からのシナプスの学び（三つの因子）
-            anyr = self.g._any[0]
+            anyr = self._any0_cb if (V117 and getattr(self, "cbs", None) is not None) else self.g._any[0]   # 版117
             th2_ = self.g.third.reshape(-1).expand(2)
             gb_, gn_ = self._gate_lines()                         # 版107d：線ごとに受け手の組の門
             d_bu = (th2_[gb_] / 2.0).clamp(0.0, 1.0)             # 学びの門（版40、CL と同じ）⚠️ ノブ【C】
@@ -2821,7 +2849,16 @@ class Brain:
             if getattr(self.g, "nucnet", None) is not None:      # 版95：核どうしの線の学び（決め A）
                 self.g.nucnet.learn(torch.cat([self.g._any[0], self.g._any[1][self.g.err_pos_ch]]),
                                     (th2_[gn_] / 2.0).clamp(0.0, 1.0))   # 版101：誤差の体の所だけ
-            self._pf_learn()                                      # 版98：平行線維 → プルキンエ（登上線維の学び）
+            if not V117:
+                self._pf_learn()                                  # 版98：平行線維 → プルキンエ（登上線維の学び）
+            elif getattr(self, "cbs", None) is not None:          # 版117：組の線の学び（平行線維は組の中で）
+                gch_ = self.ch_grp[int(self.off_ch[NAMES.index("顆粒")])]
+                d_cb = (th2_[gch_] / 2.0).clamp(0.0, 1.0)
+                for k_, (sy_, ln_) in self.cbs_syn.items():
+                    sy_.pre = self.cbs.fired_prev[self.cbs.SRC_OF[k_]]
+                    sy_.w = ln_.w
+                    sy_.learn(self.cbs.fired[self.cbs.TGT_OF[k_]], d_cb)
+                    ln_.w = sy_.w
         if V116 and learn:                                         # 版116 B（rr の学びの前：_rr_age を進める前の値を使う）
             self._tc_learn()
         if learn and self._rr_n:                                   # 版113：皮質の 表現 → 表現 の学び（下からの線と同じ式）
@@ -2858,6 +2895,9 @@ class Brain:
             self.pred[k_] = cut(k_, rep)
         for k_ in CB:                                       # 版98：小脳の表現（1歩前として次の歩に使う）
             self.nuc[k_] = cut(k_, rep)
+        if V117 and getattr(self, "cbs", None) is not None:  # 版117：小脳の切片の組の出力（網の線へは 撃ったか 0／1）
+            for k_ in CB117:
+                self.nuc[k_] = (self.cbs_out[k_] > 0).float()
         for k_ in AMY:                                      # 版99：扁桃体の表現（1歩前として次の歩に使う）
             self.nuc[k_] = cut(k_, rep)
         self.pred["眼窩前頭"] = cut("眼窩前頭", rep)        # 版99
