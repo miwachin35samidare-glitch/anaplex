@@ -93,6 +93,7 @@ ap.add_argument("--golgi-tau", type=float, default=0.0, help="ゴルジの膜の
 ap.add_argument("--grgo-div", type=float, default=0.0, help="顆粒 → ゴルジ 1本 ＝ 閾値 ÷ この数（0 ＝ --grgo-rat の 閾値÷4×55/155）。【ラット】過分極の底から閾値まで 約2pC ÷ 1本 55fC ⇒ 約36（Dieudonné 1998）")
 ap.add_argument("--ecb", type=float, default=0.0, help="登上線維1回で 窓の中で撃った平行線維を一時に抑える割合（内因性カンナビノイド・前シナプス）。【ラット・切片 34℃】平行線維のはじけ（3〜7発）＋登上線維 3発で 42 ± 7%（Carey & Regehr 2009）【み】12-06 19:42「入れていいよ」。0 ＝ なし")
 ap.add_argument("--ecb-tau", type=float, default=3.0, help="その抑えが戻る時定数 秒（【マカク】次の試行の下がりは 2.5秒で残り 6秒で消える、Yang & Lisberger 2014 ／【ラット】数秒、Brenowitz & Regehr 2005）")
+ap.add_argument("--trial-dump", default="", help="試行ごとの値（誤りの前の窓のプルキンエ Hz・自分の複雑スパイクの有無、試行 × プルキンエ）を torch.save で書き出す先")
 ap.add_argument("--ecb-n", type=int, default=1, help="抑えに要る 窓の中の発火の数（【ラット】はじけ 3〜7発。1歩 10.67ms に1発までなので 3 ＝ 窓の中 3歩で撃った線）")
 ap.add_argument("--pf-fast-tau", type=float, default=0.0, help="平行線維の学びを 速く消える分にする時定数 秒（0 ＝ 網のまま 消えない）。【マカク】1回の学びは 2試行のうちに消える（Yang & Lisberger 2017）・1試行 約2秒以上 ⇒ 数秒")
 ap.add_argument("--dcn-learn", action="store_true", help="苔状線維 → 小脳核の学び（【マウス】Person & Raman 2010・Pugh & Raman 2008・【ラット】Zhang & Linden 2006、10 §10b【み】12-03 07:49）")
@@ -542,6 +543,7 @@ p_src = {"橋核": A.pn_hz * DT / 1000.0, "赤核": A.rn_hz * DT / 1000.0}
 dcn_trace = []
 tk = {}
 trials = []
+own_cf_age = torch.full((N["プルキンエ"],), 99, dtype=torch.long)
 gr_ab = torch.zeros(2, N["顆粒"])        # --task：顆粒ごとの A・B の塊での発火の数
 
 print(f"形 {A.mode}{' ＋ 下オリーブの揺れ' if A.io_osc else ''}{f' ＋ 小脳核 自分で {A.dcn_hz}Hz' if A.dcn_hz else ''}{f' ＋ ゴルジ 自分で {A.golgi_hz}Hz・苔状線維 {A.golgi_mf}本・過分極 {A.golgi_ahp}歩' if (A.golgi_hz or A.golgi_mf or A.golgi_ahp) else ''}  赤核→下オリーブ {A.w_io}mV  K {K}  体：" + "・".join(f"{k} {v:,}" for k, v in N.items()) + f"  平行線維 {len(s_pf):,} 本", flush=True)
@@ -789,11 +791,15 @@ for step in range(A.steps):
             new["赤核"] = (torch.rand(N["赤核"], generator=g, device="cpu").to(DEV) < rn * DT / 1000.0).float()
         if step >= A.skip:
             gr_ab[blk] += cntd["顆粒"]
+        if A.err_at >= 0:     # 自分の登上線維が来てからの歩（下オリーブが撃った歩 0 ⇒ 次の歩にプルキンエへ届く）
+            own_cf_age = torch.where(fired["下オリーブ"][CF.src] > 0, torch.zeros_like(own_cf_age), own_cf_age + 1)
         if step >= A.skip and A.err_at >= 0 and blk == 0:
             if ib == 0:
-                trials.append([torch.zeros(N["プルキンエ"]), 0, torch.zeros(N["下オリーブ"], dtype=torch.bool)])
+                trials.append([torch.zeros(N["プルキンエ"]), 0, torch.zeros(N["下オリーブ"], dtype=torch.bool), torch.zeros(N["プルキンエ"]), torch.zeros(N["プルキンエ"])])
             if trials and A.err_at - WIN_HI <= ib <= A.err_at - WIN_LO:
                 trials[-1][0] = trials[-1][0] + cntd["プルキンエ"]; trials[-1][1] += 1
+                ok_ = ((own_cf_age < 1) | (own_cf_age > 2)).float()      # 霊長類の単純スパイクの数え方：登上線維の歩と そのあとの止まり（10〜25ms）を除く
+                trials[-1][3] = trials[-1][3] + cntd["プルキンエ"] * ok_; trials[-1][4] = trials[-1][4] + ok_
             if trials and A.err_at + 7 <= ib < A.err_at + 17:
                 trials[-1][2] = trials[-1][2] | (fired["下オリーブ"] > 0)
         if step >= A.skip:
@@ -915,6 +921,26 @@ if A.task:
         print(f"    試行ごと（Medina & Lisberger の形）：A の塊 {len(ss)}・複雑スパイクあり {sum(cs)}"
               f"（プルキンエごと・自分の登上線維）／ 次の塊の誤りの前の窓のプルキンエの変わり：あり の次 {mean(d10):+.2f} ± {sd(d10):.2f} Hz（{len(d10)}）・なし の次 {mean(d00):+.2f} ± {sd(d00):.2f} Hz（{len(d00)}）"
               f"（【マカク】あり の次 約 −12 spikes/s・なし の次 ほぼ 0）")
+        # 平均への戻りを分ける：前の塊（自分の値）がその体の平均からどれだけずれていたか・次の塊がどれだけずれたか
+        dev = SS - SS.mean(0, keepdim=True)
+        pre1 = dev[:-1][CSp[:-1]].tolist(); pre0 = dev[:-1][~CSp[:-1]].tolist()
+        nx1 = dev[1:][CSp[:-1]].tolist(); nx0 = dev[1:][~CSp[:-1]].tolist()
+        print(f"    試行ごとの分け（その体の平均からのずれ Hz）：あり の塊 {mean(pre1):+.2f}・なし の塊 {mean(pre0):+.2f} ／ その次の塊 あり の次 {mean(nx1):+.2f} ± {sd(nx1):.2f}・なし の次 {mean(nx0):+.2f} ± {sd(nx0):.2f}"
+              f"（次 − 平均で比べると 前の塊のずれ＝平均への戻り が入らない）")
+        SX = torch.stack([t[3] / t[4].clamp(min=1) * 1000.0 / DT for t in tt]).cpu()   # 登上線維の歩と止まりを除いた数え
+        dX = SX[1:] - SX[:-1]
+        x1 = dX[CSp[:-1]].tolist(); x0 = dX[~CSp[:-1]].tolist()
+        print(f"    試行ごと（登上線維の歩と その後 2歩を除いて数えた、霊長類の単純スパイクの数え方）：あり の次 {mean(x1):+.2f} ± {sd(x1):.2f}・なし の次 {mean(x0):+.2f} ± {sd(x0):.2f} Hz")
+        # 塊ごとにまとめる：プルキンエどうしは塊ごとに一緒に揺れ（共通の揺れ）、複雑スパイクも塊ごとにほぼ全部か無しかなので、体の数で割った ± は狭すぎる
+        se = lambda x: sd(x) / len(x) ** 0.5 if len(x) > 1 else float("nan")
+        t1 = [float(dS[i][CSp[i]].mean()) for i in range(len(dS)) if bool(CSp[i].any())]
+        t0 = [float(dS[i][~CSp[i]].mean()) for i in range(len(dS)) if bool((~CSp[i]).any())]
+        mx = [float(dS[i][CSp[i]].mean() - dS[i][~CSp[i]].mean()) for i in range(len(dS)) if bool(CSp[i].any()) and bool((~CSp[i]).any())]
+        print(f"    試行ごと（塊を1つと数える）：あり の次 {mean(t1):+.2f} ± SE {se(t1):.2f}（{len(t1)}塊）・なし の次 {mean(t0):+.2f} ± SE {se(t0):.2f}（{len(t0)}塊）"
+              f" ／ 同じ塊の中で あり − なし {mean(mx):+.2f} ± SE {se(mx):.2f}（{len(mx)}塊、共通の揺れが消える）"
+              f" ／ 塊ごとの平均の揺れ SD {float(SS.mean(1).std()):.1f}・塊の中の体どうし SD {float(SS.std(1).mean()):.1f} Hz")
+        if A.trial_dump:
+            torch.save({"SS": SS, "CS": CSp, "SX": SX}, A.trial_dump)
     if A.task:
         a, b = gr_ab[0], gr_ab[1]
         tot = a + b
