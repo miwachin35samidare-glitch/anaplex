@@ -46,19 +46,42 @@ IO_F, IO_AMP = 1.8, 3.0 / 1.12
 _MF_LAG = [0.0819, 0.3333, 0.4582, 0.5639, 0.6488, 0.7229, 0.7970, 0.8704, 0.9393, 1.0]
 
 
+def _segsum(v, ends):
+    """受け手の順に並んだ線の値を受け手ごとに合計（累積和の差。網の torch_brain._segsum と同じ手。index_add の渋滞を避ける）"""
+    cs = torch.cat([torch.zeros(1, dtype=torch.float64, device=v.device), v.double().cumsum(0)])
+    starts = torch.cat([torch.zeros(1, dtype=ends.dtype, device=ends.device), ends[:-1]])
+    return (cs[ends] - cs[starts]).to(v.dtype)
+
+
 class _Line:
+    """版117：線の足し込みは 全部の線で（撃っていない線は 0）。GPU を待つ所（nonzero・合計の確かめ）を作らない
+    短期の増減は 撃った線だけ状態を進める（torch_area.STP.release_at と同じ式・くじ。触る線を 撃った線の印で選ぶ形にした）"""
+
     def __init__(self, name, src, tgt, n_tgt, w, inh=False, stp=None):
         self.name, self.src, self.tgt, self.n_tgt, self.w, self.inh, self.stp = name, src, tgt, n_tgt, w, inh, stp
         self.t = 0
+        assert len(tgt) < 2 or bool((tgt[1:] >= tgt[:-1]).all()), f"{name}：線が受け手の順に並んでいない"
+        self.ends = torch.searchsorted(tgt, torch.arange(n_tgt, device=tgt.device, dtype=tgt.dtype), right=True)
+        self.all_e = torch.arange(len(src), device=src.device)
+
+    def _release(self, m):
+        st = self.stp
+        r, dep, s0, fc, Pr0, P, Nn, cn = T._rel_pre(self.all_e, st.row, st.last, st.deplete, st.state, st.fac,
+                                                    st.dec_d, st.dec_f, st.tbl, st.N, self.t)
+        cnt = T.binom(cn * m, P, st.gen)
+        out, st2, fc2 = T._rel_post(cnt, r, dep, s0, fc, Pr0, P, Nn, st.tbl)
+        st.state = torch.where(m, st2, st.state)
+        st.fac = torch.where(m, fc2, st.fac)
+        st.last = torch.where(m, torch.full_like(st.last, self.t), st.last)
+        return out
 
     def drive(self, fired_src):
-        out = torch.zeros(self.n_tgt, device=self.w.device)
-        e = torch.nonzero(fired_src[self.src] > 0).squeeze(1)
-        if len(e):
-            a = self.w[e] if self.stp is None else self.w[e] * self.stp.release_at(e, self.t)
-            out.index_add_(0, self.tgt[e], a * fired_src[self.src][e])
+        v = fired_src[self.src]
+        a = self.w * v
+        if self.stp is not None:
+            a = a * self._release(v > 0)
         self.t += 1
-        return out
+        return _segsum(a, self.ends)
 
 
 class CBSlice:
@@ -280,8 +303,6 @@ class CBSlice:
                 else:
                     k_ = c - torch.minimum(ext_c[sp], (R - fired[sp]).clamp(min=0).long())
                     src = ((k_ >= 0) & (k_.float() < fired[sp])).float()
-                if float(src.sum()) == 0.0:
-                    continue
                 t_keep = l.t
                 kick = l.drive(src)
                 l.t = t_keep
