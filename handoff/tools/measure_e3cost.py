@@ -127,12 +127,12 @@ def run(K, rows, mode):
         if DUTY < 1.0:
             time.sleep(dt * (1.0 / DUTY - 1.0))
     peak = (torch.cuda.max_memory_allocated() - base) / 2 ** 20 if cuda else float("nan")
-    fake = sum(len(SYN[nm]) * A.cyc * N[nm] * 4 for nm in N) / 2 ** 20      # 届く分の作り物（網には無い）
-    peak = peak - fake
+    fake = sum(len(SYN[nm]) * A.cyc * N[nm] * 4 for nm in N) / 2 ** 20      # 届く分の作り物（網には無い。base に入っているので引かない）
+    # ⟲ 12-10 版は peak から fake を引いていた（fake は base の前に作るので二重に引いて負になった）。peak は 1歩の中の一時の分だけ
     nb = sum(N.values())
     med = statistics.median(ts) if ts else float("nan")
     print(f"  K {K:3d}・行 {rows}・{mode:5s}：体 {nb:,}（顆粒 {N['顆粒']:,}・ゴルジ {N['ゴルジ']}・分子層 {N['分子層']:,}・プルキンエ {N['プルキンエ']}）"
-          f"　1歩（周 {A.cyc}）中央 {med:.3f}ms・平均 {statistics.mean(ts) if ts else float('nan'):.3f}ms・{len(ts)}歩　素子の取り置きの山 +{peak:.1f}MiB（届く分の作り物 {fake:.0f}MiB を引いた）")
+          f"　1歩（周 {A.cyc}）中央 {med:.3f}ms・平均 {statistics.mean(ts) if ts else float('nan'):.3f}ms・{len(ts)}歩　1歩の中の一時の山 +{peak:.1f}MiB（素子の状態 約{nb * 40 / 2 ** 20:.0f}MiB・届く分の作り物 {fake:.0f}MiB は含まない）")
     del st
     if cuda:
         torch.cuda.empty_cache()
