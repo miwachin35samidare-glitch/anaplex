@@ -50,6 +50,68 @@ FIRST_ONLY = True
 _MF_LAG = [0.0819, 0.3333, 0.4582, 0.5639, 0.6488, 0.7229, 0.7970, 0.8704, 0.9393, 1.0]
 
 
+# 版117d：周ごとの小さい命令を torch.compile で束ねる（網の _run と同じ形。式・くじの分布は同じ、くじは一様乱数1つで二項分布の累積を引く形 T._binom_core）
+#   【測】arkhe 版117c：組 1歩 42.9ms（周 10 × 線 9本の短期の増減 約30命令・型ごとの膜 約40命令 ⇒ 1歩 数千命令）
+
+
+def _line_core(w, v, ends):
+    a = w * v
+    cs = torch.cat([torch.zeros(1, dtype=torch.float64, device=a.device), a.double().cumsum(0)])
+    starts = torch.cat([torch.zeros(1, dtype=ends.dtype, device=ends.device), ends[:-1]])
+    return (cs[ends] - cs[starts]).to(a.dtype)
+
+
+def _line_stp_core(w, v, ends, all_e, row, last, deplete, state, fac, dec_d, dec_f, tbl, Nt, t, u):
+    m = v > 0
+    r, dep, s0, fc, Pr0, P, Nn, cn = T._rel_pre(all_e, row, last, deplete, state, fac, dec_d, dec_f, tbl, Nt, t)
+    cnt = T._binom_core(cn * m, P, u)
+    out, st2, fc2 = T._rel_post(cnt, r, dep, s0, fc, Pr0, P, Nn, tbl)
+    a = w * v * out
+    cs = torch.cat([torch.zeros(1, dtype=torch.float64, device=a.device), a.double().cumsum(0)])
+    starts = torch.cat([torch.zeros(1, dtype=ends.dtype, device=ends.device), ends[:-1]])
+    kick = (cs[ends] - cs[starts]).to(a.dtype)
+    return kick, torch.where(m, st2, state), torch.where(m, fc2, fac), torch.where(m, torch.full_like(last, t), last)
+
+
+def _elem_core(v, refr, Gs, kicks, decs, avgs, inh, i0, erev, tm, th, reset, rr, dtc, sig, noise, ahp, ahp_d, go_ahp,
+               Ns, n_kick, ndecs, navgs, zeta):
+    """型3 の素子 1周（試し台 bench_cb --elem3 と同じ式）。Gs・kicks は (線, 成分) ごと"""
+    ge = torch.zeros_like(v)
+    gi = torch.zeros_like(v)
+    G2 = []
+    for G, k, d, a, ih in zip(Gs, kicks, decs, avgs, inh):
+        g_ = G * d + k
+        G2.append(g_)
+        if ih:
+            gi = gi + g_ * a
+        else:
+            ge = ge + g_ * a
+    N2 = []
+    if Ns is not None:
+        mgv = v - erev
+        a_ = 3.70 * torch.exp(0.34 * zeta * mgv); b_ = 0.033 * torch.exp(-0.47 * zeta * mgv); c_ = 1.5 * torch.exp(-0.34 * zeta * mgv)
+        nsum = torch.zeros_like(v)
+        for x, d, av in zip(Ns, ndecs, navgs):
+            x2 = x * d + n_kick
+            N2.append(x2)
+            nsum = nsum + x2 * av
+        ge = ge + nsum * (a_ + b_) / (a_ + b_ + c_)
+    if ahp is not None:
+        gi = gi + ahp
+    gt = 1.0 + ge + gi
+    vinf = (erev * ge + i0) / gt
+    e = torch.exp(-dtc * gt / tm)
+    v2 = vinf + (v - vinf) * e
+    if noise is not None:
+        v2 = v2 + sig * torch.sqrt(1 - e * e) * noise
+    f = (v2 > th) & (refr >= rr)
+    v2 = torch.where(f, torch.full_like(v2, reset), v2)
+    refr2 = torch.where(f, torch.zeros_like(refr), refr + 1)
+    ff = f.float()
+    ahp2 = ahp * ahp_d + go_ahp * ff if ahp is not None else None
+    return v2, refr2, G2, ff, ahp2, N2
+
+
 def _segsum(v, ends):
     """受け手の順に並んだ線の値を受け手ごとに合計（累積和の差。網の torch_brain._segsum と同じ手。index_add の渋滞を避ける）"""
     cs = torch.cat([torch.zeros(1, dtype=torch.float64, device=v.device), v.double().cumsum(0)])
@@ -80,12 +142,17 @@ class _Line:
         return out
 
     def drive(self, fired_src):
+        from torch_group2 import _run
         v = fired_src[self.src]
-        a = self.w * v
-        if self.stp is not None:
-            a = a * self._release(v > 0)
+        if self.stp is None:
+            out = _run(_line_core, self.w, v, self.ends)
+        else:
+            st = self.stp
+            u = torch.rand(len(v), device=v.device, generator=st.gen)
+            out, st.state, st.fac, st.last = _run(_line_stp_core, self.w, v, self.ends, self.all_e, st.row, st.last, st.deplete,
+                                                  st.state, st.fac, st.dec_d, st.dec_f, st.tbl, st.N, self.t, u)
         self.t += 1
-        return _segsum(a, self.ends)
+        return out
 
 
 class CBSlice:
@@ -187,6 +254,8 @@ class CBSlice:
                 self.E3_DEC[(l.name, k)] = math.exp(-DTC / ts)
                 self.E3_AVG[(l.name, k)] = fr * ts / DTC * (1.0 - math.exp(-DTC / ts))
             self.E3_CONV[l.name] = (DT / sum(fr * ts for ts, fr in comps)) if l.inh else (p["th"] / TH / _peak_mv(p, comps))
+        self.E3_KEYS = {nm: [(l.name, k) for l in self.E3_IN if self.TGT_OF[l.name] == nm for k in range(len(TAU_SYN[l.name]))] for nm in GROUP}
+        self.INH_OF = {l.name: l.inh for l in self.L}
         self.AHP_D = math.exp(-DTC / P["e3_golgi_ahp_tau"])
         sig, self.GO_AHP = GO_CAL[float(P["e3_golgi_ahp_tau"])]
         self.SIG = {nm: 0.0 for nm in GROUP}; self.SIG["ゴルジ"] = sig
@@ -297,11 +366,11 @@ class CBSlice:
             new[nm] = f
         # 小脳の皮質（型3・周）
         spk = {nm: torch.zeros(N[nm], device=dev) for nm in GROUP}
+        from torch_group2 import _run
         e3_G, e3_v = self.e3_G, self.e3_v
+        zero = {nm: torch.zeros(N[nm], device=dev) for nm in GROUP}
         for c in range(R):
-            for key in e3_G:
-                e3_G[key] = e3_G[key] * self.E3_DEC[key]
-            self.e3_N = [x * d for x, d in zip(self.e3_N, self.N_DEC)]
+            kick = {}
             for l in self.E3_IN:
                 sp = self.SRC_OF[l.name]
                 if l.name in INNER:
@@ -309,39 +378,27 @@ class CBSlice:
                 else:
                     src = torch.bitwise_and(torch.bitwise_right_shift(bits[sp], c), 1).float()   # 撃った周と同じ周に（1歩遅れ）
                 t_keep = l.t
-                kick = l.drive(src)
+                kick[l.name] = l.drive(src)
                 l.t = t_keep
-                for k in range(len(TAU_SYN[l.name])):
-                    e3_G[(l.name, k)] = e3_G[(l.name, k)] + kick * self.E3_CONV[l.name]
-                if l.name == "苔状線維":
-                    self.e3_N = [x + kick * self.N_AMP for x in self.e3_N]
             for nm in GROUP:
                 p = PARTS[nm]
-                ge = torch.zeros(N[nm], device=dev); gi = torch.zeros(N[nm], device=dev)
-                for l in self.E3_IN:
-                    if self.TGT_OF[l.name] != nm:
-                        continue
-                    for k in range(len(TAU_SYN[l.name])):
-                        if l.inh:
-                            gi = gi + e3_G[(l.name, k)] * self.E3_AVG[(l.name, k)]
-                        else:
-                            ge = ge + e3_G[(l.name, k)] * self.E3_AVG[(l.name, k)]
-                if nm == "ゴルジ":
-                    gi = gi + self.e3_ahp
-                if nm == "顆粒":
-                    ge = ge + sum(x * av for x, av in zip(self.e3_N, self.N_AVG)) * self._mg(e3_v[nm] - p["erev"])
-                gt = 1.0 + ge + gi
-                vinf_ = (p["erev"] * ge + self.E3_I0[nm]) / gt
-                _e = torch.exp(-self.DTC * gt / p["tm"])
-                e3_v[nm] = vinf_ + (e3_v[nm] - vinf_) * _e
-                if self.SIG[nm] > 0:
-                    e3_v[nm] = e3_v[nm] + self.SIG[nm] * torch.sqrt(1 - _e * _e) * torch.randn(N[nm], generator=self.gd, device=dev)
-                f = (e3_v[nm] > p["th"]) & (self.refr[nm] >= p["r"])
-                e3_v[nm] = torch.where(f, torch.full_like(e3_v[nm], p["reset"]), e3_v[nm])
-                self.refr[nm] = torch.where(f, torch.zeros_like(self.refr[nm]), self.refr[nm] + 1)
-                ff = f.float()
-                if nm == "ゴルジ":
-                    self.e3_ahp = self.e3_ahp * self.AHP_D + self.GO_AHP * ff
+                keys = self.E3_KEYS[nm]
+                Gs = [e3_G[k] for k in keys]
+                ks = [kick[k[0]] * self.E3_CONV[k[0]] for k in keys]
+                is_gr, is_go = nm == "顆粒", nm == "ゴルジ"
+                noise = torch.randn(N[nm], generator=self.gd, device=dev) if self.SIG[nm] > 0 else None
+                v2, r2, G2, ff, ahp2, N2 = _run(
+                    _elem_core, e3_v[nm], self.refr[nm], Gs, ks, [self.E3_DEC[k] for k in keys], [self.E3_AVG[k] for k in keys],
+                    [self.INH_OF[k[0]] for k in keys], self.E3_I0[nm], p["erev"], p["tm"], p["th"], p["reset"], p["r"], self.DTC,
+                    self.SIG[nm], noise, self.e3_ahp if is_go else None, self.AHP_D, self.GO_AHP,
+                    self.e3_N if is_gr else None, kick["苔状線維"] * self.N_AMP if is_gr else zero[nm], self.N_DEC, self.N_AVG, self._zeta)
+                e3_v[nm], self.refr[nm] = v2, r2
+                for k, g_ in zip(keys, G2):
+                    e3_G[k] = g_
+                if is_go:
+                    self.e3_ahp = ahp2
+                if is_gr:
+                    self.e3_N = list(N2)
                 spk[nm] += ff
                 self.e3_prev[nm] = ff
         for l in self.E3_IN:
