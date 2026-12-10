@@ -1239,8 +1239,18 @@ class Group2:
         self._rr_src = self.e_src
 
     @torch.no_grad()
+    def _cmark(self, rep):
+        """版117c：この周に撃った表現の体に 周の印（1 << 何周目）を付ける。小脳の組へ 送り手の撃った周の位置を渡すため
+        （受け手で周をくじで置く形は使わない【み】12-10 20:12「3はダメ」、10 §4）"""
+        S = self._gp_state()
+        S["cbits"].bitwise_or_(torch.bitwise_left_shift((rep > 0).to(torch.int32), S["cyc"]))
+        S["cyc"].add_(1)
+
     def step(self, x_all, ext_all, learn=True):
         """x_all: まとめた入口 [n_ch_all]  ext_all: まとめた ext [送り元の合計 − n_ch_all − 抑制]"""
+        S_ = self._gp_state()                # 版117c：周の印をこの歩の頭で消す
+        S_["cbits"].zero_()
+        S_["cyc"].zero_()
         self._within = None                  # 周回の中の発火（1歩の中だけ。歩はまたがない）
         self._pre2 = None                    # 版80：1周目の学びと一緒に作った2周目の頭の足し込み
         out = self._fast_step(x_all, ext_all, learn) if self._fast_ok(learn) else None   # 版90：1つのグラフで
@@ -1549,6 +1559,7 @@ class Group2:
         (d_inh, rep, err, inh_spk, lf0, lf1, lf2, a0, a1, a2) = _run(
             _out_core, err_sig * self.fire_sgn, exc, exc_mod, ihn, self.err_i, self.inh_i, opt("v_carry_inh"), rep,
             S["lf0"], S["lf1"], S["lf2"], S["pc"], None, None, None)
+        self._cmark(rep)                                   # 版117c
         if getattr(self, "nucnet", None) is not None:      # 版95：核どうしの線（次の周・その次の周へ）
             self.nucnet.after(S, rep, err)
         for k_, v in (("lf0", lf0), ("lf1", lf1), ("lf2", lf2), ("any0", a0), ("any1", a1), ("any2", a2),
@@ -1634,7 +1645,8 @@ class Group2:
         S = dict(within=z(self.n_send_all), lf0=z(nr, torch.long), lf1=z(ne, torch.long), lf2=z(ni, torch.long),
                  any0=z(nr), any1=z(ne), any2=z(ni), pc=z((), torch.long), a_now=z(2, self.A.dtype),
                  kcur1=z((), self.k_start.dtype), spont=z(self.n_ch_all), lens=z(len(self._gW), torch.long),
-                 csum=z(len(self._gW), torch.long), drive=z(self.n_ch_all), dinh=z(ni), pr=z(self.n_ch_all), perr=z(ne))
+                 csum=z(len(self._gW), torch.long), drive=z(self.n_ch_all), dinh=z(ni), pr=z(self.n_ch_all), perr=z(ne),
+                 cbits=z(nr, torch.int32), cyc=z((), torch.int32))      # 版117c：表現の体が この歩の何周目に撃ったか（周ごとの印）
         if getattr(self, "nucnet", None) is not None:      # 版95：核どうしの線の周ごとの置き場所
             S.update(self.nucnet.state(self.n_ch_all, self.n_recv_all))
         self._gS, self._gX, self._graphs, self._gpins = S, {}, {}, None
@@ -1856,6 +1868,7 @@ class Group2:
         (d_inh, rep, err, inh_spk, lf0, lf1, lf2, a0, a1, a2) = _run(
             _out_core, err_sig * self.fire_sgn, exc, exc_mod, ihn, self.err_i, self.inh_i, opt("v_carry_inh"), rep,
             S["lf0"], S["lf1"], S["lf2"], S["pc"], S["any0"], S["any1"], S["any2"])
+        self._cmark(rep)                                   # 版117c
         if getattr(self, "nucnet", None) is not None:      # 版95
             self.nucnet.after(S, rep, err)
         for k, v in (("lf0", lf0), ("lf1", lf1), ("lf2", lf2), ("any0", a0), ("any1", a1), ("any2", a2),
@@ -2122,6 +2135,7 @@ class Group2:
             _out_core, err_sig * self.fire_sgn, exc, exc_mod, ihn, self.err_i, self.inh_i,
             self.v_carry_inh if getattr(self, "v_carry", None) is not None else None,
             rep, *self._last_fire, self._pc_t, *an)
+        self._cmark(rep)                                   # 版117c
         self._dinh_last = d_inh
         if getattr(self, "nucnet", None) is not None:      # 版95
             self.nucnet.after(self._gp_state(), rep, err)

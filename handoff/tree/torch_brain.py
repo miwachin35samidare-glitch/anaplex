@@ -2814,7 +2814,12 @@ class Brain:
             self._v116_pre()                                  # 版116 C
         outs = self.g.step(x, e, learn)
         if V117 and getattr(self, "cbs", None) is not None:      # 版117：小脳の切片の組（入りは 1歩前の橋核・赤核）
-            o_ = self.cbs.step(self.nuc["橋核"], self.nuc["赤核"], learn)
+            S_ = self.g._gp_state()                               # 版117c：送り手の撃った周の印（1歩前の分を渡す）
+            o0p, o0r = int(self.off_ch[NAMES.index("橋核")]), int(self.off_ch[NAMES.index("赤核")])
+            cb_now = (S_["cbits"][o0p:o0p + self.n["橋核"]].clone(), S_["cbits"][o0r:o0r + self.n["赤核"]].clone())
+            cb_prev = getattr(self, "_cb_bits_prev", None) or tuple(torch.zeros_like(t_) for t_ in cb_now)
+            o_ = self.cbs.step(cb_prev[0], cb_prev[1], learn)
+            self._cb_bits_prev = cb_now
             self.cbs_out = {k_: o_[k_] for k_ in CB117}
             a0_ = self.g._any[0].clone()
             for k_ in CB117:                                      # 学びの受け手の発火も組の出力に（表の線・NucNet の学び）

@@ -6,7 +6,10 @@
   --mlipc-x 0.7 --cyc 10 --elem3 --pf-x 1.9 --ecb 0.42）。ノブは 網全体で一度に合わせる段で（10 §1）
   - 小脳の皮質（顆粒・ゴルジ・分子層・プルキンエ）：型3 の素子・周 10（1周 1.067ms）。中の線は周ごと（撃った周の次の周から、線ごとの減り）
   - 小脳核・小脳核の抑制・下オリーブ：試し台と同じ 1歩の形（小脳核は自分で撃つ・下オリーブは自分で揺れる）
-  - 外から：橋核（苔状線維・その側枝）・赤核（→ 下オリーブ）の 1歩前の発火の数。受け手で 送り手ごとに でたらめな周から 1周に1発（B、【C】）
+  - 外から：橋核（苔状線維・その側枝）・赤核（→ 下オリーブ）の 1歩前の 撃った周の印（周ごとのビット、網の Group2._cmark）。
+    撃った周と同じ周に 1歩遅れて届く（遅れ 10.67ms ≒ 領野どうしの人の遅れ F-TRACT 中央 10.2ms）
+    版117c：受け手で周をくじで置く形はやめた【み】12-10 20:12「3はダメ」（10 §4）
+    ⚠️ 今の網の橋核・赤核は 今の素子（越えたら 4周ごとに撃ち続ける）⇒ 撃った最初の周だけ渡す（FIRST_ONLY【C】。送り手が型3 になったら全部の周）
   - 外へ：この歩に撃った数（B）。網の線（小脳核 → VLp・赤核・CM）へは 網が 0／1 で渡す
   - 学び：平行線維 → プルキンエ（登上線維の窓・速く消える分・頭打ち・内因性カンナビノイドの一時の抑え）は 試し台と同じ
     ⚠️ 網の小脳の残りの線の学び（皮質の下からの線と同じ学び、10 §3【み】10-12「全体をシナプスに」）はまだ（版117 で足す。30 §4）
@@ -43,6 +46,7 @@ TAU_SYN = {"苔状線維": [(0.43, 0.914 * 0.94), (4.38, 0.086 * 0.94), (12.1, 0
            "分子層→プルキンエ": [(1.9, 1.0)], "ゴルジ→顆粒": [(15.6, 1.0)]}
 GO_CAL = {75.0: (3.25, 13.682), 40.0: (3.94, 18.018), 20.0: (3.38, 49.424)}   # calib_golgi_e3（τa → σ mV・A）
 IO_F, IO_AMP = 1.8, 3.0 / 1.12
+FIRST_ONLY = True
 _MF_LAG = [0.0819, 0.3333, 0.4582, 0.5639, 0.6488, 0.7229, 0.7970, 0.8704, 0.9393, 1.0]
 
 
@@ -264,11 +268,18 @@ class CBSlice:
 
     @torch.no_grad()
     def step(self, pn, rn, learn=True):
-        """pn・rn：橋核・赤核の 1歩前の発火の数（0／1 でもよい）。返す：この歩に撃った数（体ごと、CELLS）"""
+        """pn・rn：橋核・赤核の 1歩前の 撃った周の印（int32、ビット c ＝ c 周目に撃った）。返す：この歩に撃った数（体ごと、CELLS）"""
+        pn, rn = pn.to(torch.int32), rn.to(torch.int32)
+        if FIRST_ONLY:                                      # 撃った最初の周だけ
+            pn, rn = pn & (-pn), rn & (-rn)
+        bits = {"橋核": pn, "赤核": rn}
+        # 下オリーブ（登上線維の送り手）は 1歩の形の体で、撃った周が無い ⇒ 1歩前に撃ったら この歩の 1周目に届く【C】
+        #   ⚠️ 人では 下オリーブの撃った時刻 ＋ 遅れで決まる。下オリーブ・小脳核を周で回すかは未決（30 §4）
+        bits["下オリーブ"] = (self.fired["下オリーブ"] > 0).to(torch.int32)
         N, dev, R = self.N, self.dev, self.R
         fired = self.fired
         self.fired_prev = {k: v for k, v in fired.items()}      # 学び（網の _BUSyn.learn）の送り手：1歩前の発火
-        fired["橋核"], fired["赤核"] = pn.float(), rn.float()
+        fired["橋核"], fired["赤核"] = (pn != 0).float(), (rn != 0).float()   # 1歩の形の線（→ 小脳核・下オリーブ）へは 撃ったか
         self.fired_prev["橋核"], self.fired_prev["赤核"] = fired["橋核"], fired["赤核"]
         X = {nm: torch.zeros(N[nm], device=dev) for nm in CELLS}
         I = {nm: torch.zeros(N[nm], device=dev) for nm in CELLS}
@@ -286,11 +297,6 @@ class CBSlice:
             new[nm] = f
         # 小脳の皮質（型3・周）
         spk = {nm: torch.zeros(N[nm], device=dev) for nm in GROUP}
-        ext_c = {}
-        for l in self.E3_EXT:
-            sp = self.SRC_OF[l.name]
-            if sp not in ext_c:
-                ext_c[sp] = torch.randint(0, R, (N[sp],), generator=self.gd, device=dev)
         e3_G, e3_v = self.e3_G, self.e3_v
         for c in range(R):
             for key in e3_G:
@@ -301,8 +307,7 @@ class CBSlice:
                 if l.name in INNER:
                     src = self.e3_prev[sp]
                 else:
-                    k_ = c - torch.minimum(ext_c[sp], (R - fired[sp]).clamp(min=0).long())
-                    src = ((k_ >= 0) & (k_.float() < fired[sp])).float()
+                    src = torch.bitwise_and(torch.bitwise_right_shift(bits[sp], c), 1).float()   # 撃った周と同じ周に（1歩遅れ）
                 t_keep = l.t
                 kick = l.drive(src)
                 l.t = t_keep

@@ -30,3 +30,15 @@ print(f"  平行線維の重さの動いた最大 {float((b.cbs.PF.w - pf0).abs(
 print("  率 Hz（1歩に撃ったか、" + str(n_steps) + "歩・学び始め込み）：" + "・".join(f"{k} {cnt[k] / n_steps * 1000 / 10.67:.2f}" for k in TB.CB117))
 print("  橋核 " + f"{float(b.nuc['橋核'].mean()) * 1000 / 10.67:.1f}・赤核 {float(b.nuc['赤核'].mean()) * 1000 / 10.67:.1f} Hz（最後の歩）")
 print(f"{'✅ 全部 ✓' if ok else '⚠️ ✗ あり'}（{time.time() - t0:.0f}秒）")
+# 版117c：送り手の撃った周の印（橋核・赤核）
+S_ = b.g._gp_state()
+assert len(S_["cbits"]) == b.g.n_ch_all, (len(S_["cbits"]), b.g.n_ch_all)
+for nm in ("橋核", "赤核"):
+    o0 = int(b.off_ch[NAMES.index(nm)]); bt = S_["cbits"][o0:o0 + b.n[nm]].long()
+    fired_ = b.nuc[nm] > 0
+    same_ = bool(torch.equal(bt != 0, fired_)) if nm != "顆粒" else True
+    low = torch.where(bt != 0, torch.log2((bt & (-bt)).float()).long(), torch.full_like(bt, -1))
+    nb = torch.tensor([bin(int(x)).count("1") for x in bt.tolist()])
+    print(f"{'✓' if same_ else '✗'} {nm}：周の印がある体 ＝ この歩に撃った体（{int(fired_.sum())} 体）・最初の周 {torch.bincount(low[low >= 0], minlength=10).tolist()}・1歩に撃った周の数 {torch.bincount(nb, minlength=4).tolist()[:6]}")
+    ok &= same_
+print(f"{'✅ 全部 ✓（周の印も）' if ok else '⚠️ ✗ あり'}")

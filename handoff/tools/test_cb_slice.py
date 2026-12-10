@@ -21,20 +21,22 @@ def mf_mult(a):
     m = tab[lo] * (1 - fr) + tab[hi] * fr
     return torch.where(lag < 1.0, C._MF_LAG[0] * lag.clamp(min=0), m).where(lag < 10.0, torch.ones_like(m))
 cnt = {nm: 0.0 for nm in C.CELLS}; spk = {nm: 0.0 for nm in C.CELLS}
-pn = torch.zeros(N["橋核"]); rn = torch.zeros(N["赤核"])
+pn = torch.zeros(N["橋核"], dtype=torch.int32); rn = torch.zeros(N["赤核"], dtype=torch.int32)
 skip = 100
 for st in range(steps):
     out = cb.step(pn, rn, learn=True)
     blk = (st // 47) % 2; h = N["橋核"] // 2
     rate = torch.full((N["橋核"],), 8.0); (rate.__setitem__(slice(0, h), 30.0) if blk == 0 else rate.__setitem__(slice(h, None), 30.0))
-    ras = torch.zeros(N["橋核"])
+    ras = torch.zeros(N["橋核"], dtype=torch.int32)
     for c in range(R):
         age += 1
         f = (torch.rand(N["橋核"], generator=g) < rate * DTC / 1000.0 * 1.15 * mf_mult(age)).float()
-        age = torch.where(f > 0, torch.zeros_like(age), age); ras += f
+        age = torch.where(f > 0, torch.zeros_like(age), age); ras |= (f > 0).to(torch.int32) << c
     pn = ras
     ib = st % 47; rr = 22.0 if (blk == 0 and 25 <= ib < 35) else 16.2
-    rn = sum((torch.rand(N["赤核"], generator=g) < rr * DTC / 1000.0).float() for _ in range(R))
+    rn = torch.zeros(N["赤核"], dtype=torch.int32)
+    for c in range(R):
+        rn |= (torch.rand(N["赤核"], generator=g) < rr * DTC / 1000.0).to(torch.int32) << c
     if st >= skip:
         for nm in C.CELLS:
             cnt[nm] += float((out[nm] > 0).float().mean()); spk[nm] += float(out[nm].mean())
