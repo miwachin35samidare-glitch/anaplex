@@ -1,0 +1,8 @@
+12-11 23:2x 版117g measure_step117（ANAPLEX_DUTY=0.5 ANAPLEX_OCC=0 ANAPLEX_V117=1、温め 500・記録 300）
+✅ 版117g を当てた（小脳の 6領野を Group2 から外した）
+版 117 ／ ANAPLEX_V117=1（組 あり）／ 温め 500・記録 300 歩
+［守り］VRAM 12GB まで・1歩 0.5秒 で止める・2秒 進まなければ別のプロセスが落とす（GPU の働き：読める）
+1歩ぜんぶ 中央 161.70ms・平均 165.15ms（300 歩） ／ うち組 中央 84.46ms・平均 87.00ms
+  compile：{'frames': {'total': 30, 'ok': 30}, 'stats': {'calls_captured': 5570, 'unique_graphs': 30}, 'graph_break': {}}
+VRAM：取り置きの山 11.40GiB・使用の山 8.50GiB ／ GPU 全体 12.25GiB 使用中
+［VRAM］この回の GPU 全体の山は少なくとも 12.78GB（PyTorch の取り置きの山 11.40 ＋ 外の一番小さい値 0.25）・1秒ごとに見た山 12.78GB（始めから 224秒）・網を組む前 0.25GB・全体 15.92GB）⇒ logs/vram_peak.log
