@@ -47,6 +47,15 @@ TAU_SYN = {"苔状線維": [(0.43, 0.914 * 0.94), (4.38, 0.086 * 0.94), (12.1, 0
 GO_CAL = {75.0: (3.25, 13.682), 40.0: (3.94, 18.018), 20.0: (3.38, 49.424)}   # calib_golgi_e3（τa → σ mV・A）
 IO_F, IO_AMP = 1.8, 3.0 / 1.12
 FIRST_ONLY = True
+import os as _os
+COMPILE = _os.environ.get("ANAPLEX_CB_COMPILE", "1") != "0"   # 版117e：0 なら束ねずに回す（式は同じ。測り比べる用）
+
+
+def _call(fn, *a):
+    if COMPILE:
+        from torch_group2 import _run
+        return _run(fn, *a)
+    return fn(*a)
 _MF_LAG = [0.0819, 0.3333, 0.4582, 0.5639, 0.6488, 0.7229, 0.7970, 0.8704, 0.9393, 1.0]
 
 
@@ -142,14 +151,13 @@ class _Line:
         return out
 
     def drive(self, fired_src):
-        from torch_group2 import _run
         v = fired_src[self.src]
         if self.stp is None:
-            out = _run(_line_core, self.w, v, self.ends)
+            out = _call(_line_core, self.w, v, self.ends)
         else:
             st = self.stp
             u = torch.rand(len(v), device=v.device, generator=st.gen)
-            out, st.state, st.fac, st.last = _run(_line_stp_core, self.w, v, self.ends, self.all_e, st.row, st.last, st.deplete,
+            out, st.state, st.fac, st.last = _call(_line_stp_core, self.w, v, self.ends, self.all_e, st.row, st.last, st.deplete,
                                                   st.state, st.fac, st.dec_d, st.dec_f, st.tbl, st.N, self.t, u)
         self.t += 1
         return out
@@ -366,7 +374,6 @@ class CBSlice:
             new[nm] = f
         # 小脳の皮質（型3・周）
         spk = {nm: torch.zeros(N[nm], device=dev) for nm in GROUP}
-        from torch_group2 import _run
         e3_G, e3_v = self.e3_G, self.e3_v
         zero = {nm: torch.zeros(N[nm], device=dev) for nm in GROUP}
         for c in range(R):
@@ -387,7 +394,7 @@ class CBSlice:
                 ks = [kick[k[0]] * self.E3_CONV[k[0]] for k in keys]
                 is_gr, is_go = nm == "顆粒", nm == "ゴルジ"
                 noise = torch.randn(N[nm], generator=self.gd, device=dev) if self.SIG[nm] > 0 else None
-                v2, r2, G2, ff, ahp2, N2 = _run(
+                v2, r2, G2, ff, ahp2, N2 = _call(
                     _elem_core, e3_v[nm], self.refr[nm], Gs, ks, [self.E3_DEC[k] for k in keys], [self.E3_AVG[k] for k in keys],
                     [self.INH_OF[k[0]] for k in keys], self.E3_I0[nm], p["erev"], p["tm"], p["th"], p["reset"], p["r"], self.DTC,
                     self.SIG[nm], noise, self.e3_ahp if is_go else None, self.AHP_D, self.GO_AHP,
