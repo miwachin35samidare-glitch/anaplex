@@ -41,6 +41,26 @@ if has_cb:
         sync(); rec_cb.append((time.perf_counter() - t1) * 1000)
         return r
     b.cbs.step = _ctimed
+# 版117g：網の中の組の内訳（ANAPLEX_M117_PARTS=1 のとき、記録の歩の 1歩おきに 呼ぶごとに GPU を待って取る）
+import os as _os
+PARTS = _os.environ.get("ANAPLEX_M117_PARTS", "0") != "0"
+tm = {}
+if has_cb and PARTS:
+    import cb_slice as C
+    _orig_call = C._call
+    def _tcall(fn, *a):
+        sync(); t1 = time.perf_counter(); r = _orig_call(fn, *a); sync()
+        k_ = "膜" if fn is C._elem_core else ("線（短期の増減あり）" if fn is C._line_stp_core else "線（なし）")
+        tm[k_] = tm.get(k_, 0.0) + (time.perf_counter() - t1) * 1000
+        return r
+    _orig_drive = C._Line.drive
+    def _tdrive(self, fs):
+        if not self.sparse:
+            return _orig_drive(self, fs)
+        sync(); t1 = time.perf_counter(); r = _orig_drive(self, fs); sync()
+        tm["線（撃った線だけ）"] = tm.get("線（撃った線だけ）", 0.0) + (time.perf_counter() - t1) * 1000
+        return r
+    _orig_step_inner = C.CBSlice.step
 def run(n, label):
     rec.clear(); rec_cb.clear(); t0 = time.time()
     for i in range(n):
@@ -52,8 +72,28 @@ def run(n, label):
 run(WARM, "温め")
 if cuda:
     torch.cuda.reset_peak_memory_stats()
+if has_cb and PARTS:
+    _n_parts = [0]
+    _cstep2 = b.cbs.step
+    def _cstep_parts(*a_, **k_):
+        on_ = (len(rec_cb) % 2 == 1)
+        if on_:
+            C._call = _tcall; C._Line.drive = _tdrive; _n_parts[0] += 1
+        try:
+            return _cstep2(*a_, **k_)
+        finally:
+            C._call = _orig_call; C._Line.drive = _orig_drive
+    b.cbs.step = _cstep_parts
 a, c = run(NS, "記録")
 print(f"1歩ぜんぶ 中央 {np.median(a):.2f}ms・平均 {a.mean():.2f}ms（{NS} 歩）" + (f" ／ うち組 中央 {np.median(c):.2f}ms・平均 {c.mean():.2f}ms" if len(c) else ""), flush=True)
+if has_cb and PARTS:
+    print("  組の内訳（1歩あたり・呼ぶごとに待つ・1歩おき）：" + "・".join(f"{k} {v / max(1, _n_parts[0]):.2f}ms" for k, v in tm.items()) + f"（{_n_parts[0]}歩）", flush=True)
+    print("  組の率（最後の歩）：" + "・".join(f"{k} {float(v.mean()) * 1000 / 10.67:.1f}" for k, v in b.cbs.fired.items()) + " Hz", flush=True)
+try:
+    import torch._dynamo.utils as du
+    print("  compile：" + str({k: dict(v) for k, v in du.counters.items() if k in ("stats", "recompiles", "frames", "graph_break")}), flush=True)
+except Exception as e_:
+    print("  compile の数え：読めない", e_)
 if cuda:
     fr, tot = torch.cuda.mem_get_info()
     print(f"VRAM：取り置きの山 {torch.cuda.max_memory_reserved() / 2 ** 30:.2f}GiB・使用の山 {torch.cuda.max_memory_allocated() / 2 ** 30:.2f}GiB ／ GPU 全体 {(tot - fr) / 2 ** 30:.2f}GiB 使用中", flush=True)

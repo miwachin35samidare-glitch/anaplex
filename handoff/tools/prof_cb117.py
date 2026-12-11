@@ -50,7 +50,7 @@ for i in range(steps):
         time.sleep(dt * (1.0 / DUTY - 1.0))
 n_part = len([i for i in range(steps // 2, steps) if i % 2 == 1])
 fr_ = {nm: float(v.mean()) * 1000 / C.DT for nm, v in cb.fired.items() if nm in ("顆粒", "分子層", "プルキンエ")}
-print(f"組だけ（K {K}・{dev}・ANAPLEX_CB_COMPILE={'1' if C.COMPILE else '0'}・橋核 {PN_HZ:.0f}Hz・VRAM 埋め {HOLD_GB:.1f}GB・最後の歩 " + "・".join(f"{k} {v:.1f}" for k, v in fr_.items()) + "Hz）：1歩 中央 {statistics.median(rec):.2f}ms・平均 {statistics.mean(rec):.2f}ms（{len(rec)}歩）")
+print(f"組だけ（K {K}・{dev}・ANAPLEX_CB_COMPILE={'1' if C.COMPILE else '0'}・橋核 {PN_HZ:.0f}Hz・VRAM 埋め {HOLD_GB:.1f}GB・最後の歩 " + "・".join(f"{k} {v:.1f}" for k, v in fr_.items()) + f"Hz）：1歩 中央 {statistics.median(rec):.2f}ms・平均 {statistics.mean(rec):.2f}ms（{len(rec)}歩）")
 print("  部分（1歩あたり、呼ぶごとに待つので 足すと上より大きい）：" + "・".join(f"{k} {v / max(1, n_part):.2f}ms" for k, v in tm.items()))
 try:
     import torch._dynamo.utils as du
