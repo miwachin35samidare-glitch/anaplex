@@ -1,0 +1,6 @@
+12-11 20:0x 版117e prof_cb117（組だけ・K 32・cuda・ANAPLEX_DUTY=0.5・200歩のうち後半）
+組だけ（ANAPLEX_CB_COMPILE=1）：1歩 中央 106.18ms・平均 106.21ms（50歩）
+  部分（1歩あたり、呼ぶごとに待つので 足すと上より大きい）：線（短期の増減あり） 105.92ms・線（なし） 6.05ms・膜 6.65ms
+  compile：frames total 10 ok 10・calls_captured 1583・unique_graphs 10
+組だけ（ANAPLEX_CB_COMPILE=0）：1歩 中央 109.20ms・平均 110.94ms（50歩）
+  部分：線（短期の増減あり） 99.15ms・線（なし） 6.46ms・膜 10.13ms

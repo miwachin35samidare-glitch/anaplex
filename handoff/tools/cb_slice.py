@@ -138,6 +138,7 @@ class _Line:
         assert len(tgt) < 2 or bool((tgt[1:] >= tgt[:-1]).all()), f"{name}：線が受け手の順に並んでいない"
         self.ends = torch.searchsorted(tgt, torch.arange(n_tgt, device=tgt.device, dtype=tgt.dtype), right=True)
         self.all_e = torch.arange(len(src), device=src.device)
+        self.sparse = False                                 # 版117f：CBSlice が 顆粒からの短期の増減ありの線に立てる
 
     def _release(self, m):
         st = self.stp
@@ -152,6 +153,13 @@ class _Line:
 
     def drive(self, fired_src):
         v = fired_src[self.src]
+        if self.sparse:                                    # 版117f：撃った送り手の線だけ（平行線維 44.5万本・顆粒 → ゴルジ）
+            e = torch.nonzero(v > 0).squeeze(1)             # 1周に 1回 GPU を待つ（撃った顆粒は 1周に 百体ほど）
+            out = torch.zeros(self.n_tgt, device=v.device)
+            if len(e):
+                out.index_add_(0, self.tgt[e], self.w[e] * v[e] * self.stp.release_at(e, self.t))
+            self.t += 1
+            return out
         if self.stp is None:
             out = _call(_line_core, self.w, v, self.ends)
         else:
@@ -230,6 +238,9 @@ class CBSlice:
             s, t = pick(N[a], N[b], k)
             L.append(_Line(nm, *mv(s, t), N[b], torch.full((len(s),), wi, device=dev), inh=True))
         self.L = L
+        for l_ in L:                                        # 版117f【測】prof_cb117：組 1歩 106ms のうち 短期の増減ありの線（全部の線で くじ）106ms
+            if l_.stp is not None and l_.name in ("平行線維", "顆粒→ゴルジ"):
+                l_.sparse = True
         self.SRC_OF = {ln.name: ln.name.split("→")[0] for ln in L}
         self.SRC_OF.update({"苔状線維": "橋核", "平行線維": "顆粒", "登上線維": "下オリーブ"})
         self.TGT_OF = {ln.name: (ln.name.split("→")[1] if "→" in ln.name else None) for ln in L}
