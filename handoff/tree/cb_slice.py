@@ -365,6 +365,8 @@ class CBSlice:
         self.refr = {nm: torch.full((N[nm],), 99, dtype=torch.long, device=dev) for nm in GROUP}
         self.e3_ND = {nm: [z(nm)] for nm in ("小脳核", "小脳核の抑制")}   # 版117h
         self.io_ahc = z("下オリーブ")
+        self.io_ph = torch.zeros((), dtype=torch.float64, device=dev)
+        self.IO_DPH = 2 * math.pi * IO_F * DTC / 1000.0
         self.bits_prev = {nm: torch.zeros(N[nm], dtype=torch.int32, device=dev) for nm in ("下オリーブ", "小脳核の抑制")}
         # ⟲ 版117〜117g：self.carry（1歩の形の体の膜）
         self.fired = {nm: z(nm) for nm in CELLS + SRC}
@@ -429,7 +431,8 @@ class CBSlice:
                 noise = torch.randn(N[nm], generator=self.gd, device=dev) if self.SIG[nm] > 0 else None
                 i0 = self.E3_I0[nm]
                 if is_io:                                   # 下オリーブの揺れ ±3mV・1.8Hz（電流で。膜 10ms では 1.8Hz の減りは 0.6%【計算】）
-                    i0 = torch.tensor(IO_AMP * 1.12 * math.sin(2 * math.pi * IO_F * (self.step_n * R + c) * self.DTC / 1000.0), device=dev)
+                    i0 = (IO_AMP * 1.12) * torch.sin(self.io_ph).float()   # 版117h：位相は GPU の上で進める（周ごとに CPU から写すと GPU を待つ）
+                    self.io_ph = torch.remainder(self.io_ph + self.IO_DPH, 2 * math.pi)
                 if is_gr:
                     nst, nk, nd_, na_, mgw = self.e3_N, kick["苔状線維"] * self.N_AMP, self.N_DEC, self.N_AVG, None
                 elif is_nuc:
