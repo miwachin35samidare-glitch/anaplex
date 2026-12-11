@@ -10,7 +10,8 @@
     下オリーブ：膜 10.0ms【マカク】・閾値 16mV【C、ノブ】・撃ったあと 10周 撃たない（後脱分極 最大 10ms）・過分極の電流 12mV・τ 83ms・揺れ ±3mV 1.8Hz（電流で）
     小脳核・小脳核の抑制 の NMDA：電荷で AMPA の 3.2倍（−60mV・Mg 1mM）・減り 30ms・Mg の外れ a 5.3mM δ 0.69（Woodhull）
     遅れ：プルキンエ → 小脳核・小脳核の抑制 は組の中（次の周から）。下オリーブ・小脳核の抑制 → 外（登上線維・→ 小脳核・→ 下オリーブ）は 橋核と同じく 1歩遅れの同じ周【C】
-    ⚠️ 入れていない：登上線維のはじけ（下オリーブ1発で軸索に 0〜3発、Mathy 2009）・プルキンエ → 小脳核の短期の減り（Telgkamp & Raman 2002）
+    版117i：登上線維のはじけ（下オリーブ1発で軸索に 1〜3発・数は揺れの位相で、Mathy 2009）・プルキンエ → 小脳核・小脳核の抑制 の短期の減り（Telgkamp & Raman 2002）
+    ⚠️ はじけの数が平行線維の学びを変えること（Mathy 2009 図8）は入れていない（学びは 下オリーブが撃った歩で数える）
   - 外から：橋核（苔状線維・その側枝）・赤核（→ 下オリーブ）の 1歩前の 撃った周の印（周ごとのビット、網の Group2._cmark）。
     撃った周と同じ周に 1歩遅れて届く（遅れ 10.67ms ≒ 領野どうしの人の遅れ F-TRACT 中央 10.2ms）
     版117c：受け手で周をくじで置く形はやめた【み】12-10 20:12「3はダメ」（10 §4）
@@ -42,7 +43,7 @@ INNER = {"顆粒→ゴルジ", "顆粒→分子層", "平行線維", "分子層�
 P = dict(w_io=0.6, w_io_cv=0.2, dcn_hz=120.0, golgi_hz=9.0, golgi_mf=8, grgo_n=400, grgo_div=36.0, gogr_n=6, gogr_w=0.1,
          win=(9, 23), pf_fast_tau=3.0, pf_per_pc=13900.0, mli_hz=10.0, pfmli_n=100, pfmli_div=10.0, pf_max=2.5, pc_alone_hz=40.0,
          mlipc_x=0.7, cyc=10, pf_x=1.9, ecb=0.42, ecb_tau=3.0, ecb_n=1, e3_nmda=0.35, e3_golgi_ahp_tau=75.0,
-         dcn_inh_hz=19.0, io_ahp=12.0, io_ahp_tau=83.0, nuc_nmda_q=3.2, nuc_nmda_tau=30.0, nuc_mg=1.0)   # 版117h
+         dcn_inh_hz=19.0, io_ahp=12.0, io_ahp_tau=83.0, pcn_U=0.289, pcn_f=0.576, pcn_tf=35.0, pcn_ts=9000.0, nuc_nmda_q=3.2, nuc_nmda_tau=30.0, nuc_mg=1.0)   # 版117h
 PARTS = {"顆粒": dict(tm=2.0, th=42.1, reset=42.1 - 23.4, r=2, erev=78.6),
          "ゴルジ": dict(tm=12.2, th=25.0, reset=0.0, r=3, erev=80.0),
          "分子層": dict(tm=8.7, th=10.9, reset=10.9 - 16.7, r=3, erev=50.6),
@@ -366,6 +367,18 @@ class CBSlice:
         self.e3_ND = {nm: [z(nm)] for nm in ("小脳核", "小脳核の抑制")}   # 版117h
         self.io_ahc = z("下オリーブ")
         self.io_ph = torch.zeros((), dtype=torch.float64, device=dev)
+        # 版117i：登上線維のはじけ【ラット P18〜25・34℃】Mathy 2009（doi 10.1016/j.neuron.2009.03.023、PMC の本文）
+        #   下オリーブ1発 ⇒ 軸索に はじけ。揺れの中で 0〜3発（平均 2.40）・揺れなしで 2.07（CV 0.17）・数は揺れの位相で変わる（図4B は未読）
+        #   最初の間 2発 3.98ms・3発 3.53ms ／ 生体の2つ目の間 4.17ms ⇒ 2発：+4周 ／ 3発：+3・+7周【計算、1周 1.067ms で丸め】
+        #   数と位相の形【C】：揺れの sin が +1/3 より上で 3発・−1/3 より下で 1発・間で 2発（山で多い向きは 著者の「位相の合う入力を強める」から【見】）
+        #   1歩の終わりを越える分は 次の歩へ持ち越す
+        self.io_carry = torch.zeros(N["下オリーブ"], dtype=torch.long, device=dev)
+        # 版117i：プルキンエ → 小脳核の短期の減り【マウス P13〜15・31℃】Telgkamp & Raman 2002（doi 10.1523/JNEUROSCI.22-19-08447.2002）
+        #   1秒の列の終わり 10Hz 60%・50Hz 42%・100Hz 31% が残る・戻り 速い 20〜50ms・遅い 約8〜10秒
+        #   ⇒ 2つの溜まり（速く戻る 35ms・遅く戻る 9秒）の使い切りの形で 使う割合 U 0.289・速い溜まり 57.6%【計算：3点に合わせた、予測 59.9・42.2・30.9%】
+        #   体ごと（送り手のプルキンエごと）・最初の1発は重さのまま
+        self.pcn_xf = torch.ones(N["プルキンエ"], device=dev); self.pcn_xs = torch.ones(N["プルキンエ"], device=dev)
+        self.PCN_DF, self.PCN_DS = math.exp(-DTC / P["pcn_tf"]), math.exp(-DTC / P["pcn_ts"])
         self.IO_DPH = 2 * math.pi * IO_F * DTC / 1000.0
         self.bits_prev = {nm: torch.zeros(N[nm], dtype=torch.int32, device=dev) for nm in ("下オリーブ", "小脳核の抑制")}
         # ⟲ 版117〜117g：self.carry（1歩の形の体の膜）
@@ -410,17 +423,24 @@ class CBSlice:
         spk = {nm: torch.zeros(N[nm], device=dev) for nm in GROUP}
         e3_G, e3_v = self.e3_G, self.e3_v
         zero = {nm: torch.zeros(N[nm], device=dev) for nm in GROUP}
+        io_ax = torch.zeros(N["下オリーブ"], dtype=torch.long, device=dev)
         for c in range(R):
             kick = {}
+            pc_s = self.e3_prev["プルキンエ"]
+            pcn_fac = P["pcn_f"] * self.pcn_xf + (1.0 - P["pcn_f"]) * self.pcn_xs     # 版117i：プルキンエ → 核 の減り（最初の1発 ＝ 1）
             for l in self.E3_IN:
                 sp = self.SRC_OF[l.name]
-                if l.name in INNER:
+                if l.name in ("プルキンエ→小脳核", "プルキンエ→小脳核の抑制"):
+                    src = pc_s * pcn_fac
+                elif l.name in INNER:
                     src = self.e3_prev[sp]
                 else:
                     src = torch.bitwise_and(torch.bitwise_right_shift(bits[sp], c), 1).float()   # 撃った周と同じ周に（1歩遅れ）
                 t_keep = l.t
                 kick[l.name] = l.drive(src)
                 l.t = t_keep
+            self.pcn_xf = 1.0 - (1.0 - self.pcn_xf * (1.0 - P["pcn_U"] * pc_s)) * self.PCN_DF
+            self.pcn_xs = 1.0 - (1.0 - self.pcn_xs * (1.0 - P["pcn_U"] * pc_s)) * self.PCN_DS
             for nm in GROUP:
                 p = PARTS[nm]
                 keys = self.E3_KEYS[nm]
@@ -431,7 +451,8 @@ class CBSlice:
                 noise = torch.randn(N[nm], generator=self.gd, device=dev) if self.SIG[nm] > 0 else None
                 i0 = self.E3_I0[nm]
                 if is_io:                                   # 下オリーブの揺れ ±3mV・1.8Hz（電流で。膜 10ms では 1.8Hz の減りは 0.6%【計算】）
-                    i0 = (IO_AMP * 1.12) * torch.sin(self.io_ph).float()   # 版117h：位相は GPU の上で進める（周ごとに CPU から写すと GPU を待つ）
+                    io_sv = torch.sin(self.io_ph).float()
+                    i0 = (IO_AMP * 1.12) * io_sv                    # 版117h：位相は GPU の上で進める（周ごとに CPU から写すと GPU を待つ）
                     self.io_ph = torch.remainder(self.io_ph + self.IO_DPH, 2 * math.pi)
                 if is_gr:
                     nst, nk, nd_, na_, mgw = self.e3_N, kick["苔状線維"] * self.N_AMP, self.N_DEC, self.N_AVG, None
@@ -456,7 +477,10 @@ class CBSlice:
                     self.e3_ND[nm] = list(N2)
                 if is_io:
                     self.io_ahc = ahc2
-                if nm in nbits:
+                if is_io:                                   # 版117i：登上線維のはじけ（上の作りの注）
+                    fl = ff.long(); m3 = (io_sv > 1.0 / 3.0).long(); m2 = (io_sv >= -1.0 / 3.0).long() - m3
+                    io_ax = io_ax | (fl << c) | ((fl * m2) << (c + 4)) | ((fl * m3) << (c + 3)) | ((fl * m3) << (c + 7))
+                elif nm in nbits:
                     nbits[nm] = nbits[nm] | (ff.to(torch.int32) << c)
                 spk[nm] += ff
                 self.e3_prev[nm] = ff
@@ -464,6 +488,8 @@ class CBSlice:
             l.t += 1
         for nm in GROUP:
             new[nm] = spk[nm]
+        nbits["下オリーブ"] = ((io_ax | self.io_carry) & 1023).to(torch.int32)   # 版117i：はじけの 1歩を越えた分は次の歩へ
+        self.io_carry = io_ax >> 10
         self.bits_prev = nbits
         if learn:                                           # 平行線維 → プルキンエ（試し台と同じ。1歩前の顆粒・下オリーブ）
             pf_now = fired["顆粒"] > 0
