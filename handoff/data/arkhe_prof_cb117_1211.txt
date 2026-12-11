@@ -4,3 +4,8 @@
   compile：frames total 10 ok 10・calls_captured 1583・unique_graphs 10
 組だけ（ANAPLEX_CB_COMPILE=0）：1歩 中央 109.20ms・平均 110.94ms（50歩）
   部分：線（短期の増減あり） 99.15ms・線（なし） 6.46ms・膜 10.13ms
+12-11 20:3x 版117f
+組だけ（K 32・cuda・ANAPLEX_CB_COMPILE=1）：1歩 中央 23.84ms・平均 23.95ms（50歩）
+  部分：線（短期の増減あり） 3.60ms・線（なし） 6.73ms・膜 6.04ms
+網ぜんぶ（measure_step117、ANAPLEX_DUTY=0.5 ANAPLEX_OCC=0 ANAPLEX_V117=1、温め 500・記録 300）：1歩 中央 175.35ms・平均 179.04ms ／ うち組 中央 82.09ms・平均 86.40ms
+VRAM：取り置きの山 10.66GiB・使用の山 8.99GiB ／ GPU 全体の山 12.83GB
