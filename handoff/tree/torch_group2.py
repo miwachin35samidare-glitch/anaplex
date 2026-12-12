@@ -31,6 +31,37 @@ REWIRE_STEPS = 1000                 # 刈り込みを見る間隔（約10.7秒�
 LONG_TAU = 3600 * 1000.0 / DT_MS
 # 版59：不応期（周の数）。【ヒト】起きている人の内側側頭葉の単一細胞で 3ms 以内の間隔は 0.10%（Ison 2011）⇒ 3ms ÷ 1.102ms ≒ 3周
 REFRACT_PASSES = 3
+# 版118：皮質の素子（表現・誤差・抑制の体）を 型3 の膜（コンダクタンス）にする（組み表_網の型3_案 §7。10 §2【み】12-13 06:41 人と違うと測った所だけ）
+#   0 なら版117i と同じ。皮質の外の行は式も値も変えない
+CX3 = __import__("os").environ.get("ANAPLEX_CX3", "1") != "0"
+#   部品【ヒト】：錐体 閾値 13.3mV（基電流 × 入力抵抗、Berg 2021 283体）・膜 20.6ms（同、中央）・撃ったあと 閾値の距離の 0.35 下へ（同）・
+#     EPSC 6.35ms（Yin 2018）・IPSC 8.5ms（速い抑制 → 錐体、PMC3348166）
+#   抑制の体【ヒト】：PVALB の値で（閾値 10.4mV・撃ったあと 0.76 下へ Lee・Dalley 2023・膜 6.8ms 籠細胞・錐体 → 速い抑制 1.46ms Molnár 2016・速い抑制どうし 3.9ms）
+#     ⚠️ 型に分ける（PVALB・SST・VIP・LAMP5、組み表 §6-3 の値）のは 版118 の次の段
+#   不応 2周（2.2ms。【ヒト】作るのに使っていない値 約2ms Kyzar 2024 ⇔ 今の 3周）
+#   逆転 74mV（静止 −74 → AMPA 0）・E_GABA ≈ 静止【ヒト】Liu 2022
+CX3_P = {"rep": dict(tm=20.6, th=13.3, rf=0.35, tse=6.35, tsi=8.5, r=2, unit=1.12),
+         "inh": dict(tm=6.8, th=10.4, rf=0.76, tse=1.46, tsi=3.9, r=2, unit=None)}
+CX3_EREV = 74.0
+
+
+def _cx3_kappa(tm, ts):
+    """1本の興奮（山 1 の指数で減るコンダクタンス、漏れの倍）が静止から作る膜の山 ÷ 逆転（差の指数の山。bench_slice の kappa と同じ）"""
+    t_ = tm * ts / (tm - ts) * math.log(tm / ts)
+    return ts / (tm - ts) * (math.exp(-t_ / tm) - math.exp(-t_ / ts))
+
+
+def _cx3_core(v, Ge, Gi, refr, ae, ai, de, di, tm, th, vres, rr, dtc):
+    """型3 の膜 1周（bench_slice の cond=1 と同じ式）。ae・ai はこの周に届いた分（山のコンダクタンス、漏れの倍）"""
+    Ge = Ge * de + ae
+    Gi = Gi * di + ai
+    gt = 1.0 + Ge + Gi
+    vinf = CX3_EREV * Ge / gt
+    v = vinf + (v - vinf) * torch.exp(-dtc * gt / tm)
+    f = (v > th) & (refr >= rr)
+    v = torch.where(f, vres, v)
+    refr = torch.where(f, torch.zeros_like(refr), refr + 1)
+    return v, Ge, Gi, refr, f.float()
 # 版63：周回の中で撃った抑制の体の発火も次の周で届ける【ヒト】Szegedi 2017：籠細胞の抑制は錐体の発火の 4.1ms 後【み】10-11
 #   ANAPLEX_WITHIN_INH=0 で版62 と同じ（比べる用）
 import os as _os
@@ -1239,6 +1270,83 @@ class Group2:
         self._rr_src = self.e_src
 
     @torch.no_grad()
+    def set_cx3(self, is_cx_area):
+        """版118：皮質の領野（PRIOR_TYPE が 皮質）の 表現・誤差・抑制の体 を型3 の膜にする（来ない体は今の規則のまま、⚠️ 組み表 §7）"""
+        if not CX3:
+            self.cx3 = None
+            return
+        dev = self.dev
+        cx = torch.tensor([bool(b) for b in is_cx_area], device=dev)
+        R = self.recur
+        dtc = DT_MS / R
+        ar_rep = self.area_of[self.rep_i]
+        ar_err = self.area_of[self.err_i]
+        ar_inh = self.area_of[self.inh_i]
+        C = dict(rep=torch.nonzero(cx[ar_rep]).squeeze(1),
+                 err=torch.nonzero(cx[ar_err] & ~self.is_om[self.err_i]).squeeze(1),
+                 inh=torch.nonzero(cx[ar_inh]).squeeze(1), dtc=dtc, R=R)
+        import torch_area as _TA
+        for k, kind in (("rep", "rep"), ("err", "rep"), ("inh", "inh")):
+            P_ = CX3_P[kind]
+            n = len(C[k])
+            unit = P_["unit"] if P_["unit"] is not None else 1.0 / _TA.K_MV
+            C[k + "_conv"] = unit / (CX3_EREV * _cx3_kappa(P_["tm"], P_["tse"]))   # 網の興奮の単位（重さ 1 ＝ 静止から 1.12mV の山）→ 山のコンダクタンス
+            C[k + "_de"] = math.exp(-dtc / P_["tse"]); C[k + "_di"] = math.exp(-dtc / P_["tsi"])
+            C[k + "_P"] = P_
+            C[k + "_v"] = torch.zeros(n, device=dev); C[k + "_Ge"] = torch.zeros(n, device=dev); C[k + "_Gi"] = torch.zeros(n, device=dev)
+            C[k + "_refr"] = torch.full((n,), 99, dtype=torch.long, device=dev)
+        self.cx3 = C
+        self._cx3_prev = None
+
+    def _cx3_pass(self, first, exc, exc_mod, ihn, p, x_all):
+        """版118：この周に届いた分 → 膜 → 撃ったか（皮質の行だけ）。
+        届く周：この歩の中で撃った送り手（周回の中の新しい分）は 撃った次の周に ＝ 累積の差 ／
+          1歩前の送り手・下からの入力 x・CL は 撃った周が分からない ⇒ 歩の 10周に一様に（1/10 ずつ）【C】
+          ⚠️ 1歩前の送り手の撃った周を渡す形（Group2._cmark を 全部の送り手と buf へ）は 版118 の次の段（組み表 §7）"""
+        C = self.cx3
+        R = C["R"]
+        e_rep = (exc - exc_mod)[self.rep_i]                       # 表現の細胞体の興奮（調整する側は除く。今の drive と同じ）
+        e_inh = (exc - exc_mod)[self.inh_i]
+        er_rows = self.err_i[C["err"]]
+        i_rep, i_inh, i_err = ihn[self.rep_i], ihn[self.inh_i], ihn[er_rows]
+        lvl_rep = x_all * self.x_gain                             # 下からの入力（1歩のあいだ同じ）
+        cl = getattr(self, "cl_drive", None)
+        if cl is not None:
+            lvl_rep = lvl_rep + cl
+        cur = (e_rep, e_inh, i_rep, i_inh, i_err)
+        if first or self._cx3_prev is None:
+            arr = tuple(c / R for c in cur)                       # 1歩前の送り手の分：10周に一様に
+            self._cx3_base = arr
+        else:
+            arr = tuple(b + (c - q).clamp(min=0.0) for b, c, q in zip(self._cx3_base, cur, self._cx3_prev))
+        self._cx3_prev = cur
+        a_er, a_ei, a_ir, a_ii, a_ie = arr
+        tg = self.th_gain * torch.ones(self.n_ch_all, device=self.dev)   # 覚醒で閾値が下がる分（今の表現・誤差と同じ。抑制の体には掛けない、今と同じ）
+        out = {}
+        # 表現
+        ix = C["rep"]
+        ae = (a_er[ix] + lvl_rep[ix] / R) * C["rep_conv"]
+        out["rep"] = self._cx3_run("rep", ae, a_ir[ix], tg[ix])
+        # 誤差（(c)：細胞体へ入る興奮に (1 − p) を掛ける、10 §2。細胞体の興奮 ＝ 下からの入力 x。抑制は局所の抑制の体から）
+        xe = (x_all * self.x_gain)[self.x_index[er_rows]]
+        pe = p[er_rows]
+        ae = xe / R * (1.0 - pe) * C["err_conv"]
+        out["err"] = self._cx3_run("err", ae, a_ie, tg[self.x_index[er_rows]])
+        # 抑制の体
+        ii = C["inh"]
+        out["inh"] = self._cx3_run("inh", a_ei[ii] * C["inh_conv"], a_ii[ii], torch.ones(len(ii), device=self.dev))
+        return out
+
+    def _cx3_run(self, k, ae, ai, thg):
+        C = self.cx3
+        P_ = C[k + "_P"]
+        th = P_["th"] * thg
+        vres = th * (1.0 - P_["rf"])
+        v, Ge, Gi, refr, f = _run(_cx3_core, C[k + "_v"], C[k + "_Ge"], C[k + "_Gi"], C[k + "_refr"], ae, ai,
+                                  C[k + "_de"], C[k + "_di"], P_["tm"], th, vres, P_["r"], C["dtc"])
+        C[k + "_v"], C[k + "_Ge"], C[k + "_Gi"], C[k + "_refr"] = v, Ge, Gi, refr
+        return f
+
     def _cmark(self, rep):
         """版117c：この周に撃った表現の体に 周の印（1 << 何周目）を付ける。小脳の組へ 送り手の撃った周の位置を渡すため
         （受け手で周をくじで置く形は使わない【み】12-10 20:12「3はダメ」、10 §4）"""
@@ -1628,6 +1736,8 @@ class Group2:
     def _gp_ok(self):
         """版79：2周目からをグラフの形で回すか（測る道具が中を差し替えているときは版78 と同じ周ごと）"""
         if self.recur < 2 or GRAPH not in ("1", "eager"):
+            return False
+        if getattr(self, "cx3", None) is not None:      # 版118：皮質の型3 は周ごとの道で（グラフに載せるのは 速さの段で、10 §16）
             return False
         if GRAPH == "1" and not str(self.dev).startswith("cuda"):
             return False
@@ -2135,6 +2245,16 @@ class Group2:
             _out_core, err_sig * self.fire_sgn, exc, exc_mod, ihn, self.err_i, self.inh_i,
             self.v_carry_inh if getattr(self, "v_carry", None) is not None else None,
             rep, *self._last_fire, self._pc_t, *an)
+        if getattr(self, "cx3", None) is not None:         # 版118：皮質の行は型3 の膜で（不応は膜の中、2周）
+            o3 = self._cx3_pass(first, exc, exc_mod, ihn, p, x_all)
+            C3 = self.cx3
+            pos_e = C3["err"]
+            for k_, ix_, ref_, out_, lf_, an_ in (("rep", C3["rep"], rep, None, lf0, a0), ("err", pos_e, err, None, lf1, a1),
+                                                   ("inh", C3["inh"], inh_spk, None, lf2, a2)):
+                f_ = o3[k_]
+                ref_.index_copy_(0, ix_, f_)
+                lf_.index_copy_(0, ix_, torch.where(f_ > 0, self._pc_t.expand_as(f_), lf_[ix_]))
+                an_.index_copy_(0, ix_, torch.maximum(an_[ix_], f_) if not first else f_)
         self._cmark(rep)                                   # 版117c
         self._dinh_last = d_inh
         if getattr(self, "nucnet", None) is not None:      # 版95

@@ -1523,6 +1523,7 @@ class Brain:
             rr_seed=seed + 113000 + i, rr_w=(lambda n_, g_: _ln_w(n_, dev, g_)))   # 版100：PAG も持たない   # 版99：扁桃体も持たない   # 版98：小脳は自発のくじを持たない（見えない入力を入れない【み】10-16）
         self.areas = {nm: mk(nm, i) for i, nm in enumerate(NAMES)}
         self.g = Group2([self.areas[nm] for nm in NAMES])
+        self.g.set_cx3([PRIOR_TYPE.get(nm) == "皮質" for nm in NAMES])   # 版118：皮質の素子を型3 の膜に（ANAPLEX_CX3=0 で版117i）
         # 版113：表現 → 表現 の学びの状態（L ＝ 当てる領野の表現の体）。保存しない（読み込むと 0 から）
         self._rr_n = int(self.g.rr_L_ch.numel())
         self._rr_use = None
