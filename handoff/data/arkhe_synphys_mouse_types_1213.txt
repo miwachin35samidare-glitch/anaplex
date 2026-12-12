@@ -1,0 +1,117 @@
+# synphys_mouse_types.py（12-13 06:3x 回した。synphys_r2.1_small.sqlite 0.18GB）【マウス】成体 V1 ほか・年齢 中央 45日。割合は 繋がった/試した の生の値（補正なし）
+読む：synphys_r2.1_small.sqlite（0.18GB）
+
+① 列
+  pair: id, experiment_id, pre_cell_id, post_cell_id, has_synapse, has_polysynapse, has_electrical, crosstalk_artifact, n_ex_test_spikes, n_in_test_spikes, distance, lateral_distance, vertical_distance, reciprocal_id, meta
+  cell: id, experiment_id, ext_id, electrode_id, cre_type, target_layer, position, depth, cell_class, cell_class_nonsynaptic, meta
+  synapse: id, pair_id, synapse_type, latency, psp_amplitude, psp_rise_time, psp_decay_tau, psc_amplitude, psc_rise_time, psc_decay_tau, meta
+  dynamics: id, pair_id, qc_pass, n_source_events, paired_pulse_ratio_50hz, stp_initial_50hz, stp_initial_50hz_n, stp_initial_50hz_std, stp_induction_50hz, stp_induction_50hz_n, stp_induction_50hz_std, stp_recovery_250ms, stp_recovery_250ms_n, stp_recovery_250ms_std, stp_recovery_single_250ms, stp_recovery_single_250ms_n, stp_recovery_single_250ms_std, pulse_amp_90th_percentile, noise_amp_90th_percentile, pulse_amp_first_50hz, pulse_amp_first_50hz_n, pulse_amp_first_50hz_std, pulse_amp_stp_initial_50hz, pulse_amp_stp_initial_50hz_n, pulse_amp_stp_initial_50hz_std, pulse_amp_stp_induction_50hz, pulse_amp_stp_induction_50hz_n, pulse_amp_stp_induction_50hz_std, pulse_amp_stp_recovery_250ms, pulse_amp_stp_recovery_250ms_n, pulse_amp_stp_recovery_250ms_std, pulse_amp_stp_recovery_single_250ms, pulse_amp_stp_recovery_single_250ms_n, pulse_amp_stp_recovery_single_250ms_std, noise_std, variability_resting_state, variability_second_pulse_50hz, variability_stp_induced_state_50hz, variability_change_initial_50hz, variability_change_induction_50hz, paired_event_correlation_1_2_r, paired_event_correlation_1_2_p, paired_event_correlation_2_4_r, paired_event_correlation_2_4_p, paired_event_correlation_4_8_r, paired_event_correlation_4_8_p, stp_all_stimuli, meta
+  slice: id, ext_id, acq_timestamp, species, date_of_birth, age, sex, weight, genotype, orientation, surface, hemisphere, quality, slice_time, slice_conditions, lims_specimen_name, storage_path, meta
+  experiment: id, ext_id, slice_id, project_name, date, target_region, internal, acsf, target_temperature, rig_name, operator_name, storage_path, ephys_file, acq_timestamp, meta
+
+マウスの組：106,016
+  年齢（日）：中央 45（40〜57）
+  記録液： ['', '1.3mM Ca & 1mM Mg', '2mM Ca & Mg', 'Standard', 'mixed']
+  送り手の型（組の数）： {'ex': 21370, 'sst': 13127, 'pvalb': 10625, 'vip': 7024, 'unknown': 1532, 'tac1': 67, 'pvalb,sst': 9, 'chat': 7, 'pvalb,sim1': 6, 'vip,sim1': 4}
+
+② 送り → 受け：繋がった/試した（生の割合）
+  全層            横 100µm 未満             全部
+    ex     → ex         242/4790   5.1%   322/6903   4.7%
+    ex     → pvalb       154/616  25.0%   290/1129  25.7%
+    ex     → sst         103/688  15.0%   183/1072  17.1%
+    ex     → vip          19/489   3.9%   33/780   4.2%
+    pvalb  → ex          160/620  25.8%   280/1135  24.7%
+    pvalb  → pvalb      300/1092  27.5%   478/2146  22.3%
+    pvalb  → sst          18/389   4.6%   26/662   3.9%
+    pvalb  → vip          12/347   3.5%   20/589   3.4%
+    sst    → ex           91/702  13.0%   140/1082  12.9%
+    sst    → pvalb        59/382  15.4%   77/647  11.9%
+    sst    → sst         56/1999   2.8%   91/3636   2.5%
+    sst    → vip          60/351  17.1%   81/603  13.4%
+    vip    → ex            2/496   0.4%   6/795   0.8%
+    vip    → pvalb        10/340   2.9%   12/582   2.1%
+    vip    → sst          32/359   8.9%   45/611   7.4%
+    vip    → vip          16/805   2.0%   16/1328   1.2%
+  L2/3 → L2/3            横 100µm 未満             全部
+    ex     → ex           20/278   7.2%   22/331   6.6%
+    ex     → pvalb        64/112  57.1%   70/142  49.3%
+    ex     → sst           37/84  44.0%   42/104  40.4%
+    ex     → vip           12/64  18.8%   15/91  16.5%
+    pvalb  → ex           51/112  45.5%   57/143  39.9%
+    pvalb  → pvalb        63/232  27.2%   81/316  25.6%
+    pvalb  → sst            9/68  13.2%   10/100  10.0%
+    pvalb  → vip            0/47   0.0%   0/69   0.0%
+    sst    → ex            23/84  27.4%   27/104  26.0%
+    sst    → pvalb         13/64  20.3%   15/94  16.0%
+    sst    → sst           4/186   2.2%   6/260   2.3%
+    sst    → vip           21/75  28.0%   23/102  22.5%
+    vip    → ex             1/65   1.5%   3/92   3.3%
+    vip    → pvalb          1/47   2.1%   1/70   1.4%
+    vip    → sst            8/74  10.8%   10/101   9.9%
+    vip    → vip           2/198   1.0%   2/275   0.7%
+
+③ 繋がった組の PSP（中央（四分位）・平均・組の数。大きさ mV・時間 ms）
+  全層
+    ex     → ex     1.3mM Ca & 1mM Mg      136組  amplitude 0.182（0.0815〜0.354）平均 0.31 ／ rise_time 3.73（2.91〜4.85）平均 4.1 ／ decay_tau 16.3（11〜28.1）平均 42.1 ／ latency 1.72（1.39〜2.07）平均 1.82
+    ex     → ex     2mM Ca & Mg            186組  amplitude 0.243（0.112〜0.548）平均 0.378 ／ rise_time 4.1（2.99〜5.17）平均 4.26 ／ decay_tau 19.2（11.9〜29.6）平均 48 ／ latency 1.66（1.32〜2.3）平均 1.88
+    ex     → pvalb  1.3mM Ca & 1mM Mg      278組  amplitude 0.494（0.233〜0.979）平均 0.798 ／ rise_time 1.76（1.3〜2.49）平均 2.35 ／ decay_tau 7.1（5.35〜10.7）平均 14.4 ／ latency 1.2（1.01〜1.51）平均 1.43
+    ex     → pvalb  2mM Ca & Mg             16組  amplitude 0.54（0.359〜0.654）平均 0.551 ／ rise_time 1.48（1.16〜1.96）平均 1.66 ／ decay_tau 5.21（5〜6.53）平均 5.98 ／ latency 1.26（1.16〜1.71）平均 1.45
+    ex     → sst    1.3mM Ca & 1mM Mg      162組  amplitude 0.114（0.0577〜0.261）平均 0.257 ／ rise_time 3.57（2.61〜4.94）平均 4.07 ／ decay_tau 18.6（11.5〜33.7）平均 48.9 ／ latency 1.41（1.17〜1.86）平均 1.61
+    ex     → sst    2mM Ca & Mg             21組  amplitude 0.0911（0.0333〜0.294）平均 0.168 ／ rise_time 3.32（2.73〜3.91）平均 3.47 ／ decay_tau 13.1（10.8〜23.1）平均 19.5 ／ latency 1.43（1.28〜1.57）平均 1.46
+    ex     → vip    1.3mM Ca & 1mM Mg       33組  amplitude 0.5（0.209〜0.82）平均 0.748 ／ rise_time 5.12（4.32〜6.05）平均 5.28 ／ decay_tau 25.1（17.6〜37.2）平均 31.4 ／ latency 1.52（1.31〜1.82）平均 1.61
+    pvalb  → ex     1.3mM Ca & 1mM Mg      254組  amplitude 0.357（0.192〜0.633）平均 0.518 ／ rise_time 4.74（3.69〜5.81）平均 5.04 ／ decay_tau 32.3（17.9〜157）平均 141 ／ latency 0.9（0.738〜1.07）平均 0.968
+    pvalb  → ex     2mM Ca & Mg             26組  amplitude 0.419（0.167〜1）平均 0.663 ／ rise_time 4.45（3.81〜5.17）平均 4.56 ／ decay_tau 83.2（29.5〜222）平均 140 ／ latency 0.988（0.824〜1.15）平均 1.01
+    pvalb  → pvalb  1.3mM Ca & 1mM Mg      440組  amplitude 0.447（0.212〜0.854）平均 0.61 ／ rise_time 2.87（2.35〜3.68）平均 3.58 ／ decay_tau 13.5（9.36〜24.5）平均 52.6 ／ latency 1（0.831〜1.19）平均 1.05
+    pvalb  → pvalb  2mM Ca & Mg             47組  amplitude 0.61（0.293〜1.06）平均 0.771 ／ rise_time 2.28（2.02〜3.01）平均 2.55 ／ decay_tau 11.9（8.15〜18.1）平均 16.5 ／ latency 1.02（0.868〜1.21）平均 1.12
+    pvalb  → sst    1.3mM Ca & 1mM Mg       21組  amplitude 0.441（0.169〜0.652）平均 0.427 ／ rise_time 7.2（3.61〜10.2）平均 7.73 ／ decay_tau 55.5（25.6〜163）平均 159 ／ latency 1.08（0.766〜1.22）平均 0.996
+    pvalb  → sst    2mM Ca & Mg              5組  amplitude 0.659（0.377〜1.44）平均 0.992 ／ rise_time 3.37（2.9〜3.65）平均 3.44 ／ decay_tau 16.6（8.81〜17.8）平均 14 ／ latency 1.07（1.06〜1.27）平均 1.2
+    pvalb  → vip    1.3mM Ca & 1mM Mg       20組  amplitude 0.339（0.171〜0.508）平均 0.521 ／ rise_time 5.21（3.63〜6.62）平均 5.15 ／ decay_tau 38.3（19.5〜175）平均 148 ／ latency 0.899（0.623〜1.02）平均 0.855
+    sst    → ex     1.3mM Ca & 1mM Mg      127組  amplitude 0.179（0.114〜0.376）平均 0.301 ／ rise_time 6.94（5.78〜8.95）平均 7.75 ／ decay_tau 39.1（17.5〜77.2）平均 105 ／ latency 1.11（0.92〜1.34）平均 1.21
+    sst    → ex     2mM Ca & Mg             13組  amplitude 0.0906（0.0437〜0.204）平均 0.169 ／ rise_time 6.35（4.9〜7.57）平均 6.69 ／ decay_tau 26.2（21.7〜37.7）平均 71.8 ／ latency 1.62（1.18〜1.96）平均 1.61
+    sst    → pvalb  1.3mM Ca & 1mM Mg       69組  amplitude 0.21（0.122〜0.279）平均 0.27 ／ rise_time 4.26（3.6〜4.9）平均 4.4 ／ decay_tau 14.7（10.1〜21.9）平均 24.5 ／ latency 1.19（1.1〜1.49）平均 1.33
+    sst    → pvalb  2mM Ca & Mg              7組  amplitude 0.112（0.0906〜0.197）平均 0.237 ／ rise_time 3.53（2.97〜3.96）平均 3.35 ／ decay_tau 13.7（9.57〜19.8）平均 54.5 ／ latency 1.52（1.06〜1.87）平均 1.45
+    sst    → sst    1.3mM Ca & 1mM Mg       78組  amplitude 0.223（0.138〜0.39）平均 0.3 ／ rise_time 6.09（4.8〜8.34）平均 7.57 ／ decay_tau 41（22.1〜195）平均 134 ／ latency 1.38（1.07〜1.84）平均 1.44
+    sst    → sst    2mM Ca & Mg             13組  amplitude 0.19（0.136〜0.285）平均 0.235 ／ rise_time 7.45（5.42〜8.61）平均 6.85 ／ decay_tau 20.3（16.1〜90.7）平均 90.4 ／ latency 1.45（1.22〜1.92）平均 1.64
+    sst    → vip    1.3mM Ca & 1mM Mg       68組  amplitude 0.181（0.0777〜0.409）平均 0.327 ／ rise_time 6.91（5.94〜9.69）平均 8.28 ／ decay_tau 48.9（23.9〜315）平均 161 ／ latency 1.21（0.967〜1.55）平均 1.34
+    sst    → vip    2mM Ca & Mg             13組  amplitude 0.164（0.157〜0.279）平均 0.351 ／ rise_time 5.6（4.76〜6.42）平均 5.7 ／ decay_tau 41.9（26.1〜91.7）平均 64.8 ／ latency 1.13（1.05〜1.34）平均 1.19
+    vip    → ex     1.3mM Ca & 1mM Mg        6組  amplitude 0.0732（0.0611〜0.118）平均 0.095 ／ rise_time 3.74（3.04〜6.78）平均 5.3 ／ decay_tau 22.4（15.3〜261）平均 177 ／ latency 1.81（1.56〜1.87）平均 1.8
+    vip    → pvalb  1.3mM Ca & 1mM Mg       12組  amplitude 0.171（0.0777〜0.274）平均 0.278 ／ rise_time 3.96（3.52〜4.59）平均 4.37 ／ decay_tau 16（8.09〜59.8）平均 82.9 ／ latency 1.27（1.07〜1.6）平均 1.37
+    vip    → sst    1.3mM Ca & 1mM Mg       41組  amplitude 0.16（0.103〜0.318）平均 0.253 ／ rise_time 6.85（5.54〜9.23）平均 7.58 ／ decay_tau 34.8（22.8〜115）平均 124 ／ latency 1.43（1.15〜1.83）平均 1.51
+    vip    → sst    2mM Ca & Mg              5組  amplitude 0.434（0.374〜0.494）平均 0.434 ／ rise_time 4.91（4.37〜6.4）平均 5.86 ／ decay_tau 18.6（14.4〜51.5）平均 47.3 ／ latency 1.14（1.08〜1.21）平均 1.14
+    vip    → vip    1.3mM Ca & 1mM Mg       16組  amplitude 0.105（0.0341〜0.182）平均 0.206 ／ rise_time 5.76（5.46〜7.08）平均 6.86 ／ decay_tau 35.4（24.5〜349）平均 172 ／ latency 1.4（1.21〜1.99）平均 1.68
+  L2/3 → L2/3
+    ex     → ex     1.3mM Ca & 1mM Mg       11組  amplitude 0.0743（0.0437〜0.0893）平均 0.0964 ／ rise_time 3.22（2.39〜4.19）平均 3.56 ／ decay_tau 28.6（9.93〜47.2）平均 75.4 ／ latency 1.96（1.67〜2.14）平均 2.09
+    ex     → ex     2mM Ca & Mg             11組  amplitude 0.439（0.317〜0.631）平均 0.487 ／ rise_time 3.17（2.2〜4.04）平均 3.5 ／ decay_tau 14.5（11.7〜19.3）平均 63.7 ／ latency 1.66（1.52〜1.85）平均 1.73
+    ex     → pvalb  1.3mM Ca & 1mM Mg       69組  amplitude 0.286（0.175〜0.776）平均 0.588 ／ rise_time 1.93（1.27〜2.58）平均 3.19 ／ decay_tau 7.6（5.73〜11.6）平均 13.2 ／ latency 1.29（1.08〜1.55）平均 1.42
+    ex     → sst    1.3mM Ca & 1mM Mg       42組  amplitude 0.106（0.0599〜0.236）平均 0.226 ／ rise_time 3.91（2.69〜4.96）平均 4.4 ／ decay_tau 24.7（14.9〜41.6）平均 60.4 ／ latency 1.5（1.25〜1.76）平均 1.62
+    ex     → vip    1.3mM Ca & 1mM Mg       15組  amplitude 0.445（0.325〜0.987）平均 0.694 ／ rise_time 5.32（4.63〜5.66）平均 5.24 ／ decay_tau 30.6（24.3〜38.1）平均 39.2 ／ latency 1.65（1.35〜1.86）平均 1.71
+    pvalb  → ex     1.3mM Ca & 1mM Mg       57組  amplitude 0.376（0.201〜0.625）平均 0.508 ／ rise_time 4.13（3.33〜5.64）平均 4.53 ／ decay_tau 37.2（21.7〜247）平均 150 ／ latency 0.894（0.777〜1.06）平均 0.966
+    pvalb  → pvalb  1.3mM Ca & 1mM Mg       79組  amplitude 0.356（0.181〜0.619）平均 0.496 ／ rise_time 3.2（2.42〜4.5）平均 3.86 ／ decay_tau 12.2（7.93〜60.1）平均 97.9 ／ latency 1.02（0.795〜1.15）平均 1.06
+    pvalb  → sst    1.3mM Ca & 1mM Mg       10組  amplitude 0.169（0.121〜0.311）平均 0.275 ／ rise_time 7.83（5.84〜12）平均 8.93 ／ decay_tau 69.3（31.1〜93.9）平均 113 ／ latency 0.931（0.728〜1.21）平均 0.959
+    sst    → ex     1.3mM Ca & 1mM Mg       27組  amplitude 0.179（0.127〜0.464）平均 0.388 ／ rise_time 6.51（5.42〜9.15）平均 7.49 ／ decay_tau 40.6（18.6〜78.3）平均 93.4 ／ latency 1.12（0.97〜1.29）平均 1.23
+    sst    → pvalb  1.3mM Ca & 1mM Mg       15組  amplitude 0.248（0.151〜0.306）平均 0.333 ／ rise_time 4.81（3.92〜6.36）平均 4.98 ／ decay_tau 18.2（10.3〜25.7）平均 31.1 ／ latency 1.27（1.13〜1.42）平均 1.3
+    sst    → sst    1.3mM Ca & 1mM Mg        6組  amplitude 0.34（0.133〜0.352）平均 0.258 ／ rise_time 8.22（6.27〜8.28）平均 8.2 ／ decay_tau 38.7（23.9〜41.5）平均 118 ／ latency 1.56（1.52〜1.56）平均 1.58
+    sst    → vip    1.3mM Ca & 1mM Mg       19組  amplitude 0.195（0.0277〜0.554）平均 0.403 ／ rise_time 6.91（5.74〜8.37）平均 7.92 ／ decay_tau 62.2（18.2〜497）平均 206 ／ latency 1.04（0.8〜1.38）平均 1.11
+    sst    → vip    2mM Ca & Mg              4組  amplitude 0.279（0.279〜0.279）平均 0.279 ／ rise_time 3.48（2.69〜4.28）平均 3.48 ／ decay_tau 14.7（10.8〜18.7）平均 14.7 ／ latency 1.09（0.779〜1.21）平均 0.963
+    vip    → ex     1.3mM Ca & 1mM Mg        3組  amplitude 0.0611（0.0551〜0.0671）平均 0.0611 ／ rise_time 6.78（5.26〜8.3）平均 6.78 ／ decay_tau 261（142〜381）平均 261 ／ latency 1.84（1.82〜1.86）平均 1.84
+    vip    → sst    1.3mM Ca & 1mM Mg        9組  amplitude 0.281（0.15〜0.477）平均 0.335 ／ rise_time 6.38（5.16〜9.09）平均 7.07 ／ decay_tau 26.4（22〜64.6）平均 99.3 ／ latency 1.53（1.41〜1.74）平均 1.45
+
+④ 短期の変化（dynamics）
+    ex     → ex     paired_pulse_ratio_50hz 中央 0.444（232） ／ stp_induction_50hz 中央 -0.305（232） ／ stp_induction_50hz_n 中央 18.5（322） ／ stp_induction_50hz_std 中央 0.524（232）
+    ex     → pvalb  paired_pulse_ratio_50hz 中央 0.485（178） ／ stp_induction_50hz 中央 -0.152（169） ／ stp_induction_50hz_n 中央 3（292） ／ stp_induction_50hz_std 中央 0.455（169）
+    ex     → sst    paired_pulse_ratio_50hz 中央 0.115（138） ／ stp_induction_50hz 中央 0.123（132） ／ stp_induction_50hz_n 中央 8（183） ／ stp_induction_50hz_std 中央 0.399（132）
+    ex     → vip    paired_pulse_ratio_50hz 中央 0.291（27） ／ stp_induction_50hz 中央 0.0271（26） ／ stp_induction_50hz_n 中央 10（33） ／ stp_induction_50hz_std 中央 0.541（26）
+    pvalb  → ex     paired_pulse_ratio_50hz 中央 0.632（173） ／ stp_induction_50hz 中央 -0.485（173） ／ stp_induction_50hz_n 中央 8（280） ／ stp_induction_50hz_std 中央 0.447（173）
+    pvalb  → pvalb  paired_pulse_ratio_50hz 中央 0.592（284） ／ stp_induction_50hz 中央 -0.478（285） ／ stp_induction_50hz_n 中央 11（482） ／ stp_induction_50hz_std 中央 0.453（285）
+    pvalb  → sst    paired_pulse_ratio_50hz 中央 0.61（18） ／ stp_induction_50hz 中央 -0.297（18） ／ stp_induction_50hz_n 中央 6（26） ／ stp_induction_50hz_std 中央 0.483（18）
+    pvalb  → vip    paired_pulse_ratio_50hz 中央 0.206（9） ／ stp_induction_50hz 中央 -0.318（8） ／ stp_induction_50hz_n 中央 0（20） ／ stp_induction_50hz_std 中央 0.519（8）
+    sst    → ex     paired_pulse_ratio_50hz 中央 0.535（103） ／ stp_induction_50hz 中央 -0.197（101） ／ stp_induction_50hz_n 中央 13.5（140） ／ stp_induction_50hz_std 中央 0.493（101）
+    sst    → pvalb  paired_pulse_ratio_50hz 中央 0.423（61） ／ stp_induction_50hz 中央 -0.135（58） ／ stp_induction_50hz_n 中央 21（77） ／ stp_induction_50hz_std 中央 0.588（58）
+    sst    → sst    paired_pulse_ratio_50hz 中央 0.243（61） ／ stp_induction_50hz 中央 -0.0618（59） ／ stp_induction_50hz_n 中央 6（91） ／ stp_induction_50hz_std 中央 0.563（59）
+    sst    → vip    paired_pulse_ratio_50hz 中央 0.407（42） ／ stp_induction_50hz 中央 0.363（42） ／ stp_induction_50hz_n 中央 1（81） ／ stp_induction_50hz_std 中央 0.385（42）
+    vip    → ex     paired_pulse_ratio_50hz 中央 0.333（3） ／ stp_induction_50hz 中央 -0.225（3） ／ stp_induction_50hz_n 中央 8（6） ／ stp_induction_50hz_std 中央 0.851（3）
+    vip    → pvalb  paired_pulse_ratio_50hz 中央 0.16（10） ／ stp_induction_50hz 中央 -0.157（10） ／ stp_induction_50hz_n 中央 21.5（12） ／ stp_induction_50hz_std 中央 0.743（10）
+    vip    → sst    paired_pulse_ratio_50hz 中央 0.325（31） ／ stp_induction_50hz 中央 0.0743（31） ／ stp_induction_50hz_n 中央 9（46） ／ stp_induction_50hz_std 中央 0.542（31）
+    vip    → vip    paired_pulse_ratio_50hz 中央 0.182（7） ／ stp_induction_50hz 中央 0.0833（7） ／ stp_induction_50hz_n 中央 0（16） ／ stp_induction_50hz_std 中央 0.587（7）
+
+比べる値：人 in → ex 15組 中央 0.227mV（1.3mM・型の印なし、data/arkhe_synphys_amp_1130.txt）・マカク 速い細胞 → 錐体 0.40（González-Burgos 2005）
