@@ -11,8 +11,9 @@
   予測 p（誤差の体の樹状突起の側）：指令の写しのある回だけ、音の帯の誤差の体で 音の 200ms 前【ヒト】Creutzfeldt 1989・【マーモセット】Eliades & Wang 2003 から 音の終わりまで p_max へ τ 20ms で寄り、そのあと戻る【C】。ふだん p 0.018（logit −4）
   (c)：誤差の体の細胞体へ入る興奮の入りに (1 − p) を掛ける。--gate bu は 下からの線だけに掛ける比べ
 条件：録音（音だけ）・自分の声（写し ＋ 音）・写しだけ（音なし）
-使い方：python3 bench_err3.py [--trials 40] [--C 200] [--pmax 0.8] [--gate all|bu] [--seed 0]
+使い方：python3 bench_err3.py [--trials 40] [--C 40] [--pmax 0.8] [--gate all|bu] [--seed 0]
 ⚠️ 測るためだけ。網には入れない（くじの背景・決めた p の並び）
+⚠️ C 200 では 局所の興奮（錐体どうし 63本・抑制の体へ 92本）で 約47Hz に張り付く2つの状態になり、背景の二分が決まらない（12-12）⇒ 既定 C 40（最小構成）・錐体どうしの局所の興奮は外す（C 40 でも 約90Hz に張り付いた。--ee で入れる）。張り付きは 40 §7 の切片の暴走と同じ型で、この試しの的ではない
 """
 import sys, math, time
 import numpy as np
@@ -20,7 +21,7 @@ import numpy as np
 def arg(name, d, f=float):
     return f(sys.argv[sys.argv.index(name) + 1]) if name in sys.argv else d
 
-C = arg("--C", 200, int); TRIALS = arg("--trials", 40, int); PMAX = arg("--pmax", 0.8)
+C = arg("--C", 40, int); TRIALS = arg("--trials", 40, int); PMAX = arg("--pmax", 0.8)
 GATE = sys.argv[sys.argv.index("--gate") + 1] if "--gate" in sys.argv else "all"
 SEED = arg("--seed", 0, int)
 DT, R = 10.67, 10
@@ -78,6 +79,8 @@ class Area:
         mE = g.random((n, nE)) < 0.23
         mE[:nE] = g.random((nE, nE)) < 0.158                            # 錐体どうし 15.8%（網の rr、Planert 2025）
         np.fill_diagonal(mE[:nE], False)
+        if "--ee" not in sys.argv:                                     # 既定は錐体どうしを外す（割り算の抑制だけでは 約47〜90Hz に張り付く、12-12）
+            mE[:nE] = False
         WE[mE] = ln_mv(int(mE.sum()), g)
         mI = g.random((n, nI)) < 0.23
         np.fill_diagonal(mI[nE:], False)
@@ -167,6 +170,9 @@ def trial(a, ev_ch, cond):
     """1回（約1秒）。cond：rec（録音）・self（写し＋音）・copy（写しだけ）。返す：歩 × 体 の撃った数"""
     out = np.zeros((STEPS_TRIAL, a.n))
     p = np.full(a.n, 1 / (1 + math.exp(4)))
+    a.reset()                                  # 回ごとに頭から（温め 200周）
+    for _ in range(200):
+        a.cycle(np.full(C, BU_SP), p)
     p_base = p.copy()
     target = np.zeros(a.n)
     is_ev_err = a.is_err & np.isin(np.arange(a.n) - C, ev_ch)
