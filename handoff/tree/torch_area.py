@@ -273,8 +273,11 @@ class Area:
                  spont_hz=0.3, complete=False, motor=False, dev="cuda", seed=0,
                  w_int8=False, fire_th=1.0, x_gain=1.0, tgt_by_fire=False, contacts_exc=3.3,
                  inh_n_exc=None, relay_exc=None, inh_exc_from_rep=False, inh_slice=None, n_om=0,
-                 rr_k=0, rr_seed=0, rr_w=None):
+                 rr_k=0, rr_seed=0, rr_w=None, inh_types=None, inh_type_w=None):
         g = torch.Generator(device=dev); g.manual_seed(seed)
+        # 版118b：抑制の体の型（0 PVALB・1 SST・2 VIP・3 LAMP5。組み表_網の型3 §7a）と、錐体の行が型ごとに相手に選ぶ重み
+        self.inh_types = inh_types
+        self.inh_type_w = inh_type_w
         self.dev, self.gen, self.prior = dev, g, prior
         self.n_ch, self.n_ext, self.eta, self.homeo_tau = n_ch, n_ext, eta, homeo_tau
         self.tau_scale, self.gate, self.complete, self.motor = tau_scale, gate, complete, motor
@@ -300,6 +303,7 @@ class Area:
         # 版98：inh_frac 0 ⇒ 抑制の体なし（プルキンエ・分子層：抑制は外の領野から【ヒト】の作り）
         self.n_inh = max(1, int(round(n_ch * inh_frac / (1 - inh_frac)))) if inh_frac > 0 else 0
         self.n_src = n_ch + n_ext + self.n_inh
+        assert self.inh_types is None or len(self.inh_types) == self.n_inh, (len(self.inh_types), self.n_inh)
         self.ch = TimeCells(self.n_src, n_cell=(0 if motor else n_cell), n_ramp=n_ramp,
                             dev=dev, gen=g)
         self.n_send = self.ch.n_cells + self.n_src * self.D
@@ -357,7 +361,12 @@ class Area:
             sr = pick(n_rows, n_partner, self.n_inh_partner_rows if (relay_exc is not None or self.inh_slice) else None)
             if self.inh_slice and n_rows:          # 版64：抑制の分を、抑制の体の1歩前の列から重なりなしで引き直す
                 col0 = self.ch.n_cells + (n_ch + n_ext + torch.arange(self.n_inh, device=dev)) * self.D
-                sel = torch.rand((n_rows, self.n_inh), device=dev, generator=g).argsort(1)[:, :k_rep_inh]
+                u_ = torch.rand((n_rows, self.n_inh), device=dev, generator=g)
+                if self.inh_types is not None:     # 版118b：型の重みで（重みつきの重なりなし：鍵 u^(1/w) の大きい順。乱数の数は同じ）
+                    wt_ = self.inh_type_w.to(dev)[self.inh_types.to(dev)]
+                    sel = (u_.clamp_min(1e-30).log() / wt_).argsort(1, descending=True)[:, :k_rep_inh]
+                else:
+                    sel = u_.argsort(1)[:, :k_rep_inh]
                 sr = sr.view(n_rows, n_partner)
                 sr[:, :k_rep_inh] = col0[sel]
                 sr = sr.reshape(-1)

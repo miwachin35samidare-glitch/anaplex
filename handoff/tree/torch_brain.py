@@ -65,6 +65,28 @@ PRIOR_TYPE.update({"前帯状": "皮質", "PAG": "PAG"})
 UNBAKED_OK = tuple(sorted(set(UNBAKED_OK) | {"PAG"}))   # 版100：焼くまで prior_v1
 
 
+# 版118b：皮質の抑制の体を型に分ける（組み表_網の型3 §7a。ANAPLEX_CX3T=0 で版118）
+import torch_group2 as _TG2
+CX3T = _TG2.CX3 and os.environ.get("ANAPLEX_CX3T", "1") != "0"
+#   割合【ヒト】Fang 2022（MTG・STG の MERFISH）：抑制のうち PVALB 26%・SST 30%・VIP 31%・LAMP5 13%
+CX3T_FRAC = (0.26, 0.30, 0.31, 0.13)
+#   錐体（表現・誤差の行）が型ごとに相手に選ぶ重み ＝ 型ごとのつなぎの見込み：
+#   PVALB 0.40【マカク】González-Burgos 2005（速い細胞 → 錐体 30組）／ SST 0.274・VIP 0.015【マウス】synphys L2/3 横 100µm 未満（10 §5 の許し）／
+#   LAMP5 0.46【ヒト】Boldog 2018（ローズヒップ → L3 錐体）。本数の合計は今の 23%（版109）のまま、中の型の分け方だけ
+CX3T_W = (0.40, 0.274, 0.015, 0.46)
+
+
+def _cx_types(nm, i, n_ch):
+    if not (CX3T and PRIOR_TYPE.get(nm) == "皮質"):
+        return {}
+    n_inh = max(1, int(round(n_ch * 0.16 / (1 - 0.16))))
+    gt = torch.Generator(); gt.manual_seed(118000 + i)       # 別の生成器（網の乱数の流れは変えない）
+    cnt = [int(round(f * n_inh)) for f in CX3T_FRAC]
+    cnt[0] += n_inh - sum(cnt)
+    t = torch.cat([torch.full((c,), k, dtype=torch.long) for k, c in enumerate(cnt)])[torch.randperm(n_inh, generator=gt)]
+    return dict(inh_types=t, inh_type_w=torch.tensor(CX3T_W, dtype=torch.float32))
+
+
 def type_priors(prior, dev):
     """型 → 焼いた網。ANAPLEX_PRIOR=v1 なら全部 prior（比べる用）"""
     if os.environ.get("ANAPLEX_PRIOR") == "v1":
@@ -1512,6 +1534,7 @@ class Brain:
             relay_exc=(RELAY_EXC if nm in ("視床", "CL") + THAL_IL + MTH + PUL + TH107 + ("VLp",) else 0 if nm in NUC + STR_ALL + CB + AMY_STR + PG + NC107 else None),   # 版51 ／ 版94：核の中の興奮の横なし【C】／ 版95：線条体も【み】10-16 22:55 ／ 版98：小脳も（顆粒どうし・プルキンエどうしの興奮は無い）
             inh_exc_from_rep=(nm in TC_INH),                 # 版114c：TC_MOD から分けた（既定は同じ）／ 版57：抑制の体の興奮の相手は錐体（遅れの列）から。版62 で上丘も
             inh_slice=(P_INH_CONN if (nm in INH_SLICE or PRIOR_TYPE.get(nm) == "皮質") else None),   # 版64 ／ 版109：皮質の型は全部
+            **_cx_types(nm, i, n_ch=self.n[nm]),   # 版118b：皮質の抑制の体の型
             # ⚠️ 視床の自発は【ヒト】の値が無い。人の視床に電極を入れるのは DBS 手術のときだけで、
             #    通すのは運動視床（Vim 19.8Hz）と視床下核。聴覚の視床（MGB）は通り道ではない。
             #    人の MGB で分かっているのは fMRI の活動の増減だけで、発火率は出ていない
@@ -1523,7 +1546,8 @@ class Brain:
             rr_seed=seed + 113000 + i, rr_w=(lambda n_, g_: _ln_w(n_, dev, g_)))   # 版100：PAG も持たない   # 版99：扁桃体も持たない   # 版98：小脳は自発のくじを持たない（見えない入力を入れない【み】10-16）
         self.areas = {nm: mk(nm, i) for i, nm in enumerate(NAMES)}
         self.g = Group2([self.areas[nm] for nm in NAMES])
-        self.g.set_cx3([PRIOR_TYPE.get(nm) == "皮質" for nm in NAMES])   # 版118：皮質の素子を型3 の膜に（ANAPLEX_CX3=0 で版117i）
+        self.g.set_cx3([PRIOR_TYPE.get(nm) == "皮質" for nm in NAMES],
+                       [self.areas[nm].inh_types if CX3T else None for nm in NAMES])   # 版118：皮質の素子を型3 の膜に ／ 版118b：抑制の体の型
         # 版113：表現 → 表現 の学びの状態（L ＝ 当てる領野の表現の体）。保存しない（読み込むと 0 から）
         self._rr_n = int(self.g.rr_L_ch.numel())
         self._rr_use = None

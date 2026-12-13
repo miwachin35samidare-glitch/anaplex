@@ -43,6 +43,18 @@ CX3 = __import__("os").environ.get("ANAPLEX_CX3", "1") != "0"
 CX3_P = {"rep": dict(tm=20.6, th=13.3, rf=0.35, tse=6.35, tsi=8.5, r=2, unit=1.12),
          "inh": dict(tm=6.8, th=10.4, rf=0.76, tse=1.46, tsi=3.9, r=2, unit=None)}
 CX3_EREV = 74.0
+# 版118b：抑制の体の型（0 PVALB・1 SST・2 VIP・3 LAMP5、組み表_網の型3 §7a）の膜【ヒト】Lee・Dalley 2023（急性の切片、Allen の公開データ。中央）
+#   閾値（基電流 × 入力抵抗）10.4・8.8・9.3・8.8mV ／ 膜 11.4・26.6・21.7・16.6ms ／ 撃ったあと 閾値の距離の 0.76・0.70・0.64・0.55 下へ
+#   ⚠️ 版118 の PVALB の膜 6.8ms（籠細胞、別の記録）は 同じ記録の 11.4ms に
+#   錐体 → 抑制の体の EPSC 1.46ms は PVALB の値【ヒト】Molnár 2016 を全部の型に【C、ノブ】
+CX3T_TH = (10.4, 8.8, 9.3, 8.8)
+CX3T_TM = (11.4, 26.6, 21.7, 16.6)
+CX3T_RF = (0.76, 0.70, 0.64, 0.55)
+#   1本の強さ（送り手の倍）：SST 0.48（→ 錐体 0.179 ÷ PV → 錐体 0.376mV）・VIP 0.75（→ SST 0.281 ÷ 0.376、主な相手は SST）【マウス】synphys（10 §5）／ LAMP5 1.0【C】
+CX3T_GAIN = (1.0, 0.48, 0.75, 1.0)
+#   着く所：PVALB・VIP → 細胞体（膜の Gi）／ SST・LAMP5 → 樹状突起（＝ 予測 p の割り算、10 §2 の2区画）
+#   【マカク】SST の終末は樹状突起の幹 80〜92%・細胞体 0%（Melchitzky & Lewis 2008）／【ヒト】ローズヒップ（LAMP5）は尖端の房の幹（Boldog 2018）・神経膠様は遅い抑え（Oláh 2007）
+CX3T_DEND = (False, True, False, True)
 
 
 def _cx3_kappa(tm, ts):
@@ -1270,8 +1282,10 @@ class Group2:
         self._rr_src = self.e_src
 
     @torch.no_grad()
-    def set_cx3(self, is_cx_area):
-        """版118：皮質の領野（PRIOR_TYPE が 皮質）の 表現・誤差・抑制の体 を型3 の膜にする（来ない体は今の規則のまま、⚠️ 組み表 §7）"""
+    def set_cx3(self, is_cx_area, inh_types=None):
+        """版118：皮質の領野（PRIOR_TYPE が 皮質）の 表現・誤差・抑制の体 を型3 の膜にする（来ない体は今の規則のまま、⚠️ 組み表 §7）
+        版118b：inh_types（領野ごとの抑制の体の型、None なら型なし）で 抑制の体の膜・1本の強さ・着く所を型ごとに"""
+        self._cx3_dend = None
         if not CX3:
             self.cx3 = None
             return
@@ -1297,6 +1311,64 @@ class Group2:
             C[k + "_refr"] = torch.full((n,), 99, dtype=torch.long, device=dev)
         self.cx3 = C
         self._cx3_prev = None
+        if inh_types is not None and any(t is not None for t in inh_types):
+            self._set_cx3_types(cx, inh_types)
+
+    def _set_cx3_types(self, cx, inh_types):
+        """版118b：抑制の体の型（組み表_網の型3 §7a）"""
+        import torch_area as _TA
+        dev = self.dev
+        C = self.cx3
+        ti = torch.full((len(self.inh_i),), -1, dtype=torch.long, device=dev)    # inh_i の並びでの型
+        o = 0
+        ch_cells = sum(a.ch.n_cells for a in self.areas)
+        boff = 0
+        self.cx3_dend_send = torch.zeros(self.n_send_all, dtype=torch.bool, device=dev)
+        self.cx3_send_type = torch.full((self.n_send_all,), -1, dtype=torch.int8, device=dev)   # 送り手の型（皮質の抑制の体の列だけ）
+        for i, a in enumerate(self.areas):
+            t = inh_types[i]
+            if t is not None:
+                t = t.to(dev)
+                ti[o:o + a.n_inh] = t
+                for j in range(a.n_inh):          # 抑制の体 j の遅れの列（送り手の番号）
+                    c0 = ch_cells + boff + (a.n_ch + a.n_ext + j) * a.D
+                    k = int(t[j])
+                    self.send_gain[c0:c0 + a.D] *= CX3T_GAIN[k]
+                    self.cx3_send_type[c0:c0 + a.D] = k
+                    if CX3T_DEND[k]:
+                        self.cx3_dend_send[c0:c0 + a.D] = True
+            o += a.n_inh
+            boff += a.n_src * a.D
+        tc = ti[C["inh"]]
+        assert bool((tc >= 0).all()), "皮質の抑制の体に型の無い体がある"
+        C["inh_type"] = tc
+        P_ = C["inh_P"]
+        f = lambda xs: torch.tensor(xs, device=dev)[tc]
+        C["inh_th_v"], C["inh_tm_v"], C["inh_rf_v"] = f(CX3T_TH), f(CX3T_TM), f(CX3T_RF)
+        unit = 1.0 / _TA.K_MV
+        C["inh_conv"] = torch.tensor([unit / (CX3_EREV * _cx3_kappa(tm_, P_["tse"])) for tm_ in CX3T_TM], device=dev)[tc]
+        # 樹状突起へ着く抑制を受ける行（皮質の 表現・誤差。来ない体は除く）
+        self.cx3_re_row = torch.zeros(self.n_recv_all, dtype=torch.bool, device=dev)
+        self.cx3_re_row[self.rep_i[C["rep"]]] = True
+        self.cx3_re_row[self.err_i[C["err"]]] = True
+        self._cx3_dend = True
+        self._cx3_dbase = None
+
+    def _cx3_dsum(self, e):
+        """版118b：撃った辺のうち 樹状突起へ着く抑制（SST・LAMP5 → 皮質の 表現・誤差）の和（_sum_core の抑制と同じ式：4 × 重さ × 短期 × 送り手の倍）"""
+        out = torch.zeros(self.n_recv_all, device=self.dev)
+        if e is None or len(e) == 0:
+            return out
+        s_ = self.e_src[e].long(); r_ = self.e_recv[e].long()
+        m = self.cx3_dend_send[s_] & self.cx3_re_row[r_]
+        ee = e[m]
+        if len(ee) == 0:
+            return out
+        amp = 4.0 * self.w[ee]
+        if self.stp is not None and getattr(self, "_amp", None) is not None:
+            amp = amp * self._amp[ee]
+        amp = amp * self.send_gain[self.e_src[ee].long()]
+        return out.index_add_(0, self.e_recv[ee].long(), amp)
 
     def _cx3_pass(self, first, exc, exc_mod, ihn, p, x_all):
         """版118：この周に届いた分 → 膜 → 撃ったか（皮質の行だけ）。
@@ -1308,7 +1380,9 @@ class Group2:
         e_rep = (exc - exc_mod)[self.rep_i]                       # 表現の細胞体の興奮（調整する側は除く。今の drive と同じ）
         e_inh = (exc - exc_mod)[self.inh_i]
         er_rows = self.err_i[C["err"]]
-        i_rep, i_inh, i_err = ihn[self.rep_i], ihn[self.inh_i], ihn[er_rows]
+        ihs = getattr(self, "_cx3_ihn_soma", None) if self._cx3_dend else None
+        ihs = ihn if ihs is None else ihs                         # 版118b：錐体の細胞体の抑制は 樹状突起へ着く分（SST・LAMP5）を除く
+        i_rep, i_inh, i_err = ihs[self.rep_i], ihn[self.inh_i], ihs[er_rows]
         lvl_rep = x_all * self.x_gain                             # 下からの入力（1歩のあいだ同じ）
         cl = getattr(self, "cl_drive", None)
         if cl is not None:
@@ -1340,10 +1414,10 @@ class Group2:
     def _cx3_run(self, k, ae, ai, thg):
         C = self.cx3
         P_ = C[k + "_P"]
-        th = P_["th"] * thg
-        vres = th * (1.0 - P_["rf"])
+        th = C.get(k + "_th_v", P_["th"]) * thg
+        vres = th * (1.0 - C.get(k + "_rf_v", P_["rf"]))
         v, Ge, Gi, refr, f = _run(_cx3_core, C[k + "_v"], C[k + "_Ge"], C[k + "_Gi"], C[k + "_refr"], ae, ai,
-                                  C[k + "_de"], C[k + "_di"], P_["tm"], th, vres, P_["r"], C["dtc"])
+                                  C[k + "_de"], C[k + "_di"], C.get(k + "_tm_v", P_["tm"]), th, vres, P_["r"], C["dtc"])
         C[k + "_v"], C[k + "_Ge"], C[k + "_Gi"], C[k + "_refr"] = v, Ge, Gi, refr
         return f
 
@@ -2107,6 +2181,17 @@ class Group2:
                     self._pri_stack = tuple(torch.stack([getattr(p, k) for p in ps]) for k in ("W1", "b1", "W2", "b2"))
                     self._pri_segs = tuple((lo, hi) for lo, hi, _ in self._prior_segs)
                 self._prior_l = self._prior_any()   # 版103c
+        if getattr(self, "_cx3_dend", None):              # 版118b：皮質の 表現・誤差 は 予測 p を樹状突起の抑制（SST・LAMP5）だけで割る・細胞体は残り（PVALB・VIP）
+            if first:
+                ed = self._cx3_dsum(e); self._cx3_dbase = None
+            else:
+                if self._cx3_dbase is None:
+                    self._cx3_dbase = self._cx3_dsum(self._base_e)
+                ed = self._cx3_dbase + (self._cx3_dsum(self._new_e) if self._new_e is not None else 0.0)
+            n_ = self.n_recv_all
+            ihr = both[n_:]
+            self._cx3_ihn_soma = torch.where(self.cx3_re_row, ihr - ed, ihr) * self.scale
+            both = torch.cat([both[:n_], torch.where(self.cx3_re_row, ed, ihr)])
         # 版78：自発のくじは今と同じ順（見込みのあと・学びの前）に引いて、_drive_core に渡す
         spont_u = torch.rand(self.n_ch_all, device=self.dev, generator=self.gen)
         exc, ihn, exc_mod, p, pr, drive, rep = _run(
