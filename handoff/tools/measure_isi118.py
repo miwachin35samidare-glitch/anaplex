@@ -38,30 +38,41 @@ import torch_group2 as _G2
 print(f"版 {B.VERSION} ／ ANAPLEX_CX3={'1' if _G2.CX3 else '0'}・CX3T={'1' if TB.CX3T else '0'} ／ 温め {WARM}・記録 {NS} 歩 ／ "
       + "・".join(f"{k} {len(v)}体" for k, v in idx.items()), flush=True)
 R = g.recur
-st = {k: dict(last=torch.full((len(v),), -10 ** 9, dtype=torch.long, device=dev), n=torch.zeros(len(v), device=dev),
-              le3=torch.zeros(len(v), device=dev), le10=torch.zeros(len(v), device=dev), isi=torch.zeros(len(v), device=dev))
-      for k, v in idx.items()}
+# 周の印は 記録の歩ぶん GPU の置き場所へ写すだけ（歩ごとに GPU を待たない。12-13 の初版は 周ごとに待って 1歩 0.64秒 ⇒ 守りで止まった）
+allv = torch.cat([v for v in idx.values()])
+rec = torch.zeros((NS, len(allv)), dtype=torch.int32, device=dev)
 t0 = time.time()
 for i in range(WARM + NS):
     life.step()
     if (i + 1) % 200 == 0:
         L.beat()
         print(f"  {'温め' if i < WARM else '記録'} {i + 1} 歩（暮らし込み {(time.time() - t0) / (i + 1) * 1000:.1f}ms/歩）", flush=True)
-    if i < WARM:
-        continue
-    bits = g._gp_state()["cbits"]
-    for k, v in idx.items():
-        s = st[k]; bk = bits[v].long()
+    if i >= WARM:
+        rec[i - WARM] = g._gp_state()["cbits"][allv]
+bits_all = rec.cpu().numpy()
+del rec
+st = {}
+o = 0
+for k, v in idx.items():
+    bk = bits_all[:, o:o + len(v)].astype(np.int64); o += len(v)
+    n_c = len(v)
+    last = np.full(n_c, -10 ** 9, dtype=np.int64)
+    s = dict(n=np.zeros(n_c), le3=np.zeros(n_c), le10=np.zeros(n_c), isi=np.zeros(n_c))
+    for t_ in range(NS):
+        row = bk[t_]
+        if not row.any():
+            continue
         for c in range(R):
-            f = ((bk >> c) & 1) > 0
-            if not bool(f.any()):
+            f = ((row >> c) & 1) > 0
+            if not f.any():
                 continue
-            t = (i - WARM) * R + c
-            d = t - s["last"]
-            had = f & (s["last"] > -10 ** 8)
-            s["isi"] += had.float(); s["le3"] += (had & (d <= 3)).float(); s["le10"] += (had & (d <= 10)).float()
-            s["n"] += f.float()
-            s["last"] = torch.where(f, torch.full_like(s["last"], t), s["last"])
+            t = t_ * R + c
+            d = t - last
+            had = f & (last > -10 ** 8)
+            s["isi"] += had; s["le3"] += had & (d <= 3); s["le10"] += had & (d <= 10)
+            s["n"] += f
+            last = np.where(f, t, last)
+    st[k] = s
 dur_s = NS * 10.67 / 1000.0
 HUM = {"1Hz 未満": 0.27, "1〜5Hz": 0.67, "5〜10Hz": 1.04, "10〜20Hz": 1.71, "20Hz 以上": 3.19}
 BANDS = [("1Hz 未満", 0, 1), ("1〜5Hz", 1, 5), ("5〜10Hz", 5, 10), ("10〜20Hz", 10, 20), ("20Hz 以上", 20, 1e9)]
@@ -69,7 +80,7 @@ print(f"\n記録 {NS} 歩（{dur_s:.1f}秒）。3.4ms 未満 ＝ 3周以内・10
 for k, s in st.items():
     if len(idx[k]) == 0:
         continue
-    rate = (s["n"] / dur_s).cpu().numpy(); le3 = s["le3"].cpu().numpy(); le10 = s["le10"].cpu().numpy(); n_isi = s["isi"].cpu().numpy()
+    rate = s["n"] / dur_s; le3 = s["le3"]; le10 = s["le10"]; n_isi = s["isi"]
     print(f"  {k}（{len(rate)}体・率 中央 {np.median(rate):.2f}Hz・平均 {rate.mean():.2f}Hz）")
     for nm_, lo, hi in BANDS:
         m = (rate >= lo) & (rate < hi)
