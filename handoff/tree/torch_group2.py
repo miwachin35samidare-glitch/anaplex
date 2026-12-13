@@ -1282,9 +1282,10 @@ class Group2:
         self._rr_src = self.e_src
 
     @torch.no_grad()
-    def set_cx3(self, is_cx_area, inh_types=None):
+    def set_cx3(self, is_cx_area, inh_types=None, area_par=None):
         """版118：皮質の領野（PRIOR_TYPE が 皮質）の 表現・誤差・抑制の体 を型3 の膜にする（来ない体は今の規則のまま、⚠️ 組み表 §7）
-        版118b：inh_types（領野ごとの抑制の体の型、None なら型なし）で 抑制の体の膜・1本の強さ・着く所を型ごとに"""
+        版118b：inh_types（領野ごとの抑制の体の型、None なら型なし）で 抑制の体の膜・1本の強さ・着く所を型ごとに
+        版118c：area_par（領野ごとの 表現・誤差の膜の部品 dict(th, tm, rf, tse)。None なら皮質の錐体の値）で 海馬・扁桃体も"""
         self._cx3_dend = None
         if not CX3:
             self.cx3 = None
@@ -1309,6 +1310,17 @@ class Group2:
             C[k + "_P"] = P_
             C[k + "_v"] = torch.zeros(n, device=dev); C[k + "_Ge"] = torch.zeros(n, device=dev); C[k + "_Gi"] = torch.zeros(n, device=dev)
             C[k + "_refr"] = torch.full((n,), 99, dtype=torch.long, device=dev)
+        if area_par is not None and any(ap is not None for ap in area_par):   # 版118c：表現・誤差の部品を領野ごとに
+            for k, rows in (("rep", self.rep_i), ("err", self.err_i)):
+                ar = self.area_of[rows[C[k]]].tolist()
+                P_ = CX3_P["rep"]
+                get = lambda a_, key: (area_par[a_] or {}).get(key, P_[key])
+                C[k + "_th_v"] = torch.tensor([get(a_, "th") for a_ in ar], device=dev)
+                C[k + "_tm_v"] = torch.tensor([get(a_, "tm") for a_ in ar], device=dev)
+                C[k + "_rf_v"] = torch.tensor([get(a_, "rf") for a_ in ar], device=dev)
+                tse = torch.tensor([get(a_, "tse") for a_ in ar], device=dev)
+                C[k + "_de"] = torch.exp(-dtc / tse)
+                C[k + "_conv"] = torch.tensor([P_["unit"] / (CX3_EREV * _cx3_kappa(get(a_, "tm"), get(a_, "tse"))) for a_ in ar], device=dev)
         self.cx3 = C
         self._cx3_prev = None
         if inh_types is not None and any(t is not None for t in inh_types):
@@ -1339,8 +1351,7 @@ class Group2:
                         self.cx3_dend_send[c0:c0 + a.D] = True
             o += a.n_inh
             boff += a.n_src * a.D
-        tc = ti[C["inh"]]
-        assert bool((tc >= 0).all()), "皮質の抑制の体に型の無い体がある"
+        tc = ti[C["inh"]].clamp(min=0)          # 版118c：型の無い抑制の体（海馬・扁桃体）は PVALB の値【C】
         C["inh_type"] = tc
         P_ = C["inh_P"]
         f = lambda xs: torch.tensor(xs, device=dev)[tc]
@@ -1370,7 +1381,7 @@ class Group2:
         amp = amp * self.send_gain[self.e_src[ee].long()]
         return out.index_add_(0, self.e_recv[ee].long(), amp)
 
-    def _cx3_pass(self, first, exc, exc_mod, ihn, p, x_all):
+    def _cx3_pass(self, first, exc, exc_mod, ihn, p, x_all, spont_u=None):
         """版118：この周に届いた分 → 膜 → 撃ったか（皮質の行だけ）。
         届く周：この歩の中で撃った送り手（周回の中の新しい分）は 撃った次の周に ＝ 累積の差 ／
           1歩前の送り手・下からの入力 x・CL は 撃った周が分からない ⇒ 歩の 10周に一様に（1/10 ずつ）【C】
@@ -1399,8 +1410,19 @@ class Group2:
         out = {}
         # 表現
         ix = C["rep"]
-        ae = (a_er[ix] + lvl_rep[ix] / R) * C["rep_conv"]
-        out["rep"] = self._cx3_run("rep", ae, a_ir[ix], tg[ix])
+        ae = a_er[ix] + lvl_rep[ix] / R
+        if self._complete_any:                                    # 版118c：完成（CA3・CA1）：入力がある帯は 予測が細胞体の入力に足される（10 §9。式は今の fill と同じ量）
+            pr_ = p[self.rep_i]
+            comp_ = ((self.complete > 0) & (x_all > 0)).float() * self.pred_boost * pr_
+            ae = ae + comp_[ix] / R
+        out["rep"] = self._cx3_run("rep", ae * C["rep_conv"], a_ir[ix], tg[ix])
+        if spont_u is not None:                                   # 版118c：自発のくじ（海馬 0.5Hz ほか。皮質は 版67 で外してある）。撃ったら膜を戻す
+            sp = (spont_u[ix] < self.spont_p_pass[ix]) & (out["rep"] <= 0)
+            if bool(sp.any()):
+                th_ = C.get("rep_th_v", C["rep_P"]["th"]) * tg[ix]
+                C["rep_v"] = torch.where(sp, th_ * (1.0 - C.get("rep_rf_v", C["rep_P"]["rf"])), C["rep_v"])
+                C["rep_refr"] = torch.where(sp, torch.zeros_like(C["rep_refr"]), C["rep_refr"])
+                out["rep"] = torch.maximum(out["rep"], sp.float())
         # 誤差（(c)：細胞体へ入る興奮に (1 − p) を掛ける、10 §2。細胞体の興奮 ＝ 下からの入力 x。抑制は局所の抑制の体から）
         xe = (x_all * self.x_gain)[self.x_index[er_rows]]
         pe = p[er_rows]
@@ -2331,7 +2353,7 @@ class Group2:
             self.v_carry_inh if getattr(self, "v_carry", None) is not None else None,
             rep, *self._last_fire, self._pc_t, *an)
         if getattr(self, "cx3", None) is not None:         # 版118：皮質の行は型3 の膜で（不応は膜の中、2周）
-            o3 = self._cx3_pass(first, exc, exc_mod, ihn, p, x_all)
+            o3 = self._cx3_pass(first, exc, exc_mod, ihn, p, x_all, spont_u)
             C3 = self.cx3
             pos_e = C3["err"]
             for k_, ix_, ref_, out_, lf_, an_ in (("rep", C3["rep"], rep, None, lf0, a0), ("err", pos_e, err, None, lf1, a1),

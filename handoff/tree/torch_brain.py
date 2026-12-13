@@ -76,6 +76,17 @@ CX3T_FRAC = (0.26, 0.30, 0.31, 0.13)
 CX3T_W = (0.40, 0.274, 0.015, 0.46)
 
 
+# 版118c：海馬の型の領野（歯状回・CA3・CA1・嗅内浅・嗅内深・海馬支脚・扁桃体の基底外側）も型3 の膜に（組み表_網の型3 §7b。ANAPLEX_CX3H=0 で版118b）
+#   きっかけ【測】measure_isi118（12-13 23:40）：海馬の 1〜20Hz の体で 3.4ms 未満 60〜73%（人 0.7〜1.7%、Kyzar 2024）＝ 手書きの式が 越えた歩に3周おきに撃つ ⇒ 人と違う（10 §2【み】12-13 22:12）
+#   部品（無い所は 皮質の錐体の値【C、ノブ】）：
+#     歯状回 閾値 11.3mV【計算】＝ 閾値 − 静止 27.5mV【ヒト】Althaus 2015 × 皮質の比（13.3 ÷ 32.4、Berg 2021）
+#     CA3 閾値 25.4mV（基電流 200pA × 入力抵抗 127MΩ）・膜 55.9ms・EPSC 11.0ms【ヒト】Watson 2025（⚠️ 室温）
+#     CA1 閾値 6.0mV（基電流 0.17nA × 35MΩ）【マカク】Altemus 2005（要旨・鋭い電極）・膜 21.7ms【ヒト】Mertens 2024
+#     嗅内・海馬支脚・扁桃体：人・霊長類の値なし ⇒ 皮質の錐体（13.3mV・20.6ms）／ 撃ったあとの戻り 0.35 は全部 皮質の値【C】／ 抑制の体は PVALB の値【C】
+CX3H = _TG2.CX3 and os.environ.get("ANAPLEX_CX3H", "1") != "0"
+CX3H_PAR = {"歯状回": dict(th=11.3), "CA3": dict(th=25.4, tm=55.9, tse=11.0), "CA1": dict(th=6.0, tm=21.7)}
+
+
 def _cx_types(nm, i, n_ch):
     if not (CX3T and PRIOR_TYPE.get(nm) == "皮質"):
         return {}
@@ -1546,8 +1557,9 @@ class Brain:
             rr_seed=seed + 113000 + i, rr_w=(lambda n_, g_: _ln_w(n_, dev, g_)))   # 版100：PAG も持たない   # 版99：扁桃体も持たない   # 版98：小脳は自発のくじを持たない（見えない入力を入れない【み】10-16）
         self.areas = {nm: mk(nm, i) for i, nm in enumerate(NAMES)}
         self.g = Group2([self.areas[nm] for nm in NAMES])
-        self.g.set_cx3([PRIOR_TYPE.get(nm) == "皮質" for nm in NAMES],
-                       [self.areas[nm].inh_types if CX3T else None for nm in NAMES])   # 版118：皮質の素子を型3 の膜に ／ 版118b：抑制の体の型
+        self.g.set_cx3([PRIOR_TYPE.get(nm) == "皮質" or (CX3H and PRIOR_TYPE.get(nm) == "海馬") for nm in NAMES],
+                       [self.areas[nm].inh_types if CX3T else None for nm in NAMES],
+                       [CX3H_PAR.get(nm, {}) if (CX3H and PRIOR_TYPE.get(nm) == "海馬") else None for nm in NAMES])   # 版118：皮質の素子を型3 の膜に ／ 版118b：抑制の体の型 ／ 版118c：海馬・扁桃体も
         # 版113：表現 → 表現 の学びの状態（L ＝ 当てる領野の表現の体）。保存しない（読み込むと 0 から）
         self._rr_n = int(self.g.rr_L_ch.numel())
         self._rr_use = None
