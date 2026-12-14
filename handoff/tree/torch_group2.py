@@ -32,6 +32,7 @@ REWIRE_STEPS = 1000                 # 刈り込みを見る間隔（約10.7秒�
 #   休みの間は GPU が空く ⇒ 画面を塞がない・守りの「GPU が働いていた見本が半分以上」に入らない。ANAPLEX_RW_REST=0 で外す
 #   ⚠️ 刈り込みの手間そのもの（全部の辺を触る）は減らない ⇒ 実時間のときに 切る辺の分だけ触る形へ（組み表_網の型3 §7c）
 import os as _os_rw
+CX3G = _os_rw.environ.get("ANAPLEX_CX3G", "1") != "0"   # 版118e：型3 の行も 2周目からグラフの形で（0 で 118d：型3 があると周ごと）
 RW_REST = float(_os_rw.environ.get("ANAPLEX_RW_REST", "3.0"))   # 3倍：ふつうの歩 267ms ＋ 刈り込み 約390ms を合わせても GPU が働く見本が 4割に【計算】
 _RW = {"on": False, "t": 0.0, "busy": 0.0, "max": 0.0, "n": 0, "beat": None}
 
@@ -595,8 +596,8 @@ if _TRITON:
     @triton.jit
     def _pass_edges_k(csum_p, lens_p, W_p, start_p, k_start_p, elig_p, A_p, anow_p, rg_p, kc1_p, w_p,
                       e_recv_p, e_src_p, e_inh_p, c_exc_p, amp_p, send_gain_p, mod_send_p, mod_drive_inh_p, is_inh_r_p,
-                      both_p, mod_p, nW, n_recv, ccap_p, HAS_AMP: tl.constexpr, LOG: tl.constexpr, K: tl.constexpr,
-                      BLOCK: tl.constexpr):
+                      both_p, mod_p, nW, n_recv, ccap_p, dsend_p, rerow_p, dend_p, HAS_AMP: tl.constexpr, LOG: tl.constexpr,
+                      K: tl.constexpr, BLOCK: tl.constexpr, HAS_DEND: tl.constexpr):
         """版83：周回の中で新しく撃った送り手の辺（_edges_core）→ 学びの分を足す（_flush_vals）→ 足し込み（_sum_core_v）を1つに。
         辺の数（csum の最後）は GPU の中で読み、決まった数の束で辺の数まで回る（箱の余りは無い ⇒ 1本の辺は1か所だけが書く）"""
         pid = tl.program_id(0)
@@ -645,6 +646,9 @@ if _TRITON:
             mm = (ms != 0) & (ie == 0) & ((mdi == 0) | (iir == 0))
             tl.atomic_add(both_p + rep * 2 * n_recv + r + n_recv * ie, amp, mask=m, sem="relaxed")
             tl.atomic_add(mod_p + rep * n_recv + r, amp, mask=m & mm, sem="relaxed")
+            if HAS_DEND:    # 版118e：樹状突起へ着く抑制（SST・LAMP5 → 皮質・海馬の 表現・誤差）の分も別に（_cx3_dsum と同じ量）
+                dd = (tl.load(dsend_p + se, mask=m, other=0) != 0) & (tl.load(rerow_p + r, mask=m, other=0) != 0) & (ie != 0)
+                tl.atomic_add(dend_p + rep * n_recv + r, amp, mask=m & dd, sem="relaxed")
 
 
 # 版88：学び・恒常性の小さな命令を compile で。ANAPLEX_V88=0 で版87 と同じ形
@@ -1377,7 +1381,6 @@ class Group2:
                 C[k + "_de"] = torch.exp(-dtc / tse)
                 C[k + "_conv"] = torch.tensor([P_["unit"] / (CX3_EREV * _cx3_kappa(get(a_, "tm"), get(a_, "tse"))) for a_ in ar], device=dev)
         self.cx3 = C
-        self._cx3_prev = None
         if inh_types is not None and any(t is not None for t in inh_types):
             self._set_cx3_types(cx, inh_types)
 
@@ -1419,6 +1422,8 @@ class Group2:
         self.cx3_re_row[self.err_i[C["err"]]] = True
         self._cx3_dend = True
         self._cx3_dbase = None
+        self._cx3_dsend8 = self.cx3_dend_send.to(torch.int8)      # 版118e：Triton の核へ渡す形
+        self._cx3_rerow8 = self.cx3_re_row.to(torch.int8)
 
     def _cx3_dsum(self, e):
         """版118b：撃った辺のうち 樹状突起へ着く抑制（SST・LAMP5 → 皮質の 表現・誤差）の和（_sum_core の抑制と同じ式：4 × 重さ × 短期 × 送り手の倍）"""
@@ -1436,50 +1441,92 @@ class Group2:
         amp = amp * self.send_gain[self.e_src[ee].long()]
         return out.index_add_(0, self.e_recv[ee].long(), amp)
 
-    def _cx3_pass(self, first, exc, exc_mod, ihn, p, x_all, spont_u=None):
+    def _cx3_tensors(self):
+        """版118e：型3 の膜の 周をまたぐ値（グラフを撮る前の慣らしで進んだ分を戻すため）"""
+        C = getattr(self, "cx3", None)
+        if C is None:
+            return []
+        out = [C[k + n] for k in ("rep", "err", "inh") for n in ("_v", "_Ge", "_Gi", "_refr")]
+        return out + list(C.get("base") or []) + list(C.get("prev") or [])
+
+    def _cx3_split(self, both, ed, scale):
+        """版118b：皮質の 表現・誤差 の行は 予測 p を樹状突起の抑制（ed）だけで割る ⇒ both の抑制の半分を ed に置き換え・細胞体の抑制（残り × scale）を返す"""
+        n_ = self.n_recv_all
+        ihr = both[n_:]
+        ihs = torch.where(self.cx3_re_row, ihr - ed, ihr) * scale
+        return torch.cat([both[:n_], torch.where(self.cx3_re_row, ed, ihr)]), ihs
+
+    def _cx3_dsum_v(self, e, valid, send_gain):
+        """版118e：_cx3_dsum と同じ量を 箱の形（valid でない所は 0）で（グラフの形の C の道・CPU の確かめ用）"""
+        if not getattr(self, "_cx3_dend", None):
+            return None
+        s_ = self.e_src[e].long(); r_ = self.e_recv[e].long()
+        m = self.cx3_dend_send[s_] & self.cx3_re_row[r_] & self.e_inh[e].bool() & valid.bool()
+        amp = 4.0 * self.w[e]
+        if self.stp is not None and getattr(self, "_amp_buf", None) is not None:
+            amp = amp * self._amp_buf[e]
+        amp = amp * send_gain[s_] * m.to(amp.dtype)
+        return torch.zeros(self.n_recv_all, device=self.dev, dtype=amp.dtype).index_add_(0, r_, amp)
+
+    def _cx3_patch(self, o3, rep, err, inh_spk, lf, an, pc_t, first):
+        """版118e：型3 の行の 撃ったか・最後に撃った周・この歩のどこかで撃ったか を書き込む（_pass・_gp_body で同じ）"""
+        C3 = self.cx3
+        for k_, ix_, ref_, lf_, an_ in (("rep", C3["rep"], rep, lf[0], an[0]), ("err", C3["err"], err, lf[1], an[1]),
+                                        ("inh", C3["inh"], inh_spk, lf[2], an[2])):
+            f_ = o3[k_]
+            ref_.index_copy_(0, ix_, f_)
+            lf_.index_copy_(0, ix_, torch.where(f_ > 0, pc_t.expand_as(f_), lf_[ix_]))
+            an_.index_copy_(0, ix_, torch.maximum(an_[ix_], f_) if not first else f_)
+
+    def _cx3_pass(self, first, exc, exc_mod, ihn, ihs, p, I):
         """版118：この周に届いた分 → 膜 → 撃ったか（皮質の行だけ）。
         届く周：この歩の中で撃った送り手（周回の中の新しい分）は 撃った次の周に ＝ 累積の差 ／
           1歩前の送り手・下からの入力 x・CL は 撃った周が分からない ⇒ 歩の 10周に一様に（1/10 ずつ）【C】
-          ⚠️ 1歩前の送り手の撃った周を渡す形（Group2._cmark を 全部の送り手と buf へ）は 版118 の次の段（組み表 §7）"""
+          ⚠️ 1歩前の送り手の撃った周を渡す形（Group2._cmark を 全部の送り手と buf へ）は 版118 の次の段（組み表 §7）
+        版118e：状態は決まった置き場所に書く（グラフの形で回すため。値は同じ）・入力は I（_pass は網の値・_gp_body は写した値）"""
         C = self.cx3
         R = C["R"]
+        x_all = I["x_all"]
         e_rep = (exc - exc_mod)[self.rep_i]                       # 表現の細胞体の興奮（調整する側は除く。今の drive と同じ）
         e_inh = (exc - exc_mod)[self.inh_i]
         er_rows = self.err_i[C["err"]]
-        ihs = getattr(self, "_cx3_ihn_soma", None) if self._cx3_dend else None
         ihs = ihn if ihs is None else ihs                         # 版118b：錐体の細胞体の抑制は 樹状突起へ着く分（SST・LAMP5）を除く
         i_rep, i_inh, i_err = ihs[self.rep_i], ihn[self.inh_i], ihs[er_rows]
-        lvl_rep = x_all * self.x_gain                             # 下からの入力（1歩のあいだ同じ）
-        cl = getattr(self, "cl_drive", None)
-        if cl is not None:
-            lvl_rep = lvl_rep + cl
+        lvl_rep = x_all * I["x_gain"]                             # 下からの入力（1歩のあいだ同じ）
+        if I["cl"] is not None:
+            lvl_rep = lvl_rep + I["cl"]
         cur = (e_rep, e_inh, i_rep, i_inh, i_err)
-        if first or self._cx3_prev is None:
-            arr = tuple(c / R for c in cur)                       # 1歩前の送り手の分：10周に一様に
-            self._cx3_base = arr
+        if C.get("base") is None:                                 # 置き場所を1回だけ作る（グラフの外の 1周目で）
+            C["base"] = [torch.zeros_like(c) for c in cur]
+            C["prev"] = [torch.zeros_like(c) for c in cur]
+        if first:
+            for b_, c_ in zip(C["base"], cur):                    # 1歩前の送り手の分：10周に一様に
+                b_.copy_(c_ / R)
+            arr = tuple(C["base"])
         else:
-            arr = tuple(b + (c - q).clamp(min=0.0) for b, c, q in zip(self._cx3_base, cur, self._cx3_prev))
-        self._cx3_prev = cur
+            arr = tuple(b + (c - q).clamp(min=0.0) for b, c, q in zip(C["base"], cur, C["prev"]))
+        for q_, c_ in zip(C["prev"], cur):
+            q_.copy_(c_)
         a_er, a_ei, a_ir, a_ii, a_ie = arr
-        tg = self.th_gain * torch.ones(self.n_ch_all, device=self.dev)   # 覚醒で閾値が下がる分（今の表現・誤差と同じ。抑制の体には掛けない、今と同じ）
+        tg = I["th_gain"] * torch.ones(self.n_ch_all, device=self.dev)   # 覚醒で閾値が下がる分（今の表現・誤差と同じ。抑制の体には掛けない、今と同じ）
         out = {}
         # 表現
         ix = C["rep"]
         ae = a_er[ix] + lvl_rep[ix] / R
-        if self._complete_any:                                    # 版118c：完成（CA3・CA1）：入力がある帯は 予測が細胞体の入力に足される（10 §9。式は今の fill と同じ量）
+        if I["complete"] is not None:                             # 版118c：完成（CA3・CA1）：入力がある帯は 予測が細胞体の入力に足される（10 §9。式は今の fill と同じ量）
             pr_ = p[self.rep_i]
-            comp_ = ((self.complete > 0) & (x_all > 0)).float() * self.pred_boost * pr_
+            comp_ = ((I["complete"] > 0) & (x_all > 0)).float() * I["pred_boost"] * pr_
             ae = ae + comp_[ix] / R
-        out["rep"] = self._cx3_run("rep", ae * C["rep_conv"], a_ir[ix], tg[ix])
-        if spont_u is not None:                                   # 版118c：自発のくじ（海馬 0.5Hz ほか。皮質は 版67 で外してある）。撃ったら膜を戻す
-            sp = (spont_u[ix] < self.spont_p_pass[ix]) & (out["rep"] <= 0)
-            if bool(sp.any()):
-                th_ = C.get("rep_th_v", C["rep_P"]["th"]) * tg[ix]
-                C["rep_v"] = torch.where(sp, th_ * (1.0 - C.get("rep_rf_v", C["rep_P"]["rf"])), C["rep_v"])
-                C["rep_refr"] = torch.where(sp, torch.zeros_like(C["rep_refr"]), C["rep_refr"])
-                out["rep"] = torch.maximum(out["rep"], sp.float())
+        f_rep = self._cx3_run("rep", ae * C["rep_conv"], a_ir[ix], tg[ix])
+        if I["spont_u"] is not None:                              # 版118c：自発のくじ（海馬 0.5Hz ほか。皮質は 版67 で外してある）。撃ったら膜を戻す
+            sp = (I["spont_u"][ix] < I["spont_p"][ix]) & (f_rep <= 0)    # 版118e：any で分けずに（グラフの形。値は同じ）
+            th_ = C.get("rep_th_v", C["rep_P"]["th"]) * tg[ix]
+            C["rep_v"].copy_(torch.where(sp, th_ * (1.0 - C.get("rep_rf_v", C["rep_P"]["rf"])), C["rep_v"]))
+            C["rep_refr"].copy_(torch.where(sp, torch.zeros_like(C["rep_refr"]), C["rep_refr"]))
+            f_rep = torch.maximum(f_rep, sp.float())
+        out["rep"] = f_rep
         # 誤差（(c)：細胞体へ入る興奮に (1 − p) を掛ける、10 §2。細胞体の興奮 ＝ 下からの入力 x。抑制は局所の抑制の体から）
-        xe = (x_all * self.x_gain)[self.x_index[er_rows]]
+        xe = (x_all * I["x_gain"])[self.x_index[er_rows]]
         pe = p[er_rows]
         ae = xe / R * (1.0 - pe) * C["err_conv"]
         out["err"] = self._cx3_run("err", ae, a_ie, tg[self.x_index[er_rows]])
@@ -1495,7 +1542,8 @@ class Group2:
         vres = th * (1.0 - C.get(k + "_rf_v", P_["rf"]))
         v, Ge, Gi, refr, f = _run(_cx3_core, C[k + "_v"], C[k + "_Ge"], C[k + "_Gi"], C[k + "_refr"], ae, ai,
                                   C[k + "_de"], C[k + "_di"], C.get(k + "_tm_v", P_["tm"]), th, vres, P_["r"], C["dtc"])
-        C[k + "_v"], C[k + "_Ge"], C[k + "_Gi"], C[k + "_refr"] = v, Ge, Gi, refr
+        for nm, val in (("_v", v), ("_Ge", Ge), ("_Gi", Gi), ("_refr", refr)):   # 版118e：決まった置き場所へ
+            C[k + nm].copy_(val)
         return f
 
     def _cmark(self, rep):
@@ -1528,6 +1576,8 @@ class Group2:
     def _fast_ok(self, learn):
         """版90：1周目から最後の周までを1つのグラフの形で回すか"""
         if not (V90 and V88 and self._gp_ok() and self._one_ok() and self._fuse_ok() and self.stp is not None):
+            return False
+        if getattr(self, "cx3", None) is not None:      # 版118e：1周目からのグラフ（_fast_body）には型3 がまだ無い ⇒ 1周目は周ごと・2周目からグラフ
             return False
         if type(self)._pass is not _G2_ORIG["_pass"] or type(self.areas[0].prior).logit is not _PRIOR_LOGIT0:
             return False
@@ -1888,7 +1938,7 @@ class Group2:
         """版79：2周目からをグラフの形で回すか（測る道具が中を差し替えているときは版78 と同じ周ごと）"""
         if self.recur < 2 or GRAPH not in ("1", "eager"):
             return False
-        if getattr(self, "cx3", None) is not None:      # 版118：皮質の型3 は周ごとの道で（グラフに載せるのは 速さの段で、10 §16）
+        if getattr(self, "cx3", None) is not None and not CX3G:   # 版118：皮質の型3 は周ごとの道で ／ 版118e：2周目からはグラフに（ANAPLEX_CX3G=0 で 118d）
             return False
         if GRAPH == "1" and not str(self.dev).startswith("cuda"):
             return False
@@ -1932,6 +1982,12 @@ class Group2:
         S["pc"].copy_(self._pc_t)
         S["a_now"].copy_(self.A[self.kcur])
         S["kcur1"].fill_(self.kcur + 1)
+        if getattr(self, "_cx3_dend", None):              # 版118e：1歩ぶんの辺の 樹状突起へ着く抑制（_pass の 2周目の頭と同じ）
+            db = S.get("cx3_db")
+            if db is None:
+                db = S["cx3_db"] = torch.zeros(self.n_recv_all, device=self.dev)
+                self._graphs.clear()
+            db.copy_(self._cx3_dsum(self._base_e))
         vc = getattr(self, "v_carry", None)
         vin = dict(both_base=both_base, mod_base=mod_base, base_on=self._base_on, prior_l=self._prior_l, x_all=x_all,
                    scale=self.scale, scale_up=self.scale_up, exc_gain=getattr(self, "exc_gain", None),
@@ -2018,6 +2074,7 @@ class Group2:
         if g is None:
             S = self._gS
             snap = {k: v.clone() for k, v in S.items()}
+            xs = [(t, t.clone()) for t in self._cx3_tensors()]   # 版118e：型3 の膜も慣らしの前に戻す
             s = torch.cuda.Stream()
             s.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(s):
@@ -2025,6 +2082,8 @@ class Group2:
             torch.cuda.current_stream().wait_stream(s)
             for k, v in snap.items():         # 周をまたぐ値は慣らしの前に戻す
                 S[k].copy_(v)
+            for t_, v_ in xs:
+                t_.copy_(v_)
             if getattr(self, "_gpool", None) is None:
                 self._gpool = torch.cuda.graph_pool_handle()
             g = torch.cuda.CUDAGraph()
@@ -2048,6 +2107,7 @@ class Group2:
         if g is None:
             S = self._gS
             snap = {k: v.clone() for k, v in S.items()}
+            xs = [(t, t.clone()) for t in self._cx3_tensors()]   # 版118e：型3 の膜も慣らしの前に戻す
             s = torch.cuda.Stream()
             s.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(s):
@@ -2055,6 +2115,8 @@ class Group2:
             torch.cuda.current_stream().wait_stream(s)
             for k, v in snap.items():
                 S[k].copy_(v)
+            for t_, v_ in xs:
+                t_.copy_(v_)
             if getattr(self, "_gpool", None) is None:
                 self._gpool = torch.cuda.graph_pool_handle()
             g = torch.cuda.CUDAGraph()
@@ -2080,12 +2142,16 @@ class Group2:
             b2 = torch.zeros(K, self.n_recv_all * 2, device=self.dev)
             m2 = torch.zeros(K, self.n_recv_all, device=self.dev)
             amp = self._amp_buf if self.stp is not None else self.w
+            hd = bool(getattr(self, "_cx3_dend", None))
+            d2 = torch.zeros(K, self.n_recv_all, device=self.dev) if hd else m2
             _pass_edges_k[(512,)](S["csum"], S["lens"], self._gW, self.start, self.k_start, self.elig, self.A,
                                   S["a_now"], self.recv_grp, S["kcur1"], self.w, self.e_recv, self.e_src, self.e_inh, self.c_exc,
                                   amp, X["send_gain"], self.mod_send, self.mod_drive_inh, self.is_inh_r,
-                                  b2, m2, nW, self.n_recv_all, self.c_cap, HAS_AMP=self.stp is not None,
-                                  LOG=max(1, int(math.ceil(math.log2(nW + 1)))) + 1, K=K, BLOCK=BL)
-            return b2.sum(0), m2.sum(0)
+                                  b2, m2, nW, self.n_recv_all, self.c_cap,
+                                  self._cx3_dsend8 if hd else m2, self._cx3_rerow8 if hd else m2, d2,
+                                  HAS_AMP=self.stp is not None,
+                                  LOG=max(1, int(math.ceil(math.log2(nW + 1)))) + 1, K=K, BLOCK=BL, HAS_DEND=hd)
+            return b2.sum(0), m2.sum(0), (d2.sum(0) if hd else None)
         # CPU（確かめ用）：版82 の _gp_body と同じ式。辺の数ちょうどの箱で
         tot = int(S["csum"][-1])
         if tot == 0:
@@ -2094,21 +2160,24 @@ class Group2:
         vals = _run(_flush_vals, e, self.k_start, self.elig, self.A, S["a_now"], self.w, self.e_recv, self.recv_grp, self.c_cap)
         self.w.index_put_((e,), vals)
         self.k_start.index_put_((e,), S["kcur1"])
-        return _run(_sum_core_v, e, valid, self.e_recv, self.e_src, self.e_inh, self.w, self.c_exc,
-                    self._amp_buf if self.stp is not None else None, X["send_gain"], self.mod_send,
-                    self.mod_drive_inh, self.is_inh_r, self.n_recv_all)
+        b2, m2 = _run(_sum_core_v, e, valid, self.e_recv, self.e_src, self.e_inh, self.w, self.c_exc,
+                      self._amp_buf if self.stp is not None else None, X["send_gain"], self.mod_send,
+                      self.mod_drive_inh, self.is_inh_r, self.n_recv_all)
+        return b2, m2, self._cx3_dsum_v(e, valid, X["send_gain"])
 
     def _gp_body(self, C, key):
         """版79：2周目からの1周（版78 の _pass の first=False・learn=False と同じ式）。読み書きは決まった置き場所だけ"""
         S, X = self._gS, self._gX
         on = dict(key)
         opt = lambda k: X[k] if on[k] else None
+        dnew = None      # 版118e：周回の中で新しく撃った送り手のうち 樹状突起へ着く抑制の分
         if C is None:    # 版83：辺の数は GPU の中で読む（1つのグラフの形）
             inc = self._pass_edges()
             if inc is None:
                 both, exc_mod = X["both_base"], X["mod_base"]
             else:
                 both, exc_mod = X["both_base"] + inc[0], X["mod_base"] + inc[1]
+                dnew = inc[2]
         elif C:          # 周回の中で新しく撃った送り手の辺：学びの分を足してから足し込む
             e, valid = _run(_edges_core, S["lens"], S["csum"], self._gW, self.start, C)
             vals = _run(_flush_vals, e, self.k_start, self.elig, self.A, S["a_now"], self.w, self.e_recv, self.recv_grp, self.c_cap)
@@ -2118,8 +2187,13 @@ class Group2:
                           self._amp_buf if self.stp is not None else None, X["send_gain"], self.mod_send,
                           self.mod_drive_inh, self.is_inh_r, self.n_recv_all)
             both, exc_mod = X["both_base"] + b2, X["mod_base"] + m2
+            dnew = self._cx3_dsum_v(e, valid, X["send_gain"])
         else:
             both, exc_mod = X["both_base"], X["mod_base"]
+        ihs = None
+        if getattr(self, "_cx3_dend", None):              # 版118e：_pass と同じ（予測 p は樹状突起の抑制だけで割る・細胞体は残り）
+            ed = S["cx3_db"] if dnew is None else S["cx3_db"] + dnew
+            both, ihs = self._cx3_split(both, ed, X["scale"])
         exc, ihn, exc_mod, p, pr, drive, rep = _run(
             _drive_core, both, exc_mod, X["scale"], X["scale_up"], opt("exc_gain"), X["prior_l"], self.rep_i,
             X["x_all"], X["x_gain"], opt("cl_drive"), opt("v_carry"), X["fire_th"], X["th_gain"], opt("complete"),
@@ -2129,6 +2203,11 @@ class Group2:
         (d_inh, rep, err, inh_spk, lf0, lf1, lf2, a0, a1, a2) = _run(
             _out_core, err_sig * self.fire_sgn, exc, exc_mod, ihn, self.err_i, self.inh_i, opt("v_carry_inh"), rep,
             S["lf0"], S["lf1"], S["lf2"], S["pc"], S["any0"], S["any1"], S["any2"])
+        if getattr(self, "cx3", None) is not None:         # 版118e：皮質・海馬の行は型3 の膜で（_pass と同じ）
+            I = dict(x_all=X["x_all"], x_gain=X["x_gain"], cl=opt("cl_drive"), complete=opt("complete"),
+                     pred_boost=X["pred_boost"], spont_u=S["spont"], spont_p=X["spont_p_pass"], th_gain=X["th_gain"])
+            o3 = self._cx3_pass(False, exc, exc_mod, ihn, ihs, p, I)
+            self._cx3_patch(o3, rep, err, inh_spk, (lf0, lf1, lf2), (a0, a1, a2), S["pc"], False)
         self._cmark(rep)                                   # 版117c
         if getattr(self, "nucnet", None) is not None:      # 版95
             self.nucnet.after(S, rep, err)
@@ -2265,10 +2344,7 @@ class Group2:
                 if self._cx3_dbase is None:
                     self._cx3_dbase = self._cx3_dsum(self._base_e)
                 ed = self._cx3_dbase + (self._cx3_dsum(self._new_e) if self._new_e is not None else 0.0)
-            n_ = self.n_recv_all
-            ihr = both[n_:]
-            self._cx3_ihn_soma = torch.where(self.cx3_re_row, ihr - ed, ihr) * self.scale
-            both = torch.cat([both[:n_], torch.where(self.cx3_re_row, ed, ihr)])
+            both, self._cx3_ihn_soma = self._cx3_split(both, ed, self.scale)
         # 版78：自発のくじは今と同じ順（見込みのあと・学びの前）に引いて、_drive_core に渡す
         spont_u = torch.rand(self.n_ch_all, device=self.dev, generator=self.gen)
         exc, ihn, exc_mod, p, pr, drive, rep = _run(
@@ -2408,15 +2484,12 @@ class Group2:
             self.v_carry_inh if getattr(self, "v_carry", None) is not None else None,
             rep, *self._last_fire, self._pc_t, *an)
         if getattr(self, "cx3", None) is not None:         # 版118：皮質の行は型3 の膜で（不応は膜の中、2周）
-            o3 = self._cx3_pass(first, exc, exc_mod, ihn, p, x_all, spont_u)
-            C3 = self.cx3
-            pos_e = C3["err"]
-            for k_, ix_, ref_, out_, lf_, an_ in (("rep", C3["rep"], rep, None, lf0, a0), ("err", pos_e, err, None, lf1, a1),
-                                                   ("inh", C3["inh"], inh_spk, None, lf2, a2)):
-                f_ = o3[k_]
-                ref_.index_copy_(0, ix_, f_)
-                lf_.index_copy_(0, ix_, torch.where(f_ > 0, self._pc_t.expand_as(f_), lf_[ix_]))
-                an_.index_copy_(0, ix_, torch.maximum(an_[ix_], f_) if not first else f_)
+            I = dict(x_all=x_all, x_gain=self.x_gain, cl=getattr(self, "cl_drive", None),
+                     complete=(self.complete if self._complete_any else None), pred_boost=self.pred_boost,
+                     spont_u=spont_u, spont_p=self.spont_p_pass, th_gain=self.th_gain)
+            ihs = getattr(self, "_cx3_ihn_soma", None) if self._cx3_dend else None
+            o3 = self._cx3_pass(first, exc, exc_mod, ihn, ihs, p, I)
+            self._cx3_patch(o3, rep, err, inh_spk, (lf0, lf1, lf2), (a0, a1, a2), self._pc_t, first)
         self._cmark(rep)                                   # 版117c
         self._dinh_last = d_inh
         if getattr(self, "nucnet", None) is not None:      # 版95
