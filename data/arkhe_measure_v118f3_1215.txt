@@ -1,0 +1,15 @@
+（12-15 07:19【み】貼った。プロンプトの行は外した）
+python3 apply_v118f3.py ⇒ ✅ 版118f3 を当てた
+probe_fast118f 3（関数ごとの行は外した）：
+  組んだ：14.3s ／ CX3F=True
+  1 歩目：50.24s → _fast_step（取り置き 6.37GiB）・53.88s ← _fast_step（取り置き 5.14GiB）・1 歩目 おわり：86300ms・fast_steps=1・撮った数=1
+  2 歩目：100.60s → _fast_step（取り置き 6.38GiB）・101.22s ← _fast_step（取り置き 6.02GiB）
+  🛑 止めた（画面を守る）：2歩・1歩 0.67秒 ＞ 0.5秒・そのあいだ GPU が 90% 以上の見本 100%・PyTorch の取り置き 6.16GB（ANAPLEX_STEP_MAX_S）
+  ［VRAM］GPU 全体の山は少なくとも 8.20GB（取り置きの山 7.95）
+measure_step118 300 200：
+  版 118 ／ ANAPLEX_CX3=1 ／ ANAPLEX_V117=1 ／ 温め 300・記録 200 歩
+  温め 200 歩（暮らし込み 743.0ms/歩）・記録 200 歩（暮らし込み 373.3ms/歩）
+  1歩ぜんぶ 中央 183.87ms・平均 185.76ms（200 歩） ／ うち組 中央 86.68ms・平均 87.93ms
+  compile：{'frames': {'total': 34, 'ok': 34}, 'stats': {'calls_captured': 5744, 'unique_graphs': 34}}
+  VRAM：取り置きの山 11.83GiB・使用の山 10.12GiB ／ GPU 全体 11.77GiB 使用中
+  ［VRAM］GPU 全体の山は少なくとも 12.69GB（取り置きの山 11.83）・1秒ごとに見た山 12.69GB（始めから 195秒）
