@@ -45,6 +45,12 @@ def gain(m):
     return (1.0 - m / OCC_M).clamp(min=-OCC_R)
 
 
+
+def _rw_rest():
+    """版118d：刈り込みの中の休み（torch_group2.rw_rest。刈り込みの外では何もしない）"""
+    from torch_group2 import rw_rest
+    rw_rest()
+
 class OccSet:
     """1つのシナプスの組（重さの配列の一部 idx、または全部）"""
 
@@ -82,6 +88,7 @@ class OccSet:
                     w[ix] = new.to(w.dtype)
             self.q[sl] += new - pv
             pv.copy_(new)
+            _rw_rest()                              # 版118d：刈り込みの中の休み（外では何もしない）
 
     @torch.no_grad()
     def advance(self, n):
@@ -164,6 +171,7 @@ class Occ:
         for a in range(0, len(g.e_recv), CHUNK):
             sel = self._rc[g.e_recv[a:a + CHUNK].long()] & ~g.e_inh[a:a + CHUNK].bool()
             out.append((torch.nonzero(sel).squeeze(1) + a).int())
+            _rw_rest()
         return torch.cat(out)
 
     @staticmethod
@@ -192,6 +200,7 @@ class Occ:
                 if int(nk[0]) <= last or (len(nk) > 1 and bool((nk[1:] <= nk[:-1]).any())):
                     raise RuntimeError("ふさがり：残る辺の順が変わった（_order_after_cut の前提が崩れた）")
                 last = int(nk[-1])
+            _rw_rest()
         self._moved = (keep, cs)
 
     @torch.no_grad()
@@ -213,6 +222,7 @@ class Occ:
             new.masked_scatter_(~fresh, kept)
             setattr(self.grp, nm, new)
             del kept, new
+            _rw_rest()
         self.grp.idx = idx
         self.grp.prev = torch.index_select(g.w, 0, idx).float()
 

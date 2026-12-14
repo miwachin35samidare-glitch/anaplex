@@ -1,9 +1,11 @@
 """measure_rewire118 — 刈り込み（1000歩ごと）1回の時間とその内訳・VRAM の山（arkhe の ~/anaplex で。保存しない・網のファイルは変えない）
   きっかけ【み】12-14 02:06「先に刈り込みが1歩に集中するのをなんとかしないとマズくない？」
   過去【測】版112（11-17）：刈り込みの歩で 1歩 0.66秒 ⇒ 守り（1歩 0.5秒）が止めた。版118c はふだんの歩が 267ms
-  python3 measure_rewire118.py [温め=300] [回数=2]   （コンテナ：--test ⇒ CPU・相手 200）
+  python3 measure_rewire118.py [温め=300] [回数=2] [--real]   （コンテナ：--test ⇒ CPU・相手 200）
   温めのあと 刈り込み（Group2.rewire）を直に呼ぶ（暮らしの歩の外 ⇒ 1歩 0.5秒の止めは効かない・2秒の見張りは効く）
   呼ぶごとに GPU を待って 中の部品ごとに時間を取る・あいだは 3秒休む。網は1回ごとに変わる（本当の刈り込みと同じ）
+  版118d：1回目は休みなし（内訳）・2回目からは 刈り込みの中の休みあり（GPU を続けて使った一番長い区切り・使った時間の和）
+  --real：そのあと 暮らしの歩で 本当の刈り込みの歩（1000歩目）まで回し、その歩の時間を出す（守りが効いたまま）
 """
 import sys, time, os, numpy as np, torch
 import babble as B, brainstem as BS, torch_area as T, torch_brain as TB, life as L
@@ -65,7 +67,10 @@ if cuda:
 
 E = len(g.w)
 per_byte = sum(getattr(g, nm).element_size() for nm in ("e_src", "e_recv", "w", "elig", "k_start"))
+import torch_group2 as G2
+REST0 = G2.RW_REST
 for rep in range(NREP):
+    G2.RW_REST = 0.0 if rep == 0 else REST0
     tm.clear()
     n_cut0 = getattr(g, "n_cut", 0)
     if cuda:
@@ -77,7 +82,9 @@ for rep in range(NREP):
     sync(); tot = (time.perf_counter() - t1) * 1000
     L.beat()
     nc = getattr(g, "n_cut", 0) - n_cut0
-    print(f"\n刈り込み {rep + 1} 回目：ぜんぶ {tot:.1f}ms ・ 切って生やした辺 {nc:,} 本（辺の {100 * nc / E:.3f}%）", flush=True)
+    print(f"\n刈り込み {rep + 1} 回目（休み {'なし' if rep == 0 else f'あり ×{REST0:g}'}）：ぜんぶ {tot:.1f}ms ・ 切って生やした辺 {nc:,} 本（辺の {100 * nc / E:.3f}%）", flush=True)
+    if rep > 0 and G2._RW["n"]:
+        print(f"  GPU を使った時間の和 {G2._RW['busy'] * 1000:.1f}ms ・ 区切り {G2._RW['n']} ・ 続けて使った一番長い区切り {G2._RW['max'] * 1000:.1f}ms（下の内訳は休み込み）", flush=True)
     known = 0.0
     for k_, v_ in sorted(tm.items(), key=lambda x: -x[1]):
         print(f"    {k_:34s} {v_:8.1f}ms", flush=True)
@@ -92,3 +99,19 @@ rec = []
 for i in range(5):
     sync(); t1 = time.perf_counter(); life.step(); sync(); rec.append((time.perf_counter() - t1) * 1000)
 print(f"刈り込みのあとの 5歩（暮らし込み）：中央 {np.median(rec):.1f}ms", flush=True)
+G2.RW_REST = REST0
+if "--real" in sys.argv:
+    print(f"\n本当の刈り込みの歩まで暮らしで回す（今 {g.t} 歩目・{REWIRE} 歩ごと）", flush=True) if (REWIRE := g.rewire_every) else None
+    n0 = getattr(g, "n_rewire", 0); t0 = time.time(); k = 0
+    _bstep = b.step
+    last = [0.0]
+    def _timed(*a, **kw):
+        sync(); t1 = time.perf_counter(); r = _bstep(*a, **kw); sync(); last[0] = (time.perf_counter() - t1) * 1000
+        return r
+    b.step = _timed
+    while getattr(g, "n_rewire", 0) == n0:
+        life.step(); k += 1
+        if k % 200 == 0:
+            L.beat()
+            print(f"  {k} 歩（{g.t} 歩目・暮らし込み {(time.time() - t0) / k * 1000:.1f}ms/歩）", flush=True)
+    print(f"刈り込みの歩（{g.t} 歩目）：1歩 {last[0]:.1f}ms（休み込み）・GPU を使った時間の和 {G2._RW['busy'] * 1000:.1f}ms・一番長い区切り {G2._RW['max'] * 1000:.1f}ms ⇒ 守りで止まらなかった", flush=True)

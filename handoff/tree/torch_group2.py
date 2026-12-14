@@ -27,6 +27,30 @@ ELIG_TAU = 1000.0 / DT_MS
 LIFE_STEPS = 14 * 24 * 3600 * 1000.0 / DT_MS
 LAZY_EPOCH = 1024                   # 版54：学びをまとめる区切り（刻み）。減り^(−1024) ≈ 5.6万で float32 に収まる
 REWIRE_STEPS = 1000                 # 刈り込みを見る間隔（約10.7秒）。寿命は確率で合わせる【C の置き方】
+# 版118d：刈り込みの中に休みを入れる（網の値は同じ。GPU を待って区切り、使った時間の RW_REST 倍 休む）【み】12-14 02:06「刈り込みが1歩に集中するのをなんとかしないと」
+#   【測】measure_rewire118（12-14 19:20）：1回 379〜401ms（切る辺 0.001%）＋ ふつうの歩 267ms ⇒ 1歩 0.5秒の守りを越える（版112 11-17 にも 0.66秒で止まった）
+#   休みの間は GPU が空く ⇒ 画面を塞がない・守りの「GPU が働いていた見本が半分以上」に入らない。ANAPLEX_RW_REST=0 で外す
+#   ⚠️ 刈り込みの手間そのもの（全部の辺を触る）は減らない ⇒ 実時間のときに 切る辺の分だけ触る形へ（組み表_網の型3 §7c）
+import os as _os_rw
+RW_REST = float(_os_rw.environ.get("ANAPLEX_RW_REST", "3.0"))   # 3倍：ふつうの歩 267ms ＋ 刈り込み 約390ms を合わせても GPU が働く見本が 4割に【計算】
+_RW = {"on": False, "t": 0.0, "busy": 0.0, "max": 0.0, "n": 0, "beat": None}
+
+
+def rw_rest():
+    """版118d：刈り込みの中の区切り（GPU を待ち、前の区切りからの時間の RW_REST 倍 休む）。刈り込みの外では何もしない"""
+    if not _RW["on"]:
+        return
+    import time as _t
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    now = _t.perf_counter()
+    d = now - _RW["t"]
+    _RW["busy"] += d; _RW["max"] = max(_RW["max"], d); _RW["n"] += 1
+    if _RW["beat"] is not None:
+        _RW["beat"]()
+    if RW_REST > 0:
+        _t.sleep(d * RW_REST)
+    _RW["t"] = _t.perf_counter()
 # 版53：静か・撃ちすぎを見る発火の長い平均（1時間【C】）。起きているあいだだけ進める
 LONG_TAU = 3600 * 1000.0 / DT_MS
 # 版59：不応期（周の数）。【ヒト】起きている人の内側側頭葉の単一細胞で 3ms 以内の間隔は 0.10%（Ison 2011）⇒ 3ms ÷ 1.102ms ≒ 3周
@@ -1076,6 +1100,7 @@ class Group2:
             gi = self.recv_grp[self.e_recv[s].long()].long()            # 版107d：受け手の組の門
             pend = self.elig[s] * (self.A[self.kcur][gi] - self.A[self.k_start[s].long() - 1, gi]).float()
             self.w[s] = _wcap(self.w[s] + pend, self.w[s], self.c_cap[self.e_recv[s].long()])   # 版107z ／ 版114
+            rw_rest()                                                     # 版118d（刈り込みの中だけ）
         self.k_start.fill_(self.kcur + 1)
 
     @torch.no_grad()
@@ -1118,6 +1143,7 @@ class Group2:
         for a in range(0, m, step):
             b = min(m, a + step)
             mn.scatter_reduce_(0, self.e_recv[a:b].long(), key[a:b], reduce="amin")
+            rw_rest()
         big = torch.iinfo(torch.long).max
         pick = torch.full((n,), big, dtype=torch.long, device=self.dev)
         for a in range(0, m, step):
@@ -1127,11 +1153,31 @@ class Group2:
             hit = (k == mn[r]) & torch.isfinite(k)
             idx = torch.arange(a, b, device=self.dev)
             pick.scatter_reduce_(0, r[hit], idx[hit], reduce="amin")
+            rw_rest()
         pick[pick == big] = -1
         return pick
 
     @torch.no_grad()
     def rewire(self):
+        """版118d：休みを入れて _rewire を呼ぶ（値は同じ）"""
+        on = RW_REST > 0 and (str(self.dev).startswith("cuda") or _os_rw.environ.get("ANAPLEX_RW_FORCE") == "1")
+        if on:
+            import time as _t
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
+            try:
+                import life as _L
+                _RW["beat"] = _L.beat
+            except Exception:
+                _RW["beat"] = None
+            _RW.update(on=True, t=_t.perf_counter(), busy=0.0, max=0.0, n=0)
+        try:
+            self._rewire()
+            rw_rest()
+        finally:
+            _RW["on"] = False
+
+    def _rewire(self):
         """版53：細胞の撃ち具合で刈り方を決める（受け手ごと。寿命 LIFE_STEPS の確率で）
         ふだん          一番弱い興奮の辺を切り、興奮で生やす   【ヒト】刈り込みで消えるのは小さい棘
         静か            抑制の辺を切り、興奮で生やす           【ネズミ】入力が減ると抑制が外れる ／【ヒト iPS】止めると興奮性が増える
@@ -1155,6 +1201,7 @@ class Group2:
             i_ = inh[a_:a_ + (1 << 24)]
             n_e += torch.bincount(r_[~i_], minlength=n)
             n_i += torch.bincount(r_[i_], minlength=n)
+            rw_rest()
         del r_, i_
         n_e, n_i = n_e.float(), n_i.float()
         R = float(self.rewire_every)
@@ -1164,9 +1211,11 @@ class Group2:
         quiet = judge & (self.rate_long < self.target_recv)
         over = judge & (self.rate_long > self.target_recv)
         # 版107h：鍵は 1つの置き場所を使い回す（⟲ inf と where を 2つずつ ＝ 辺の数 × 4バイト × 4 を一度に持っていた）
+        rw_rest()
         key = self.w.clone()
         key.masked_fill_(inh, float("inf"))
         weak_e = self._first_per_recv(key)                                                 # 一番弱い興奮
+        rw_rest()
         key.uniform_(generator=self.gen)
         key.masked_fill_(~inh, float("inf"))
         rand_i = self._first_per_recv(key)                                                 # でたらめな抑制1本
@@ -1199,6 +1248,7 @@ class Group2:
             for a in self.areas:
                 self._pool_i_col0.append(self.within_inh_index[oi:oi + a.n_inh])
                 oi += a.n_inh
+        rw_rest()
         ar = self.area_of[self.e_recv[cuts].long()]
         new = torch.empty(len(cuts), dtype=torch.long, device=self.dev)
         for i in range(len(self.areas)):
@@ -1220,6 +1270,7 @@ class Group2:
                         if ki:
                             pr_ = self._pool_e_rep[i]
                             new[mi] = pr_[torch.randint(0, len(pr_), (ki,), device=self.dev, generator=self.gen)]
+        rw_rest()
         o = self._order_after_cut(cuts, new)    # 版107h：並べ替えなしで差し込む（⟲ argsort：64bit の番号と並べ替えの作業で 約3GB）
         old_src = self.e_src[cuts].long()       # 版110b：切る辺の今の送り元（始まりの表を足し引きで直すため）
         self.e_src[cuts] = new.to(self.e_src.dtype)
@@ -1227,6 +1278,7 @@ class Group2:
         for nm in ("e_src", "e_recv", "w", "elig", "k_start"):     # k_start は版54（flush_all のあとなので全部同じ値）
             t_ = getattr(self, nm)
             t_.copy_(t_[o])
+            rw_rest()
         if self._amp_buf is not None and len(self._amp_buf) == len(self.w):
             self._amp_buf.fill_(1.0)       # 版54：辺の並びが変わったので作り直す（版79：同じ置き場所で 1 に）
         else:
@@ -1238,6 +1290,7 @@ class Group2:
         pos = torch.empty_like(o)
         pos[o] = torch.arange(len(o), device=self.dev, dtype=o.dtype)    # 版92：32bit
         cuts = pos[cuts].long()
+        rw_rest()
         if getattr(self, "_occ", None) is not None:     # 版104：ふさがりの痕跡を新しい並びへ（CPU で。VRAM を増やさない）
             self._occ.rewire_map(pos, cuts)
         del pos
@@ -1247,8 +1300,10 @@ class Group2:
         if len(ei):                    # 版47：開通した 錐体 → 抑制の体 も人の分布から
             self.w[ei] = self._inh_w(self.e_recv[ei].long())
         self.elig[cuts] = 0.0
+        rw_rest()
         if getattr(self, "_occ", None) is not None:     # 版104：当てる辺を選び直し、生やした辺の痕跡は 0 から
             self._occ.rewire_done()
+        rw_rest()
         if self.stp is not None:
             self.stp.reorder(o)
             # 版53：生やした辺の短期可塑性は新しい種類の組から（⟲ 版52 まで切った辺の行を持ち越していた）

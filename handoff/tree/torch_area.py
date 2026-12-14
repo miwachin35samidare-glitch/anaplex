@@ -211,8 +211,10 @@ class STP:
 
     def reorder(self, o):
         # 版92：同じ置き場所へ1本ずつ写す（⟲ 版91 まで5本の新しい写しを全部作ってから入れ替え ⇒ 刈り込みの山）
+        from torch_group2 import rw_rest
         for t in (self.row, self.state, self.fac, self.last, self.deplete):
             t.copy_(t[o])
+            rw_rest()                     # 版118d：刈り込みの中の休み（値は同じ）
 
 
 class TimeCells:
