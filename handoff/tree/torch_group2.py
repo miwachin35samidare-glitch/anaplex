@@ -32,7 +32,7 @@ REWIRE_STEPS = 1000                 # 刈り込みを見る間隔（約10.7秒�
 #   休みの間は GPU が空く ⇒ 画面を塞がない・守りの「GPU が働いていた見本が半分以上」に入らない。ANAPLEX_RW_REST=0 で外す
 #   ⚠️ 刈り込みの手間そのもの（全部の辺を触る）は減らない ⇒ 実時間のときに 切る辺の分だけ触る形へ（組み表_網の型3 §7c）
 import os as _os_rw
-CX3F = _os_rw.environ.get("ANAPLEX_CX3F", "1") != "0"   # 版118f：型3 の行も 1周目からのグラフ（_fast_body）で
+CX3F = _os_rw.environ.get("ANAPLEX_CX3F", "0") == "1"   # 版118f：型3 の行も 1周目からのグラフ（_fast_body）で ／ 版118f2：arkhe の1歩目が 41秒 進まず見張りが落とした（12-15 00:51）⇒ 出どころが分かるまで 外しておく（ANAPLEX_CX3F=1 で入る）
 CX3G = _os_rw.environ.get("ANAPLEX_CX3G", "1") != "0"   # 版118e：型3 の行も 2周目からグラフの形で（0 で 118d：型3 があると周ごと）
 RW_REST = float(_os_rw.environ.get("ANAPLEX_RW_REST", "3.0"))   # 3倍：ふつうの歩 267ms ＋ 刈り込み 約390ms を合わせても GPU が働く見本が 4割に【計算】
 _RW = {"on": False, "t": 0.0, "busy": 0.0, "max": 0.0, "n": 0, "beat": None}
