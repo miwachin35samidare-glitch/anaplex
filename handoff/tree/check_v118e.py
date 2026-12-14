@@ -1,6 +1,7 @@
-"""版118e の確かめ（容器・CPU・相手 200）：型3 の行を 2周目からグラフの形の式（_gp_body）で回しても 周ごと（_pass）と同じか
+"""版118e・118f の確かめ（容器・CPU・相手 200）：型3 の行を 2周目からグラフの形の式（_gp_body）で回しても 周ごと（_pass）と同じか
   3つのプロセスで 同じ種から K 歩：① 周ごと（ANAPLEX_GRAPH=1：CPU ではグラフに乗らない）
-  ② ANAPLEX_GRAPH=eager（_gp_body1・_pass_edges の CPU の形）③ ANAPLEX_GRAPH=eager ANAPLEX_ONEGRAPH=0（_gp_body の箱の形）
+  ② ANAPLEX_GRAPH=eager（版118f：1周目からの _fast_body）③ ＋ ANAPLEX_V90=0（_gp_body1・_pass_edges の CPU の形）
+  ④ ANAPLEX_GRAPH=eager ANAPLEX_ONEGRAPH=0（_gp_body の箱の形）
   比べる：歩ごとの この歩のどこかで撃ったか（表現・誤差・抑制の体）・型3 の膜・重さ
   python3 check_v118e.py [歩=6]   ／ ANAPLEX_CX3=0 を付けると 型3 なし（前からの差を見る用）"""
 import os, sys, subprocess, json, hashlib
@@ -31,10 +32,11 @@ if os.environ.get("_CHK118E_CHILD") == "1":
             d["v"] = [H(g.cx3[k + "_v"]) for k in ("rep", "err", "inh")]
             d["vv"] = [g.cx3[k + "_v"].double().tolist() for k in ("rep",)]
         steps.append(d)
-    print("JSON" + json.dumps(dict(steps=steps, w=H(g.w), gp=gp)))
+    print("JSON" + json.dumps(dict(steps=steps, w=H(g.w), gp=gp + getattr(g, "fast_steps", 0), fast=getattr(g, "fast_steps", 0))))
     sys.exit(0)
-modes = [("周ごと", {}), ("グラフの形（1つ）", {"ANAPLEX_GRAPH": "eager"}),
-         ("グラフの形（箱）", {"ANAPLEX_GRAPH": "eager", "ANAPLEX_ONEGRAPH": "0"})]
+modes = [("周ごと", {}), ("1周目からのグラフの形", {"ANAPLEX_GRAPH": "eager"}),
+         ("2周目からのグラフの形（1つ）", {"ANAPLEX_GRAPH": "eager", "ANAPLEX_V90": "0"}),
+         ("2周目からのグラフの形（箱）", {"ANAPLEX_GRAPH": "eager", "ANAPLEX_ONEGRAPH": "0"})]
 res = []
 for nm, ev in modes:
     env = dict(os.environ, _CHK118E_CHILD="1", **ev)
@@ -43,10 +45,10 @@ for nm, ev in modes:
     if not line:
         print(out.stdout[-2000:], out.stderr[-4000:]); sys.exit(f"{nm} で落ちた")
     r = json.loads(line[0][4:]); res.append(r)
-    print(f"{nm}：グラフの形で回した歩 {r['gp']}/{K} ・ 撃った体の数（歩ごと・表現）{[int(s['n'][0]) for s in r['steps']]}")
+    print(f"{nm}：グラフの形で回した歩 {r['gp']}/{K}（うち1周目から {r['fast']}）・ 撃った体の数（歩ごと・表現）{[int(s['n'][0]) for s in r['steps']]}")
 import numpy as np
 ok = True
-for j in (1, 2):
+for j in range(1, len(modes)):
     nm = modes[j][0]
     if res[j]["gp"] == 0:
         print(f"✗ {nm}：グラフの形を通っていない"); ok = False; continue

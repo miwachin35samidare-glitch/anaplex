@@ -32,6 +32,7 @@ REWIRE_STEPS = 1000                 # 刈り込みを見る間隔（約10.7秒�
 #   休みの間は GPU が空く ⇒ 画面を塞がない・守りの「GPU が働いていた見本が半分以上」に入らない。ANAPLEX_RW_REST=0 で外す
 #   ⚠️ 刈り込みの手間そのもの（全部の辺を触る）は減らない ⇒ 実時間のときに 切る辺の分だけ触る形へ（組み表_網の型3 §7c）
 import os as _os_rw
+CX3F = _os_rw.environ.get("ANAPLEX_CX3F", "1") != "0"   # 版118f：型3 の行も 1周目からのグラフ（_fast_body）で
 CX3G = _os_rw.environ.get("ANAPLEX_CX3G", "1") != "0"   # 版118e：型3 の行も 2周目からグラフの形で（0 で 118d：型3 があると周ごと）
 RW_REST = float(_os_rw.environ.get("ANAPLEX_RW_REST", "3.0"))   # 3倍：ふつうの歩 267ms ＋ 刈り込み 約390ms を合わせても GPU が働く見本が 4割に【計算】
 _RW = {"on": False, "t": 0.0, "busy": 0.0, "max": 0.0, "n": 0, "beat": None}
@@ -1577,7 +1578,7 @@ class Group2:
         """版90：1周目から最後の周までを1つのグラフの形で回すか"""
         if not (V90 and V88 and self._gp_ok() and self._one_ok() and self._fuse_ok() and self.stp is not None):
             return False
-        if getattr(self, "cx3", None) is not None:      # 版118e：1周目からのグラフ（_fast_body）には型3 がまだ無い ⇒ 1周目は周ごと・2周目からグラフ
+        if getattr(self, "cx3", None) is not None and not CX3F:   # 版118e：型3 は 1周目は周ごと・2周目からグラフ ／ 版118f：1周目からグラフ（ANAPLEX_CX3F=0 で 118e）
             return False
         if type(self)._pass is not _G2_ORIG["_pass"] or type(self.areas[0].prior).logit is not _PRIOR_LOGIT0:
             return False
@@ -1674,6 +1675,15 @@ class Group2:
         S["kcur1"].fill_(self.kcur + 1)
         F["E"][:ne].copy_(e)
         F["ne"].fill_(ne)
+        if getattr(self, "_cx3_dend", None):              # 版118f：樹状突起へ着く抑制の 2周目からの分の置き場所・箱の印
+            if S.get("cx3_db") is None:
+                S["cx3_db"] = torch.zeros(self.n_recv_all, device=self.dev)
+                self._graphs.clear()
+            if F.get("valid") is None or F["valid"].shape[0] != F["E"].shape[0]:
+                F["valid"] = torch.zeros(F["E"].shape[0], dtype=torch.bool, device=self.dev)
+                self._graphs.clear()
+            F["valid"].zero_()
+            F["valid"][:ne] = True
         # 周をまたぐ値の初め（_pass の1周目と同じ）
         if getattr(self, "v_carry", None) is not None and self.v_carry_inh is None:
             self.v_carry_inh = torch.zeros(len(self.inh_i), device=self.dev)
@@ -1782,6 +1792,7 @@ class Group2:
             keep = [S[k] for k in S] + [X["both_base"], X["mod_base"], X["tgt"], F["xt"], self.recv_ema, self.drive,
                                         self.scale, self.scale_up]
             snap = [t.clone() for t in keep]
+            xs = [(t, t.clone()) for t in self._cx3_tensors()]   # 版118f：型3 の膜も慣らしの前に戻す
             we, ee, ke = self.w[e].clone(), self.elig[e].clone(), self.k_start[e].clone()
             s = torch.cuda.Stream()
             s.wait_stream(torch.cuda.current_stream())
@@ -1790,6 +1801,8 @@ class Group2:
             torch.cuda.current_stream().wait_stream(s)
             for t, v in zip(keep, snap):
                 t.copy_(v)
+            for t_, v_ in xs:
+                t_.copy_(v_)
             self.w.index_put_((e,), we)
             self.elig.index_put_((e,), ee)
             self.k_start.index_put_((e,), ke)
@@ -1822,8 +1835,12 @@ class Group2:
             both0, mod0 = _run(_flush_sum_core, e, self.k_start, self.elig, self.A, F["a_now1"], self.w, F["kc1"],
                                self.e_recv, self.e_src, self.e_inh, self.c_exc, self._amp_buf, X["send_gain"],
                                self.mod_send, self.mod_drive_inh, self.is_inh_r, self.n_recv_all, self.recv_grp, self.c_cap)
+        both0d, ihs0, d0 = both0, None, None
+        if getattr(self, "_cx3_dend", None):              # 版118f：1周目の 樹状突起へ着く抑制（_pass の1周目と同じ：学びの分を足した重さで）
+            d0 = self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"])
+            both0d, ihs0 = self._cx3_split(both0, d0, X["scale"])
         exc, ihn, exc_mod, p, pr, drive, rep = _run(
-            _drive_core, both0, mod0, X["scale"], X["scale_up"], opt("exc_gain"), X["prior_l"], self.rep_i,
+            _drive_core, both0d, mod0, X["scale"], X["scale_up"], opt("exc_gain"), X["prior_l"], self.rep_i,
             X["x_all"], X["x_gain"], opt("cl_drive"), opt("v_carry"), X["fire_th"], X["th_gain"], opt("complete"),
             X["pred_boost"], F["spont1"], X["spont_p_pass"], opt("ext_ihn"), opt("ext_exc"), *self._nuc_in(), self.n_recv_all)
         # 的（_pass の1周目と同じ）
@@ -1851,6 +1868,8 @@ class Group2:
                                    self.mod_drive_inh, self.n_recv_all, self.recv_grp, self.rr_send, self.rr_recv, self.c_cap)
             X["both_base"].copy_(bb)
             X["mod_base"].copy_(mb)
+            if d0 is not None:                             # 版118f：2周目からの分（学んだあとの重さで、_pass の 2周目の頭と同じ）
+                S["cx3_db"].copy_(self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"]))
             a_ = 1.0 / self.homeo_tau
             r_, d_ = _run(_homeo_core, cnt, exc, self.recv_ema, self.drive, a_)
             self.recv_ema.copy_(r_)
@@ -1863,11 +1882,18 @@ class Group2:
         else:                # 学ばない歩：2周目の頭は1周目と同じ辺・同じ重さ（学びの分は足してある）
             X["both_base"].copy_(both0)
             X["mod_base"].copy_(mod0)
+            if d0 is not None:
+                S["cx3_db"].copy_(d0)
         # 誤差・抑制の体・不応期（_pass の1周目と同じ）
         S["pc"].add_(1)
         (d_inh, rep, err, inh_spk, lf0, lf1, lf2, a0, a1, a2) = _run(
             _out_core, err_sig * self.fire_sgn, exc, exc_mod, ihn, self.err_i, self.inh_i, opt("v_carry_inh"), rep,
             S["lf0"], S["lf1"], S["lf2"], S["pc"], None, None, None)
+        if getattr(self, "cx3", None) is not None:         # 版118f：型3 の行（_pass の1周目と同じ）
+            I = dict(x_all=X["x_all"], x_gain=X["x_gain"], cl=opt("cl_drive"), complete=opt("complete"),
+                     pred_boost=X["pred_boost"], spont_u=F["spont1"], spont_p=X["spont_p_pass"], th_gain=X["th_gain"])
+            o3 = self._cx3_pass(True, exc, exc_mod, ihn, ihs0, p, I)
+            self._cx3_patch(o3, rep, err, inh_spk, (lf0, lf1, lf2), (a0, a1, a2), S["pc"], True)
         self._cmark(rep)                                   # 版117c
         if getattr(self, "nucnet", None) is not None:      # 版95：核どうしの線（次の周・その次の周へ）
             self.nucnet.after(S, rep, err)
