@@ -35,6 +35,7 @@ import os as _os_rw
 CX3F = _os_rw.environ.get("ANAPLEX_CX3F", "1") != "0"   # 版118f：型3 の行も 1周目からのグラフ（_fast_body）で ／ 版118f2：arkhe の1歩目が 41秒 進まず見張りが落とした ⇒ 外した
 #   版118f3：【測】probe_fast118f（12-15 01:02）：箱の形の 樹状突起の和（_cx3_dsum_v）が 1回 0.27秒（辺 数千万を全部 足す）・撮るたびに慣らしと再生で 4回 ⇒ 撮る歩が 2秒・1.2秒
 #     ⇒ 1周目・2周目の頭の分も Triton の核（_p1_flush_k・_p1_learn_k）の中で足す（_pass_edges_k と同じ形）⇒ 入れ直す（ANAPLEX_CX3F=0 で 118e と同じ動き）
+FAST_E32 = _os_rw.environ.get("ANAPLEX_FAST_E32", "1") != "0"   # 版118f4：1歩のグラフの辺の箱（0 で 118f3：1.25倍・int64）
 CX3G = _os_rw.environ.get("ANAPLEX_CX3G", "1") != "0"   # 版118e：型3 の行も 2周目からグラフの形で（0 で 118d：型3 があると周ごと）
 RW_REST = float(_os_rw.environ.get("ANAPLEX_RW_REST", "3.0"))   # 3倍：ふつうの歩 267ms ＋ 刈り込み 約390ms を合わせても GPU が働く見本が 4割に【計算】
 _RW = {"on": False, "t": 0.0, "busy": 0.0, "max": 0.0, "n": 0, "beat": None}
@@ -1465,10 +1466,20 @@ class Group2:
             return
         if str(self.dev).startswith("cuda") and torch.cuda.is_current_stream_capturing():
             return
+        import time as _t
+        t0 = _t.perf_counter()
         F, X = self._fS, self._gX
-        ref = self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"])
+        ref = self._cx3_dsum_v(F["E"].long(), F["valid"], X["send_gain"])
         d = float((got - ref).abs().max()); m = float(ref.abs().max())
         self.__dict__.setdefault("_cx3_chk", []).append((nm, d, m))
+        if str(self.dev).startswith("cuda"):            # 版118f4：比べた計算の 3倍 休む（画面を塞がない・守りの GPU の見本に入らない）
+            el = _t.perf_counter() - t0
+            try:
+                import life as _L
+                _L.beat()
+            except Exception:
+                pass
+            _t.sleep(3.0 * el)
 
     def _cx3_split(self, both, ed, scale):
         """版118b：皮質の 表現・誤差 の行は 予測 p を樹状突起の抑制（ed）だけで割る ⇒ both の抑制の半分を ed に置き換え・細胞体の抑制（残り × scale）を返す"""
@@ -1665,9 +1676,11 @@ class Group2:
         S = self._gp_state()
         F = getattr(self, "_fS", None)
         if F is None or F["E"].shape[0] < ne:
-            cap = max(1 << 22, int(ne * 1.25))
+            # 版118f4：箱は 2倍ずつ（辺の数まで）・番号は int32（辺 1億144万 ＜ 2^31）⇒ 撮り直しが少なく、箱の大きさは今以下
+            #   【測】12-15 07:31：measure_isi118 が 8歩目 0.54秒で守りに止められた（温めのあいだ 撃った辺が増えるたびに 1.25倍で撮り直していた）
+            cap = min(max(1 << 22, int(ne * 2)), len(self.w)) if FAST_E32 else max(1 << 22, int(ne * 1.25))
             z = lambda n, dt=torch.float32: torch.zeros(n, dtype=dt, device=self.dev)
-            F = self._fS = dict(E=z(cap, torch.long), ne=z((), torch.long), spont1=z(self.n_ch_all),
+            F = self._fS = dict(E=z(cap, torch.int32 if FAST_E32 else torch.long), ne=z((), torch.long), spont1=z(self.n_ch_all),
                                 a_now1=z(2, self.A.dtype), kc1=z((), self.k_start.dtype), xt=z(self.n_ch_all))
             self._graphs.clear()
         sp = S.get("spont_all")
@@ -1699,11 +1712,12 @@ class Group2:
             if S.get("cx3_db") is None:
                 S["cx3_db"] = torch.zeros(self.n_recv_all, device=self.dev)
                 self._graphs.clear()
-            if F.get("valid") is None or F["valid"].shape[0] != F["E"].shape[0]:
-                F["valid"] = torch.zeros(F["E"].shape[0], dtype=torch.bool, device=self.dev)
-                self._graphs.clear()
-            F["valid"].zero_()
-            F["valid"][:ne] = True
+            if not str(self.dev).startswith("cuda") or _os_rw.environ.get("ANAPLEX_CX3_CHK") == "1":   # 版118f4：箱の印は CPU と比べるときだけ
+                if F.get("valid") is None or F["valid"].shape[0] != F["E"].shape[0]:
+                    F["valid"] = torch.zeros(F["E"].shape[0], dtype=torch.bool, device=self.dev)
+                    self._graphs.clear()
+                F["valid"].zero_()
+                F["valid"][:ne] = True
         # 周をまたぐ値の初め（_pass の1周目と同じ）
         if getattr(self, "v_carry", None) is not None and self.v_carry_inh is None:
             self.v_carry_inh = torch.zeros(len(self.inh_i), device=self.dev)
@@ -1855,7 +1869,7 @@ class Group2:
             both0, mod0 = b0.sum(0), m0.sum(0)
             d0g = d0k.sum(0) if hd else None
         else:
-            e = F["E"][:int(F["ne"])]
+            e = F["E"][:int(F["ne"])].long()
             both0, mod0 = _run(_flush_sum_core, e, self.k_start, self.elig, self.A, F["a_now1"], self.w, F["kc1"],
                                self.e_recv, self.e_src, self.e_inh, self.c_exc, self._amp_buf, X["send_gain"],
                                self.mod_send, self.mod_drive_inh, self.is_inh_r, self.n_recv_all, self.recv_grp, self.c_cap)
@@ -1892,7 +1906,7 @@ class Group2:
                 db2 = d2k.sum(0) if hd else None
             else:
                 db2 = None
-                e = F["E"][:int(F["ne"])]
+                e = F["E"][:int(F["ne"])].long()
                 cnt, bb, mb = _run(_learn_sum_core, e, self.e_recv, self.e_src, self.e_inh, self.is_inh_r, err_sig,
                                    self._g_buf, self._pw_buf, self.elig, self.hist_n, self.w, self.c_exc, self.k_start,
                                    self.A, S["a_now"], S["kcur1"], self._amp_buf, X["send_gain"], self.mod_send,

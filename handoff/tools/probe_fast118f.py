@@ -2,11 +2,11 @@
   【測】12-15 00:51：ANAPLEX_CX3F=1 で 1歩目が 41秒 進まず、GPU が働き出したところで見張りが落とした（0歩 済み）
   中の関数ごとに 始め・終わりの時刻と VRAM を出し、区切りごとに life.beat()（見張りの 2秒 はそのまま効く）
   GPU を待つのは グラフを撮っていないときだけ（撮っている間に待つと誤りになる）
-  python3 probe_fast118f.py [歩=3]   ⚠️ 比べる計算（箱の形の和 1回 0.27秒）が撮り直す歩に乗る ⇒ 2歩目からは守りで止まりうる。核の和を見るだけなら 1   （ANAPLEX_CX3F=1 をこの道具が自分で付ける。コンテナ：--test ⇒ CPU・相手 200・ANAPLEX_GRAPH=eager で）
+  python3 probe_fast118f.py [温め=30]   版118f4：温めは比べず、そのあと 1歩だけ グラフを使わずに回して 核の和 と 箱の形の和 を比べる（比べる計算は 3倍 休む）。コンテナ：--test ⇒ CPU・相手 200・ANAPLEX_GRAPH=eager で
 """
 import os, sys, time
 os.environ["ANAPLEX_CX3F"] = "1"
-os.environ.setdefault("ANAPLEX_CX3_CHK", "1")    # 版118f3：核の 樹状突起の和 と 箱の形の和 を比べる（撮っていない所だけ）
+os.environ["ANAPLEX_CX3_CHK"] = "0"    # 版118f4：温めのあいだは比べない（撮り直しの歩が重くなる）・最後の 1歩だけ グラフを使わずに回して比べる
 import numpy as np, torch
 import babble as B, brainstem as BS, torch_area as T, life as L, torch_group2 as G2
 from torch_brain import Brain
@@ -58,13 +58,27 @@ for nm in ("_fast_step", "_fast_run", "_fast_body", "_cx3_pass", "_cx3_dsum_v", 
             depth[0] -= 1
             mark(f"{ind}← {_n}")
     setattr(g, nm, w)
-for i in range(NST):
-    print(f"\n{i + 1} 歩目（_fast_ok={g._fast_ok(True)}・fast_steps={getattr(g, 'fast_steps', 0)}・撮った数={getattr(g, 'n_capture', 0)}）", flush=True)
+WARM = NST
+print(f"温め {WARM} 歩（比べない）→ 1歩だけ グラフを使わずに回して 核の和 と 箱の形の和 を比べる → 2歩", flush=True)
+
+
+def one(lbl):
     t1 = time.perf_counter()
     life.step()
-    print(f"{i + 1} 歩目 おわり：{(time.perf_counter() - t1) * 1000:.0f}ms・fast_steps={getattr(g, 'fast_steps', 0)}・撮った数={getattr(g, 'n_capture', 0)}", flush=True)
-    ck = getattr(g, "_cx3_chk", [])        # 版118f3：歩ごとに出す（12-15 07:19 は 2歩目で守りが止めて 最後の表が出なかった）
-    print(f"  樹状突起の和：核 と 箱の形 の差（ここまで {len(ck)} 回）" + ("" if ck else "：比べた所なし"), flush=True)
-    for nm, d, m in ck[-4:]:
-        print(f"    {nm}：差の最大 {d:.3e} ／ 和の最大 {m:.3e}（比 {d / max(m, 1e-30):.1e}）", flush=True)
+    print(f"{lbl} おわり：{(time.perf_counter() - t1) * 1000:.0f}ms・fast_steps={getattr(g, 'fast_steps', 0)}・撮った数={getattr(g, 'n_capture', 0)}", flush=True)
 
+
+for i in range(WARM):
+    one(f"{i + 1} 歩目")
+os.environ["ANAPLEX_CX3_CHK"] = "1"
+G0 = G2.GRAPH
+G2.GRAPH = "eager"
+one(f"{WARM + 1} 歩目（グラフを使わず・比べる）")
+G2.GRAPH = G0
+os.environ["ANAPLEX_CX3_CHK"] = "0"
+ck = getattr(g, "_cx3_chk", [])
+print(f"\n樹状突起の和：核 と 箱の形 の差（{len(ck)} 回）" + ("" if ck else "：比べた所なし"), flush=True)
+for nm, d, m in ck:
+    print(f"  {nm}：差の最大 {d:.3e} ／ 和の最大 {m:.3e}（比 {d / max(m, 1e-30):.1e}）", flush=True)
+for i in range(2):
+    one(f"{WARM + 2 + i} 歩目")
