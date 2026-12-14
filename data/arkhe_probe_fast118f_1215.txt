@@ -1,0 +1,360 @@
+✅ 版118f2 を当てた（1周目からのグラフは外した。ふだんは 118e と同じ動き）
+E-001h rocSHMEM Could not open libnuma. Returning	NUMAWrapper@src/gda/numa_wrapper.cpp:48
+［ノブ］nuc_vinf {'外節': 5.666588440805726, '内節': 6.180058821168147, '網様部': 5.628803545301893, '視床下核': 1.3837854677670378, '境': 1.0265489909888927, '外側手綱核': 0.32091527886203364, '吻内側被蓋核': 0.058040760842317636, 'PPN': 2.814362964615959, 'VTA': 9.808425038009783, '黒質': 9.808425038009783}・sn_inh 2.7636856020258316・vta_inh 1.0・xcx 1.4428762017237706
+組んだ：15.5s ／ CX3F=True・_fast_ok はこのあと見る
+
+1 歩目（_fast_ok=True・fast_steps=0・撮った数=0）
+［守り］VRAM 12GB まで・1歩 0.5秒 で止める・2秒 進まなければ別のプロセスが落とす（GPU の働き：読める）
+     53.71s → _fast_step（取り置き 6.37GiB）
+     54.07s   → _fast_run（取り置き 6.75GiB）
+     54.07s     → _fast_body（取り置き 6.75GiB）
+     54.07s       → _cx3_dsum_v（取り置き 6.77GiB）
+     54.34s       ← _cx3_dsum_v（取り置き 6.90GiB）
+     54.34s       → _cx3_split（取り置き 6.90GiB）
+     54.34s       ← _cx3_split（取り置き 6.90GiB）
+     54.51s       → _cx3_dsum_v（取り置き 6.90GiB）
+     54.77s       ← _cx3_dsum_v（取り置き 6.91GiB）
+     55.03s       → _cx3_pass（取り置き 6.91GiB）
+     55.28s       ← _cx3_pass（取り置き 6.91GiB）
+     55.39s       → _gp_body1（取り置き 6.92GiB）
+     55.39s         → _gp_body（取り置き 6.92GiB）
+     55.39s           → _pass_edges（取り置き 6.92GiB）
+     55.39s           ← _pass_edges（取り置き 6.92GiB）
+     55.39s           → _cx3_split（取り置き 6.92GiB）
+     55.39s           ← _cx3_split（取り置き 6.92GiB）
+     55.54s           → _cx3_pass（取り置き 6.92GiB）
+     55.54s           ← _cx3_pass（取り置き 6.92GiB）
+     55.54s         ← _gp_body（取り置き 6.92GiB）
+     55.54s         → _gp_body（取り置き 6.92GiB）
+     55.54s           → _pass_edges（取り置き 6.92GiB）
+     55.54s           ← _pass_edges（取り置き 6.92GiB）
+     55.54s           → _cx3_split（取り置き 6.92GiB）
+     55.54s           ← _cx3_split（取り置き 6.92GiB）
+     55.54s           → _cx3_pass（取り置き 6.92GiB）
+     55.54s           ← _cx3_pass（取り置き 6.92GiB）
+     55.54s         ← _gp_body（取り置き 6.92GiB）
+     55.54s         → _gp_body（取り置き 6.92GiB）
+     55.55s           → _pass_edges（取り置き 6.92GiB）
+     55.55s           ← _pass_edges（取り置き 6.92GiB）
+     55.55s           → _cx3_split（取り置き 6.92GiB）
+     55.55s           ← _cx3_split（取り置き 6.92GiB）
+     55.55s           → _cx3_pass（取り置き 6.92GiB）
+     55.55s           ← _cx3_pass（取り置き 6.92GiB）
+     55.55s         ← _gp_body（取り置き 6.92GiB）
+     55.55s         → _gp_body（取り置き 6.92GiB）
+     55.55s           → _pass_edges（取り置き 6.92GiB）
+     55.55s           ← _pass_edges（取り置き 6.92GiB）
+     55.55s           → _cx3_split（取り置き 6.92GiB）
+     55.55s           ← _cx3_split（取り置き 6.92GiB）
+     55.55s           → _cx3_pass（取り置き 6.92GiB）
+     55.55s           ← _cx3_pass（取り置き 6.92GiB）
+     55.55s         ← _gp_body（取り置き 6.92GiB）
+     55.55s         → _gp_body（取り置き 6.92GiB）
+     55.55s           → _pass_edges（取り置き 6.92GiB）
+     55.55s           ← _pass_edges（取り置き 6.92GiB）
+     55.55s           → _cx3_split（取り置き 6.92GiB）
+     55.55s           ← _cx3_split（取り置き 6.92GiB）
+     55.55s           → _cx3_pass（取り置き 6.92GiB）
+     55.55s           ← _cx3_pass（取り置き 6.92GiB）
+     55.56s         ← _gp_body（取り置き 6.92GiB）
+     55.56s         → _gp_body（取り置き 6.92GiB）
+     55.56s           → _pass_edges（取り置き 6.92GiB）
+     55.56s           ← _pass_edges（取り置き 6.92GiB）
+     55.56s           → _cx3_split（取り置き 6.92GiB）
+     55.56s           ← _cx3_split（取り置き 6.92GiB）
+     55.56s           → _cx3_pass（取り置き 6.92GiB）
+     55.56s           ← _cx3_pass（取り置き 6.92GiB）
+     55.56s         ← _gp_body（取り置き 6.92GiB）
+     55.56s         → _gp_body（取り置き 6.92GiB）
+     55.56s           → _pass_edges（取り置き 6.92GiB）
+     55.56s           ← _pass_edges（取り置き 6.92GiB）
+     55.56s           → _cx3_split（取り置き 6.92GiB）
+     55.56s           ← _cx3_split（取り置き 6.92GiB）
+     55.56s           → _cx3_pass（取り置き 6.92GiB）
+     55.56s           ← _cx3_pass（取り置き 6.92GiB）
+     55.56s         ← _gp_body（取り置き 6.92GiB）
+     55.56s         → _gp_body（取り置き 6.92GiB）
+     55.56s           → _pass_edges（取り置き 6.92GiB）
+     55.56s           ← _pass_edges（取り置き 6.92GiB）
+     55.56s           → _cx3_split（取り置き 6.92GiB）
+     55.56s           ← _cx3_split（取り置き 6.92GiB）
+     55.56s           → _cx3_pass（取り置き 6.92GiB）
+     55.56s           ← _cx3_pass（取り置き 6.92GiB）
+     55.57s         ← _gp_body（取り置き 6.92GiB）
+     55.57s         → _gp_body（取り置き 6.92GiB）
+     55.57s           → _pass_edges（取り置き 6.92GiB）
+     55.57s           ← _pass_edges（取り置き 6.92GiB）
+     55.57s           → _cx3_split（取り置き 6.92GiB）
+     55.57s           ← _cx3_split（取り置き 6.92GiB）
+     55.57s           → _cx3_pass（取り置き 6.92GiB）
+     55.57s           ← _cx3_pass（取り置き 6.92GiB）
+     55.57s         ← _gp_body（取り置き 6.92GiB）
+     55.57s       ← _gp_body1（取り置き 6.92GiB）
+     55.57s     ← _fast_body（取り置き 6.92GiB）
+     55.60s ［撮り中］    → _fast_body（取り置き 5.09GiB）
+     55.60s ［撮り中］      → _cx3_dsum_v（取り置き 5.12GiB）
+     55.60s ［撮り中］      ← _cx3_dsum_v（取り置き 5.24GiB）
+     55.60s ［撮り中］      → _cx3_split（取り置き 5.24GiB）
+     55.60s ［撮り中］      ← _cx3_split（取り置き 5.24GiB）
+     55.60s ［撮り中］      → _cx3_dsum_v（取り置き 5.24GiB）
+     55.60s ［撮り中］      ← _cx3_dsum_v（取り置き 5.26GiB）
+     55.60s ［撮り中］      → _cx3_pass（取り置き 5.26GiB）
+     55.60s ［撮り中］      ← _cx3_pass（取り置き 5.26GiB）
+     55.61s ［撮り中］      → _gp_body1（取り置き 5.26GiB）
+     55.61s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.61s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.61s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.61s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.61s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.61s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.61s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.62s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.62s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.62s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.62s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.62s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.62s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.62s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.62s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.62s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.62s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.63s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.63s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.63s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.63s ［撮り中］        → _gp_body（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _pass_edges（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _pass_edges（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _cx3_split（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _cx3_split（取り置き 5.26GiB）
+     55.63s ［撮り中］          → _cx3_pass（取り置き 5.26GiB）
+     55.63s ［撮り中］          ← _cx3_pass（取り置き 5.26GiB）
+     55.63s ［撮り中］        ← _gp_body（取り置き 5.26GiB）
+     55.63s ［撮り中］      ← _gp_body1（取り置き 5.26GiB）
+     55.63s ［撮り中］    ← _fast_body（取り置き 5.26GiB）
+     56.18s   ← _fast_run（取り置き 5.26GiB）
+     56.27s   → _advance_tail（取り置き 5.26GiB）
+     56.28s   ← _advance_tail（取り置き 5.26GiB）
+     56.28s ← _fast_step（取り置き 5.26GiB）
+1 歩目 おわり：89415ms・fast_steps=1・撮った数=1
+
+2 歩目（_fast_ok=True・fast_steps=1・撮った数=1）
+    104.91s → _fast_step（取り置き 6.50GiB）
+    104.92s   → _fast_run（取り置き 6.50GiB）
+    104.92s     → _fast_body（取り置き 6.50GiB）
+    104.92s       → _cx3_dsum_v（取り置き 6.52GiB）
+    105.19s       ← _cx3_dsum_v（取り置き 6.65GiB）
+    105.19s       → _cx3_split（取り置き 6.65GiB）
+    105.19s       ← _cx3_split（取り置き 6.65GiB）
+    105.19s       → _cx3_dsum_v（取り置き 6.65GiB）
+    105.45s       ← _cx3_dsum_v（取り置き 6.67GiB）
+    105.45s       → _cx3_pass（取り置き 6.67GiB）
+    105.45s       ← _cx3_pass（取り置き 6.67GiB）
+    105.45s       → _gp_body1（取り置き 6.67GiB）
+    105.45s         → _gp_body（取り置き 6.67GiB）
+    105.45s           → _pass_edges（取り置き 6.67GiB）
+    105.45s           ← _pass_edges（取り置き 6.67GiB）
+    105.45s           → _cx3_split（取り置き 6.67GiB）
+    105.45s           ← _cx3_split（取り置き 6.67GiB）
+    105.45s           → _cx3_pass（取り置き 6.67GiB）
+    105.46s           ← _cx3_pass（取り置き 6.67GiB）
+    105.46s         ← _gp_body（取り置き 6.67GiB）
+    105.46s         → _gp_body（取り置き 6.67GiB）
+    105.46s           → _pass_edges（取り置き 6.67GiB）
+    105.46s           ← _pass_edges（取り置き 6.67GiB）
+    105.46s           → _cx3_split（取り置き 6.67GiB）
+    105.46s           ← _cx3_split（取り置き 6.67GiB）
+    105.46s           → _cx3_pass（取り置き 6.67GiB）
+    105.46s           ← _cx3_pass（取り置き 6.67GiB）
+    105.46s         ← _gp_body（取り置き 6.67GiB）
+    105.46s         → _gp_body（取り置き 6.67GiB）
+    105.46s           → _pass_edges（取り置き 6.67GiB）
+    105.46s           ← _pass_edges（取り置き 6.67GiB）
+    105.46s           → _cx3_split（取り置き 6.67GiB）
+    105.46s           ← _cx3_split（取り置き 6.67GiB）
+    105.46s           → _cx3_pass（取り置き 6.67GiB）
+    105.46s           ← _cx3_pass（取り置き 6.67GiB）
+    105.46s         ← _gp_body（取り置き 6.67GiB）
+    105.46s         → _gp_body（取り置き 6.67GiB）
+    105.47s           → _pass_edges（取り置き 6.67GiB）
+    105.47s           ← _pass_edges（取り置き 6.67GiB）
+    105.47s           → _cx3_split（取り置き 6.67GiB）
+    105.47s           ← _cx3_split（取り置き 6.67GiB）
+    105.47s           → _cx3_pass（取り置き 6.67GiB）
+    105.47s           ← _cx3_pass（取り置き 6.67GiB）
+    105.47s         ← _gp_body（取り置き 6.67GiB）
+    105.47s         → _gp_body（取り置き 6.67GiB）
+    105.47s           → _pass_edges（取り置き 6.67GiB）
+    105.47s           ← _pass_edges（取り置き 6.67GiB）
+    105.47s           → _cx3_split（取り置き 6.67GiB）
+    105.47s           ← _cx3_split（取り置き 6.67GiB）
+    105.47s           → _cx3_pass（取り置き 6.67GiB）
+    105.47s           ← _cx3_pass（取り置き 6.67GiB）
+    105.47s         ← _gp_body（取り置き 6.67GiB）
+    105.47s         → _gp_body（取り置き 6.67GiB）
+    105.47s           → _pass_edges（取り置き 6.67GiB）
+    105.47s           ← _pass_edges（取り置き 6.67GiB）
+    105.47s           → _cx3_split（取り置き 6.67GiB）
+    105.47s           ← _cx3_split（取り置き 6.67GiB）
+    105.47s           → _cx3_pass（取り置き 6.67GiB）
+    105.47s           ← _cx3_pass（取り置き 6.67GiB）
+    105.48s         ← _gp_body（取り置き 6.67GiB）
+    105.48s         → _gp_body（取り置き 6.67GiB）
+    105.48s           → _pass_edges（取り置き 6.67GiB）
+    105.48s           ← _pass_edges（取り置き 6.67GiB）
+    105.48s           → _cx3_split（取り置き 6.67GiB）
+    105.48s           ← _cx3_split（取り置き 6.67GiB）
+    105.48s           → _cx3_pass（取り置き 6.67GiB）
+    105.48s           ← _cx3_pass（取り置き 6.67GiB）
+    105.48s         ← _gp_body（取り置き 6.67GiB）
+    105.48s         → _gp_body（取り置き 6.67GiB）
+    105.48s           → _pass_edges（取り置き 6.67GiB）
+    105.48s           ← _pass_edges（取り置き 6.67GiB）
+    105.48s           → _cx3_split（取り置き 6.67GiB）
+    105.48s           ← _cx3_split（取り置き 6.67GiB）
+    105.48s           → _cx3_pass（取り置き 6.67GiB）
+    105.48s           ← _cx3_pass（取り置き 6.67GiB）
+    105.48s         ← _gp_body（取り置き 6.67GiB）
+    105.48s         → _gp_body（取り置き 6.67GiB）
+    105.48s           → _pass_edges（取り置き 6.67GiB）
+    105.48s           ← _pass_edges（取り置き 6.67GiB）
+    105.48s           → _cx3_split（取り置き 6.67GiB）
+    105.48s           ← _cx3_split（取り置き 6.67GiB）
+    105.48s           → _cx3_pass（取り置き 6.67GiB）
+    105.49s           ← _cx3_pass（取り置き 6.67GiB）
+    105.49s         ← _gp_body（取り置き 6.67GiB）
+    105.49s       ← _gp_body1（取り置き 6.67GiB）
+    105.49s     ← _fast_body（取り置き 6.67GiB）
+    105.49s ［撮り中］    → _fast_body（取り置き 5.96GiB）
+    105.49s ［撮り中］      → _cx3_dsum_v（取り置き 5.99GiB）
+    105.49s ［撮り中］      ← _cx3_dsum_v（取り置き 6.11GiB）
+    105.49s ［撮り中］      → _cx3_split（取り置き 6.11GiB）
+    105.49s ［撮り中］      ← _cx3_split（取り置き 6.11GiB）
+    105.49s ［撮り中］      → _cx3_dsum_v（取り置き 6.11GiB）
+    105.49s ［撮り中］      ← _cx3_dsum_v（取り置き 6.13GiB）
+    105.49s ［撮り中］      → _cx3_pass（取り置き 6.13GiB）
+    105.49s ［撮り中］      ← _cx3_pass（取り置き 6.13GiB）
+    105.49s ［撮り中］      → _gp_body1（取り置き 6.13GiB）
+    105.49s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.49s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.49s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.49s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.49s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.49s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.49s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.50s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.50s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.50s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.50s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.50s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.50s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.50s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.50s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.50s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.51s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.51s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.51s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.51s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.52s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.52s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.52s ［撮り中］        → _gp_body（取り置き 6.13GiB）
+    105.52s ［撮り中］          → _pass_edges（取り置き 6.13GiB）
+    105.52s ［撮り中］          ← _pass_edges（取り置き 6.13GiB）
+    105.52s ［撮り中］          → _cx3_split（取り置き 6.13GiB）
+    105.52s ［撮り中］          ← _cx3_split（取り置き 6.13GiB）
+    105.52s ［撮り中］          → _cx3_pass（取り置き 6.13GiB）
+    105.52s ［撮り中］          ← _cx3_pass（取り置き 6.13GiB）
+    105.52s ［撮り中］        ← _gp_body（取り置き 6.13GiB）
+    105.52s ［撮り中］      ← _gp_body1（取り置き 6.13GiB）
+    105.52s ［撮り中］    ← _fast_body（取り置き 6.13GiB）
+    106.06s   ← _fast_run（取り置き 6.13GiB）
+    106.06s   → _advance_tail（取り置き 6.13GiB）
+    106.06s   ← _advance_tail（取り置き 6.14GiB）
+    106.06s ← _fast_step（取り置き 6.14GiB）
+🛑 止めた（画面を守る）：2歩・1歩 1.20秒 ＞ 0.5秒・そのあいだ GPU が 90% 以上の見本 80%・PyTorch の取り置き 6.28GB（ANAPLEX_STEP_MAX_S）
+［VRAM］この回の GPU 全体の山は少なくとも 8.20GB（PyTorch の取り置きの山 7.95 ＋ 外の一番小さい値 0.25）・1秒ごとに見た山 7.65GB（始めから 55秒）・網を組む前 0.25GB・全体 15.92GB）⇒ logs/vram_peak.log

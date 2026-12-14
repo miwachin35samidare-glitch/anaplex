@@ -1,4 +1,4 @@
-"""probe_fast118f — 版118f（型3 を1周目からのグラフで）の 1歩目が 進まない所を探す（arkhe の ~/anaplex で。網のファイルは変えない・保存しない）
+"""probe_fast118f — 版118f・118f3（型3 を1周目からのグラフで）の 1歩目が 進まない所を探す（arkhe の ~/anaplex で。網のファイルは変えない・保存しない）
   【測】12-15 00:51：ANAPLEX_CX3F=1 で 1歩目が 41秒 進まず、GPU が働き出したところで見張りが落とした（0歩 済み）
   中の関数ごとに 始め・終わりの時刻と VRAM を出し、区切りごとに life.beat()（見張りの 2秒 はそのまま効く）
   GPU を待つのは グラフを撮っていないときだけ（撮っている間に待つと誤りになる）
@@ -6,6 +6,7 @@
 """
 import os, sys, time
 os.environ["ANAPLEX_CX3F"] = "1"
+os.environ.setdefault("ANAPLEX_CX3_CHK", "1")    # 版118f3：核の 樹状突起の和 と 箱の形の和 を比べる（撮っていない所だけ）
 import numpy as np, torch
 import babble as B, brainstem as BS, torch_area as T, life as L, torch_group2 as G2
 from torch_brain import Brain
@@ -62,3 +63,7 @@ for i in range(NST):
     t1 = time.perf_counter()
     life.step()
     print(f"{i + 1} 歩目 おわり：{(time.perf_counter() - t1) * 1000:.0f}ms・fast_steps={getattr(g, 'fast_steps', 0)}・撮った数={getattr(g, 'n_capture', 0)}", flush=True)
+ck = getattr(g, "_cx3_chk", [])
+print(f"\n樹状突起の和：核 と 箱の形 の差（{len(ck)} 回）" + ("" if ck else "：比べた所なし"), flush=True)
+for nm, d, m in ck:
+    print(f"  {nm}：差の最大 {d:.3e} ／ 和の最大 {m:.3e}（比 {d / max(m, 1e-30):.1e}）", flush=True)

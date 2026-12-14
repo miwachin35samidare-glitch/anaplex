@@ -32,7 +32,9 @@ REWIRE_STEPS = 1000                 # 刈り込みを見る間隔（約10.7秒�
 #   休みの間は GPU が空く ⇒ 画面を塞がない・守りの「GPU が働いていた見本が半分以上」に入らない。ANAPLEX_RW_REST=0 で外す
 #   ⚠️ 刈り込みの手間そのもの（全部の辺を触る）は減らない ⇒ 実時間のときに 切る辺の分だけ触る形へ（組み表_網の型3 §7c）
 import os as _os_rw
-CX3F = _os_rw.environ.get("ANAPLEX_CX3F", "0") == "1"   # 版118f：型3 の行も 1周目からのグラフ（_fast_body）で ／ 版118f2：arkhe の1歩目が 41秒 進まず見張りが落とした（12-15 00:51）⇒ 出どころが分かるまで 外しておく（ANAPLEX_CX3F=1 で入る）
+CX3F = _os_rw.environ.get("ANAPLEX_CX3F", "1") != "0"   # 版118f：型3 の行も 1周目からのグラフ（_fast_body）で ／ 版118f2：arkhe の1歩目が 41秒 進まず見張りが落とした ⇒ 外した
+#   版118f3：【測】probe_fast118f（12-15 01:02）：箱の形の 樹状突起の和（_cx3_dsum_v）が 1回 0.27秒（辺 数千万を全部 足す）・撮るたびに慣らしと再生で 4回 ⇒ 撮る歩が 2秒・1.2秒
+#     ⇒ 1周目・2周目の頭の分も Triton の核（_p1_flush_k・_p1_learn_k）の中で足す（_pass_edges_k と同じ形）⇒ 入れ直す（ANAPLEX_CX3F=0 で 118e と同じ動き）
 CX3G = _os_rw.environ.get("ANAPLEX_CX3G", "1") != "0"   # 版118e：型3 の行も 2周目からグラフの形で（0 で 118d：型3 があると周ごと）
 RW_REST = float(_os_rw.environ.get("ANAPLEX_RW_REST", "3.0"))   # 3倍：ふつうの歩 267ms ＋ 刈り込み 約390ms を合わせても GPU が働く見本が 4割に【計算】
 _RW = {"on": False, "t": 0.0, "busy": 0.0, "max": 0.0, "n": 0, "beat": None}
@@ -662,8 +664,8 @@ V90 = _os.environ.get("ANAPLEX_V90", "1") != "0"
 if _TRITON:
     @triton.jit
     def _p1_flush_k(E_p, ne_p, k_start_p, elig_p, A_p, anow_p, rg_p, kc1_p, w_p, e_recv_p, e_src_p, e_inh_p, c_exc_p,
-                    amp_p, send_gain_p, mod_send_p, mdi_p, iir_p, both_p, mod_p, n_recv, ccap_p,
-                    HAS_AMP: tl.constexpr, K: tl.constexpr, BLOCK: tl.constexpr):
+                    amp_p, send_gain_p, mod_send_p, mdi_p, iir_p, both_p, mod_p, n_recv, ccap_p, dsend_p, rerow_p, dend_p,
+                    HAS_AMP: tl.constexpr, K: tl.constexpr, BLOCK: tl.constexpr, HAS_DEND: tl.constexpr):
         """版90：_flush_sum_core（1周目の 学びの分を足す＋足し込み）と同じ式。辺は E の先頭 ne 本（重なりなし）"""
         pid = tl.program_id(0)
         nprog = tl.num_programs(0)
@@ -696,11 +698,15 @@ if _TRITON:
             mm = (ms != 0) & (ie == 0) & ((mdi == 0) | (iir == 0))
             tl.atomic_add(both_p + rep * 2 * n_recv + r + n_recv * ie, amp, mask=m, sem="relaxed")
             tl.atomic_add(mod_p + rep * n_recv + r, amp, mask=m & mm, sem="relaxed")
+            if HAS_DEND:    # 版118f3：樹状突起へ着く抑制の分も別に（_cx3_dsum と同じ量。1周目）
+                dd = (tl.load(dsend_p + se, mask=m, other=0) != 0) & (tl.load(rerow_p + r, mask=m, other=0) != 0) & (ie != 0)
+                tl.atomic_add(dend_p + rep * n_recv + r, amp, mask=m & dd, sem="relaxed")
 
     @triton.jit
     def _p1_learn_k(E_p, ne_p, e_recv_p, e_src_p, e_inh_p, iir_p, err_p, g_p, pw_p, elig_p, hist_n_p, w_p, c_exc_p,
                     k_start_p, A_p, ak_p, rg_p, kck_p, amp_p, send_gain_p, mod_send_p, mdi_p, both_p, mod_p, cnt_p, n_recv,
-                    LTD_N, LTD_TH, LTD_F, rrs_p, rrr_p, ccap_p, HAS_AMP: tl.constexpr, K: tl.constexpr, BLOCK: tl.constexpr):
+                    LTD_N, LTD_TH, LTD_F, rrs_p, rrr_p, ccap_p, dsend_p, rerow_p, dend_p, HAS_AMP: tl.constexpr, K: tl.constexpr,
+                    BLOCK: tl.constexpr, HAS_DEND: tl.constexpr):
         """版90：_learn_sum_core（学ぶ ＋ 2周目の頭の 学びの分を足す・足し込み）と同じ式。辺の数も数える"""
         pid = tl.program_id(0)
         nprog = tl.num_programs(0)
@@ -743,6 +749,9 @@ if _TRITON:
             tl.atomic_add(both_p + rep * 2 * n_recv + r + n_recv * ie.to(tl.int32), amp, mask=m, sem="relaxed")
             tl.atomic_add(mod_p + rep * n_recv + r, amp, mask=m & mm, sem="relaxed")
             tl.atomic_add(cnt_p + rep * n_recv + r, tl.full([BLOCK], 1, tl.int32), mask=m, sem="relaxed")
+            if HAS_DEND:    # 版118f3：2周目の頭の 樹状突起へ着く抑制の分（学んだあとの重さで）
+                dd = (tl.load(dsend_p + se, mask=m, other=0) != 0) & (tl.load(rerow_p + r, mask=m, other=0) != 0) & ie
+                tl.atomic_add(dend_p + rep * n_recv + r, amp, mask=m & dd, sem="relaxed")
 
 
 class Group2:
@@ -1450,6 +1459,17 @@ class Group2:
         out = [C[k + n] for k in ("rep", "err", "inh") for n in ("_v", "_Ge", "_Gi", "_refr")]
         return out + list(C.get("base") or []) + list(C.get("prev") or [])
 
+    def _cx3_chk_one(self, nm, got):
+        """版118f3：ANAPLEX_CX3_CHK=1 のとき、グラフを撮っていない所（撮る前の慣らし・CPU）で 核の和 と 箱の形の和 の差を記録（測る道具用）"""
+        if _os_rw.environ.get("ANAPLEX_CX3_CHK") != "1" or got is None:
+            return
+        if str(self.dev).startswith("cuda") and torch.cuda.is_current_stream_capturing():
+            return
+        F, X = self._fS, self._gX
+        ref = self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"])
+        d = float((got - ref).abs().max()); m = float(ref.abs().max())
+        self.__dict__.setdefault("_cx3_chk", []).append((nm, d, m))
+
     def _cx3_split(self, both, ed, scale):
         """版118b：皮質の 表現・誤差 の行は 予測 p を樹状突起の抑制（ed）だけで割る ⇒ both の抑制の半分を ed に置き換え・細胞体の抑制（残り × scale）を返す"""
         n_ = self.n_recv_all
@@ -1825,11 +1845,15 @@ class Group2:
             K, BL = _SC_K, 256
             b0 = torch.zeros(K, self.n_recv_all * 2, device=self.dev)
             m0 = torch.zeros(K, self.n_recv_all, device=self.dev)
+            hd = bool(getattr(self, "_cx3_dend", None))
+            d0k = torch.zeros(K, self.n_recv_all, device=self.dev) if hd else m0
             _p1_flush_k[(1024,)](F["E"], F["ne"], self.k_start, self.elig, self.A, F["a_now1"], self.recv_grp, F["kc1"], self.w,
                                  self.e_recv, self.e_src, self.e_inh, self.c_exc, self._amp_buf, X["send_gain"],
                                  self.mod_send, self.mod_drive_inh, self.is_inh_r, b0, m0, self.n_recv_all, self.c_cap,
-                                 HAS_AMP=True, K=K, BLOCK=BL)
+                                 self._cx3_dsend8 if hd else m0, self._cx3_rerow8 if hd else m0, d0k,
+                                 HAS_AMP=True, K=K, BLOCK=BL, HAS_DEND=hd)
             both0, mod0 = b0.sum(0), m0.sum(0)
+            d0g = d0k.sum(0) if hd else None
         else:
             e = F["E"][:int(F["ne"])]
             both0, mod0 = _run(_flush_sum_core, e, self.k_start, self.elig, self.A, F["a_now1"], self.w, F["kc1"],
@@ -1837,7 +1861,8 @@ class Group2:
                                self.mod_send, self.mod_drive_inh, self.is_inh_r, self.n_recv_all, self.recv_grp, self.c_cap)
         both0d, ihs0, d0 = both0, None, None
         if getattr(self, "_cx3_dend", None):              # 版118f：1周目の 樹状突起へ着く抑制（_pass の1周目と同じ：学びの分を足した重さで）
-            d0 = self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"])
+            d0 = d0g if str(self.dev).startswith("cuda") else self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"])   # 版118f3：GPU は核の中で
+            self._cx3_chk_one("1周目", d0)
             both0d, ihs0 = self._cx3_split(both0, d0, X["scale"])
         exc, ihn, exc_mod, p, pr, drive, rep = _run(
             _drive_core, both0d, mod0, X["scale"], X["scale_up"], opt("exc_gain"), X["prior_l"], self.rep_i,
@@ -1854,13 +1879,19 @@ class Group2:
                 b2 = torch.zeros(K, self.n_recv_all * 2, device=self.dev)
                 m2 = torch.zeros(K, self.n_recv_all, device=self.dev)
                 c2 = torch.zeros(K, self.n_recv_all, device=self.dev, dtype=torch.int32)
+                hd = d0 is not None
+                d2k = torch.zeros(K, self.n_recv_all, device=self.dev) if hd else m2
                 _p1_learn_k[(1024,)](F["E"], F["ne"], self.e_recv, self.e_src, self.e_inh, self.is_inh_r, err_sig,
                                      self._g_buf, self._pw_buf, self.elig, self.hist_n, self.w, self.c_exc, self.k_start,
                                      self.A, S["a_now"], self.recv_grp, S["kcur1"], self._amp_buf, X["send_gain"], self.mod_send,
                                      self.mod_drive_inh, b2, m2, c2, self.n_recv_all, INH_LTD_N, INH_LTD_TH, INH_LTD_F,
-                                     self.rr_send, self.rr_recv, self.c_cap, HAS_AMP=True, K=K, BLOCK=BL)
+                                     self.rr_send, self.rr_recv, self.c_cap,
+                                     self._cx3_dsend8 if hd else m2, self._cx3_rerow8 if hd else m2, d2k,
+                                     HAS_AMP=True, K=K, BLOCK=BL, HAS_DEND=hd)
                 cnt, bb, mb = c2.sum(0).to(torch.float32), b2.sum(0), m2.sum(0)
+                db2 = d2k.sum(0) if hd else None
             else:
+                db2 = None
                 e = F["E"][:int(F["ne"])]
                 cnt, bb, mb = _run(_learn_sum_core, e, self.e_recv, self.e_src, self.e_inh, self.is_inh_r, err_sig,
                                    self._g_buf, self._pw_buf, self.elig, self.hist_n, self.w, self.c_exc, self.k_start,
@@ -1869,7 +1900,8 @@ class Group2:
             X["both_base"].copy_(bb)
             X["mod_base"].copy_(mb)
             if d0 is not None:                             # 版118f：2周目からの分（学んだあとの重さで、_pass の 2周目の頭と同じ）
-                S["cx3_db"].copy_(self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"]))
+                S["cx3_db"].copy_(db2 if db2 is not None else self._cx3_dsum_v(F["E"], F["valid"], X["send_gain"]))   # 版118f3：GPU は核の中で
+                self._cx3_chk_one("2周目の頭", S["cx3_db"])
             a_ = 1.0 / self.homeo_tau
             r_, d_ = _run(_homeo_core, cnt, exc, self.recv_ema, self.drive, a_)
             self.recv_ema.copy_(r_)
