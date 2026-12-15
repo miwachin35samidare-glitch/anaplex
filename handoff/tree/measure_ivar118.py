@@ -4,12 +4,11 @@
   量：体ごとに 1歩の入力の 分散 ÷（平均 × 1発の大きさの実効値 Σa² ÷ Σa）。送り手がばらばらに撃てば 約1（送り手が1歩に1回までの分 少し下がる）
     1発の大きさ a ＝ 網の足し方と同じ（抑制 4 × 重さ × 短期の増減 × 送る側の倍 × 恒常性の倍 ／ 興奮 c_exc × 重さ × …）・樹状突起へ着く抑制（SST・LAMP5）は除く（細胞体の抑制だけ）
     1歩の入力 ＝ 型3 の最後の周に届いた分の和（1歩前の送り手 ＋ 歩の中の新しい分）
-  周ごとの道で回す（ANAPLEX_CX3F=0・ANAPLEX_CX3G=0 をこの道具が付ける ⇒ 1歩 約0.27秒、版118d と同じ動き）
+  温めは ふだんの道（1歩まるごとグラフ）・記録の間だけ 周ごとの道（1歩 約0.27秒、版118d と同じ動き）
+    ⚠️ 12-16 04:30 の初版は 始めから周ごとの道で 8歩目 0.54秒 ⇒ 守りが止めた ⇒ 温めは速い道で
   python3 measure_ivar118.py [温め=300] [記録=300]   （コンテナ：--test ⇒ CPU・相手 200）
 """
 import os, sys, time
-os.environ["ANAPLEX_CX3F"] = "0"
-os.environ["ANAPLEX_CX3G"] = "0"
 import numpy as np, torch
 import babble as B, brainstem as BS, torch_area as T, torch_brain as TB, life as L
 from torch_brain import Brain, NAMES, PRIOR_TYPE
@@ -31,15 +30,16 @@ g = b.g
 ch = torch.cat([torch.arange(int(b.off_ch[NAMES.index(nm)]), int(b.off_ch[NAMES.index(nm)]) + b.n[nm], device=dev)
                 for nm in NAMES if PRIOR_TYPE.get(nm) == "皮質"])
 rows = g.rep_i[ch]
-print(f"版 {B.VERSION} ／ 周ごとの道（CX3F=0・CX3G=0）／ 温め {WARM}・記録 {NS} 歩 ／ 皮質の表現の体 {len(ch)}体", flush=True)
+import torch_group2 as G2
+print(f"版 {B.VERSION} ／ 温めは速い道・記録は周ごとの道 ／ 温め {WARM}・記録 {NS} 歩 ／ 皮質の表現の体 {len(ch)}体", flush=True)
 last = {}
 _orig = g._cx3_pass
 
 
 def _hook(first, exc, exc_mod, ihn, ihs, p, I):
     ih = ihn if ihs is None else ihs
-    last["e"] = (exc - exc_mod)[g.rep_i[ch]].detach().clone()
-    last["i"] = ih[rows].detach().clone()
+    last["e"] = (exc, exc_mod)        # 周ごとに新しく作られる値 ⇒ 写さずに持つ（最後の周が残る）
+    last["i"] = ih
     return _orig(first, exc, exc_mod, ihn, ihs, p, I)
 
 
@@ -48,13 +48,17 @@ rec_e = torch.zeros((NS, len(ch)), device=dev)
 rec_i = torch.zeros((NS, len(ch)), device=dev)
 t0 = time.time()
 for i in range(WARM + NS):
+    if i == WARM:                      # 記録の間だけ 周ごとの道（型3 の関数を外から見るため）
+        G2.CX3F = False; G2.CX3G = False
+        g._graphs.clear()
     life.step()
     if (i + 1) % 100 == 0:
         L.beat()
         print(f"  {'温め' if i < WARM else '記録'} {i + 1} 歩（暮らし込み {(time.time() - t0) / (i + 1) * 1000:.1f}ms/歩）", flush=True)
     if i >= WARM:
-        rec_e[i - WARM] = last["e"]
-        rec_i[i - WARM] = last["i"]
+        ex, em = last["e"]
+        rec_e[i - WARM] = (ex - em)[g.rep_i[ch]]
+        rec_i[i - WARM] = last["i"][rows]
 L.beat()
 # 1発の大きさ（網の足し方と同じ形）。受け手ごとに Σa・Σa²（抑制は細胞体へ着く分だけ）
 n_r = g.n_recv_all
