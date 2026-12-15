@@ -370,6 +370,8 @@ class Slice:
                 amp_d = torch.where(mI, torch.zeros_like(amp_d), amp_d)
                 self.iind = (Kh, Wr / Kh)
                 self.pI_cyc = 5.9 * (DT / RECUR) / 1000.0
+                if "--inh-indep-fix" in sys.argv:         # --inh-indep-fix Hz：送り手の率を一定に（抑制の体の率の揺れも外す）
+                    self.pI_cyc = float(sys.argv[sys.argv.index("--inh-indep-fix") + 1]) * (DT / RECUR) / 1000.0
                 self.iind_gen = torch.Generator(); self.iind_gen.manual_seed(seed + 9191)
             o = torch.argsort(src_d, stable=True)
             self.src, self.rr, self.amp, self.e_inh = src_d[o], rr_d[o], amp_d[o], ei_d[o]
@@ -484,7 +486,7 @@ class Slice:
             self.lf = torch.where(f, torch.full_like(self.lf, self.pc), self.lf)
             first = torch.where(f & (first < 0), torch.full_like(first, c), first)
             cyc[c] = f
-            if getattr(self, "iind", None) is not None:      # 抑制の体の率（周ごと・約 100周の移動平均）
+            if getattr(self, "iind", None) is not None and "--inh-indep-fix" not in sys.argv:   # 抑制の体の率（周ごと・約 100周の移動平均）
                 self.pI_cyc = 0.99 * self.pI_cyc + 0.01 * float(f[n_ch:].float().mean())
             if self.rec_io is not None:
                 d_, i_, _ = self.rec_io[-1]; self.rec_io[-1] = (d_, i_, f.numpy().copy())
