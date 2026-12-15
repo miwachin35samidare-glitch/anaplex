@@ -359,6 +359,18 @@ class Slice:
                 inh_k = 1.0 if "--inh-nodist" in sys.argv else TC_W_DIST   # --inh-nodist：抑制の体の外の入力に 0.35 を掛けない（速い抑制の細胞は樹状突起が短い。0.35 を抑制の体に当てたのは【C】§26）
                 self.indep = (lam, ln_w(200000, gi) * TC_W_DIST, inh_w(200000, gi) * inh_k, gi)
                 self.indep_info = (float(K[:n_ch].float().mean()), float(lam[:n_ch].mean()), float(K[n_ch:].float().mean()))
+            #   --inh-indep N（試しだけ・測るため、12-16【み】03:45「両方平行で」）：表現が受ける 切片の中の抑制の辺（138組 × 盛り）を外し、
+            #   人の数 N（既定 1,456）の別々に撃つ抑制の送り手に置き換える。1本の重さ ＝ 受け手ごとの元の重さの和 ÷ N（平均は同じ）・率 ＝ 切片の抑制の体の率（周ごと・移動平均）
+            #   ⇒ 抑制が塊で届く分（盛り ×10.6・抑制の体どうしの揃い）を外す。短期の増減は掛けない。抑制の体が受ける抑制はそのまま
+            self.iind = None
+            if "--inh-indep" in sys.argv:
+                Kh = float(sys.argv[sys.argv.index("--inh-indep") + 1])
+                mI = ei_d & (rr_d < n_ch)
+                Wr = torch.zeros(n_ch).index_add_(0, rr_d[mI], amp_d[mI])
+                amp_d = torch.where(mI, torch.zeros_like(amp_d), amp_d)
+                self.iind = (Kh, Wr / Kh)
+                self.pI_cyc = 5.9 * (DT / RECUR) / 1000.0
+                self.iind_gen = torch.Generator(); self.iind_gen.manual_seed(seed + 9191)
             o = torch.argsort(src_d, stable=True)
             self.src, self.rr, self.amp, self.e_inh = src_d[o], rr_d[o], amp_d[o], ei_d[o]
             self.k_idx = torch.arange(len(self.src))
@@ -424,6 +436,10 @@ class Slice:
                     wr = torch.where(torch.arange(self.n_r).unsqueeze(1) < n_ch, pr_[idx], pi_[idx])
                     dex = dex + (wr * (torch.arange(mx).unsqueeze(0) < nev.unsqueeze(1))).sum(1)
             self.ih_ring[self.pc % R] = ihn_c[c] + self.pend_i
+            if getattr(self, "iind", None) is not None:      # --inh-indep：別々に撃つ抑制の送り手（周ごとにポアソン）
+                Kh, wI = self.iind
+                nev = torch.poisson(torch.full((n_ch,), Kh * self.pI_cyc), generator=self.iind_gen)
+                self.ih_ring[self.pc % R][:n_ch] += nev * wI
             self.pend_e = torch.zeros(self.n_r); self.pend_i = torch.zeros(self.n_r)
             if nr["cond"]:
                 self.Ge = self.Ge * self.de + dex * self.conv_e * self.gs
@@ -468,6 +484,8 @@ class Slice:
             self.lf = torch.where(f, torch.full_like(self.lf, self.pc), self.lf)
             first = torch.where(f & (first < 0), torch.full_like(first, c), first)
             cyc[c] = f
+            if getattr(self, "iind", None) is not None:      # 抑制の体の率（周ごと・約 100周の移動平均）
+                self.pI_cyc = 0.99 * self.pI_cyc + 0.01 * float(f[n_ch:].float().mean())
             if self.rec_io is not None:
                 d_, i_, _ = self.rec_io[-1]; self.rec_io[-1] = (d_, i_, f.numpy().copy())
             if self.inh_local:
