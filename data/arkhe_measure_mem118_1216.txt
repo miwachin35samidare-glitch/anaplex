@@ -1,0 +1,95 @@
+== VOICEVOX ==
+anaplex_voicevox  voicevox/voicevox_engine:cpu-0.25.1
+anaplex_voicevox  RAM 98.08MiB / 31.19GiB  CPU 0.06%
+{"cpu":true,"cuda":false,"dml":false}
+== GPU を使っているプロセス ==
+-1
+RuntimeWatchdogUSec=0
+RebootWatchdogUSec=10min
+== 網の VRAM の内訳 ==
+E-001h rocSHMEM Could not open libnuma. Returning	NUMAWrapper@src/gda/numa_wrapper.cpp:48
+［ノブ］nuc_vinf {'外節': 5.666588440805726, '内節': 6.180058821168147, '網様部': 5.628803545301893, '視床下核': 1.3837854677670378, '境': 1.0265489909888927, '外側手綱核': 0.32091527886203364, '吻内側被蓋核': 0.058040760842317636, 'PPN': 2.814362964615959, 'VTA': 9.808425038009783, '黒質': 9.808425038009783}・sn_inh 2.7636856020258316・vta_inh 1.0・xcx 1.4428762017237706
+
+［組んだ直後］網の配列（たどれた分・重なりは1回）合計 4.21GiB ／ 辺 101,444,128・送り手 3,129,154・受け手 31,169
+  辺ごと：3.21GiB・辺1本あたり 34.0B
+  送り手ごと：0.07GiB
+  受け手ごと：0.00GiB
+  ほか：0.92GiB
+  大きい順 30：
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.w（辺1本 4.0B）
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.stp.state（辺1本 4.0B）
+      0.378GiB  int32    (101444128,)           辺ごと    b.g.stp.last（辺1本 4.0B）
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.stp.fac（辺1本 4.0B）
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.elig（辺1本 4.0B）
+      0.378GiB  int32    (101444128,)           辺ごと    b.g.e_src（辺1本 4.0B）
+      0.378GiB  int32    (101444128,)           辺ごと    b.g.e_recv（辺1本 4.0B）
+      0.189GiB  int16    (101444128,)           辺ごと    b.g.stp.row（辺1本 2.0B）
+      0.189GiB  int16    (101444128,)           辺ごと    b.g.k_start（辺1本 2.0B）
+      0.094GiB  bool     (101444128,)           辺ごと    b.g.stp.deplete（辺1本 1.0B）
+      0.094GiB  bool     (101444128,)           辺ごと    b.g.e_inh（辺1本 1.0B）
+      0.086GiB  int32    (23115086,)            ほか     b._tc_idx
+      0.067GiB  int64    (8996009,)             ほか     b.but.tgt
+      0.067GiB  int64    (8996009,)             ほか     b.but.pid
+      0.035GiB  int64    (3256, 1456)           ほか     b._tc_inh_idx
+      0.034GiB  float32  (8996009,)             ほか     b.but.w
+      0.034GiB  float32  (8996009,)             ほか     b.but.state
+      0.034GiB  int32    (8996009,)             ほか     b.but.last
+      0.034GiB  float32  (8996009,)             ほか     b.but.fac
+      0.029GiB  uint8    (10, 3129154)          送り手ごと  b.g.hist
+      0.023GiB  int64    (3129155,)             ほか     b.g.start
+      0.017GiB  int16    (8996009,)             ほか     b.but.row
+      0.015GiB  int64    (1967066,)             ほか     b.bs.td_send
+      0.012GiB  float32  (3129154,)             送り手ごと  b.g.send_gain
+      0.009GiB  int64    (1217728,)             ほか     b.p95['前頭前野→尾状核'][1]
+      0.009GiB  int64    (1217728,)             ほか     b.p95['前頭前野→尾状核'][0]
+      0.008GiB  bool     (8996009,)             ほか     b.but.pre_prev
+      0.008GiB  bool     (8996009,)             ほか     b.but.pre_now
+      0.008GiB  bool     (8996009,)             ほか     b.but.hippo
+      0.008GiB  bool     (8996009,)             ほか     b.but.deplete
+  PyTorch：使っている 4.23GiB・取り置き 6.37GiB（差 2.14・たどれない使用 0.02：グラフの置き場所・1歩の中の一時の物ほか）
+  山：使っている 7.38GiB・取り置き 7.95GiB
+［守り］VRAM 12GB まで・1歩 0.5秒 で止める・2秒 進まなければ別のプロセスが落とす（GPU の働き：読める）
+  温め 20 歩（暮らし込み 4394.5ms/歩）
+  温め 40 歩（暮らし込み 2360.9ms/歩）
+  温め 60 歩（暮らし込み 1682.6ms/歩）
+
+［温め 60 歩のあと］網の配列（たどれた分・重なりは1回）合計 6.43GiB ／ 辺 101,444,128・送り手 3,129,154・受け手 31,169
+  辺ごと：3.59GiB・辺1本あたり 38.0B
+  送り手ごと：0.10GiB
+  受け手ごと：0.00GiB
+  ほか：2.74GiB
+  大きい順 30：
+      0.445GiB  int64    (59676839,)            ほか     b.g._amp_prev
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.w（辺1本 4.0B）
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.stp.state（辺1本 4.0B）
+      0.378GiB  int32    (101444128,)           辺ごと    b.g.stp.last（辺1本 4.0B）
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.stp.fac（辺1本 4.0B）
+      0.378GiB  float32  (101444128,)           辺ごと    b.g.elig（辺1本 4.0B）
+      0.378GiB  int32    (101444128,)           辺ごと    b.g.e_src（辺1本 4.0B）
+      0.378GiB  int32    (101444128,)           辺ごと    b.g.e_recv（辺1本 4.0B）
+      0.378GiB  float32  (101444128,)           辺ごと    b.g._amp_buf（辺1本 4.0B）
+      0.238GiB  int32    (64016372,)            ほか     b.g._fS['E']
+      0.225GiB  float32  (60362520,)            ほか     b.g._occ.grp.q
+      0.225GiB  float32  (60362520,)            ほか     b.g._occ.grp.prev
+      0.225GiB  int32    (60362520,)            ほか     b.g._occ.grp.idx
+      0.189GiB  int16    (101444128,)           辺ごと    b.g.stp.row（辺1本 2.0B）
+      0.189GiB  int16    (101444128,)           辺ごと    b.g.k_start（辺1本 2.0B）
+      0.112GiB  float16  (60362520,)            ほか     b.g._occ.grp.m
+      0.094GiB  bool     (101444128,)           辺ごと    b.g.stp.deplete（辺1本 1.0B）
+      0.094GiB  bool     (101444128,)           辺ごと    b.g.e_inh（辺1本 1.0B）
+      0.086GiB  int32    (23115086,)            ほか     b._tc_idx
+      0.067GiB  int64    (8996009,)             ほか     b.but.tgt
+      0.067GiB  int64    (8996009,)             ほか     b.but.pid
+      0.067GiB  int64    (8996009,)             ほか     b._glines[0]
+      0.067GiB  int64    (8996009,)             ほか     b._bcm_rows['bu'][0]
+      0.067GiB  int64    (8995409,)             ほか     b.but._tgt_rel[1]
+      0.067GiB  int64    (8995409,)             ほか     b.but._gsrc[1]
+      0.035GiB  int64    (3256, 1456)           ほか     b._tc_inh_idx
+      0.034GiB  float32  (8996009,)             ほか     b.but.w
+      0.034GiB  float32  (8996009,)             ほか     b.but.state
+      0.034GiB  float32  (8996009,)             ほか     b.but.sh
+      0.034GiB  int32    (8996009,)             ほか     b.but.last
+  PyTorch：使っている 6.45GiB・取り置き 10.87GiB（差 4.42・たどれない使用 0.02：グラフの置き場所・1歩の中の一時の物ほか）
+  山：使っている 9.75GiB・取り置き 11.93GiB
+  1歩まるごとのグラフの辺の箱：(64016372,) torch.int32・0.24GiB・いま入っている辺 59,676,839（辺の 58.8%）
+［VRAM］この回の GPU 全体の山は少なくとも 12.32GB（PyTorch の取り置きの山 11.93 ＋ 外の一番小さい値 0.25）・1秒ごとに見た山 12.32GB（始めから 103秒）・網を組む前 0.25GB・全体 15.92GB）⇒ logs/vram_peak.log
