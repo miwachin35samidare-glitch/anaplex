@@ -6,6 +6,7 @@
     素子：12型（時定数 4段 × 興奮／細胞体側の抑え／樹状突起側の抑え）・型ごとに重みを共有（8 → 32 → 1）
     1歩 10.67ms を 10周。届く遅れは 1周。率：興奮 3.3Hz・抑え 4.7Hz・目と耳と他 3.3Hz
   使い方：python3 measure_genten_step.py [温め=300] [記録=300] [--x2]   （--x2：線を全部 2倍＝初めを多めにした網）
+         python3 measure_genten_step.py [温め=300] [記録=300] --tag   （撃った辺に印。足し込みの核で書き、学びの回りは 印 × 信号）
          python3 measure_genten_step.py [温め=20] [記録=100] --parts   （1周の中の部分を 1つずつ測る・足し方と素子の回し方を比べる）
          コンテナ：python3 measure_genten_step.py 5 5 --test（CPU・小さい網・形だけ確かめる）
   休み：1歩ごとに GPU の終わりを待ち、かかった時間の (1/ANAPLEX_DUTY − 1) 倍休む（既定 0.95）。
@@ -20,6 +21,7 @@ import torch
 TEST = "--test" in sys.argv
 X2 = "--x2" in sys.argv
 PARTS = "--parts" in sys.argv
+TAG = "--tag" in sys.argv          # 12-21：撃った辺に印を付ける（足し込みのついでに書く）・回りは 印 × 信号 で重さに
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 WARM = int(args[0]) if args else 300
 NS = int(args[1]) if len(args) > 1 else 300
@@ -53,7 +55,8 @@ o_hip, o_out, o_sig = N_SH, N_SH + N_HIP, N_SH + N_HIP + N_OUT
 o_ear, o_eye = NL, NL + N_EAR
 N = NL + N_EAR + N_EYE                        # 送り手ぜんぶ
 print(f"原点の形の骨組み：一枚 {W_}×{H_}＝{N_SH:,}体（タイル {TS}×{TS} が {TW}×{TH}）・海馬 {N_HIP:,}・出口 {N_OUT:,}・信号 {N_SIG:,}・耳 {N_EAR:,}・目 {N_EYE:,}"
-      f" ／ 相手 平均 {K:,}（目 {K_EYE:,}）{'・線 2倍' if X2 else ''} ／ 近く {LOCAL:.2f}・広がり {SIGMA:g}体・ばらつき {CV:g} ／ {'GPU' if gpu else 'CPU'} ／ 休み {DUTY:g}", flush=True)
+      f" ／ 相手 平均 {K:,}（目 {K_EYE:,}）{'・線 2倍' if X2 else ''} ／ 近く {LOCAL:.2f}・広がり {SIGMA:g}体・ばらつき {CV:g} ／ {'GPU' if gpu else 'CPU'} ／ 休み {DUTY:g}"
+      f" ／ {'速い形（torch.compile）' if os.environ.get('ANAPLEX_GT_FAST', '1') != '0' else 'そのまま'}{' ／ 撃った辺に印' if TAG else ''}", flush=True)
 
 # ---- 型（12型：時定数 4段 × 興奮・細胞体側の抑え・樹状突起側の抑え）----
 kind = g_np.choice(3, size=NL, p=[0.8, 0.1, 0.1])     # 0 興奮・1 細胞体側の抑え・2 樹状突起側の抑え
@@ -246,6 +249,20 @@ def _line_core(fired_, deg_, start_, jj_, wgt_, recv_, n_recv: int):
     c2 = wgt_[e2].float() * valid
     return torch.zeros(n_recv, device=wgt_.device).index_add(0, recv_[e2].long(), c2), tot
 
+def _line_tag_core(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, n_recv: int):
+    """足し込み ＋ 撃った辺の印（印 += 受け手の短い跡。測りのための形で、強める側・弱める側の式は §9-4 で決める）"""
+    lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
+    csum = lens.cumsum(0)
+    tot = csum[-1]
+    valid = jj_ < tot
+    s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=deg_.shape[0] - 1)
+    e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
+    e2 = torch.where(valid, e2, torch.zeros_like(e2))
+    r = recv_[e2].long()
+    c2 = wgt_[e2].float() * valid
+    nt = (tag_[e2].float() + 0.1 * post_[r] * valid).to(tag_.dtype)
+    return torch.zeros(n_recv, device=wgt_.device).index_add(0, r, c2), tot, e2, nt
+
 _elc = torch.compile(_el_core, dynamic=False) if FAST else None
 
 # 学びの回り（§9-4、12-20）：辺ごとの跡は持たず、送り手の跡 × 受け手の跡 × 信号 を その場で計算して重さを動かす。
@@ -269,13 +286,32 @@ def _learn_core(base_, ar_, ends_, recv_, wgt_, pre_, post_, sig_, n_e: int):
     return idx, (wgt_[idx].float() + dw).to(wgt_.dtype)
 
 _lrc = torch.compile(_learn_core, dynamic=False) if FAST else _learn_core
+tag_decay = math.exp(-SPLIT * STEP_MS / 1000.0)            # 印は 1秒ほどで減る（回りで1回りごとに掛ける）
+
+def _learn_tag_core(base_, ar_, wgt_, tag_, sig_, td: float, n_e: int):
+    idx = base_ + ar_
+    valid = idx < n_e
+    idx = torch.where(valid, idx, torch.zeros_like(idx))
+    t = tag_[idx].float()
+    nw = (wgt_[idx].float() + 1e-4 * sig_ * t * valid).to(wgt_.dtype)
+    nt = (t * torch.where(valid, td, 1.0)).to(tag_.dtype)
+    return idx, nw, nt
+
+_ltlc = torch.compile(_learn_tag_core, dynamic=False) if (FAST and TAG) else _learn_tag_core
 
 def learn_chunk():
-    idx, nw = _lrc(l_base, l_ar, ends_t, recv, wgt, pre_tr, tr[:, 5], l_sig, E)
-    wgt.index_put_((idx,), nw)
+    if TAG:
+        idx, nw, nt = _ltlc(l_base, l_ar, wgt, tag, l_sig, tag_decay, E)
+        wgt.index_put_((idx,), nw)
+        tag.index_put_((idx,), nt)
+    else:
+        idx, nw = _lrc(l_base, l_ar, ends_t, recv, wgt, pre_tr, tr[:, 5], l_sig, E)
+        wgt.index_put_((idx,), nw)
     l_base.add_(CS)
     l_base.remainder_(CS * SPLIT)
 _lnc = torch.compile(_line_core, dynamic=False) if FAST else None
+_ltc = torch.compile(_line_tag_core, dynamic=False) if (FAST and TAG) else None
+tag = torch.zeros(E if TAG else 1, dtype=torch.float16, device=dev)
 
 def elements():
     if not FAST:
@@ -285,7 +321,11 @@ def elements():
 def deliver():
     if not FAST:
         return deliver_slow()
-    I_, tot = _lnc(fired, deg_t, start_t, jj, wgt, recv, NL)
+    if TAG:
+        I_, tot, e2, nt = _ltc(fired, deg_t, start_t, jj, wgt, recv, tag, tr[:, 1], NL)
+        tag.index_put_((e2,), nt)
+    else:
+        I_, tot = _lnc(fired, deg_t, start_t, jj, wgt, recv, NL)
     I_nxt.copy_(I_)
     n_fired_e.add_(tot.double())
     n_over.add_((tot > C).long())
