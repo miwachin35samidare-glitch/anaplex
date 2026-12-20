@@ -153,8 +153,9 @@ del in_deg
 p_np = rate * STEP_MS / 1000.0 / CYC
 mean_e = float((p_np * deg).sum())
 sd_e = float(np.sqrt((p_np * (1 - p_np) * deg.astype(float) ** 2).sum()))
-C = int(mean_e + 8 * sd_e) + 4096
-print(f"1周に撃つ辺：見込み {mean_e:,.0f}（1歩 {mean_e * CYC:,.0f}）・箱 {C:,}", flush=True)
+BOX_SIG = float(os.environ.get("ANAPLEX_GT_BOX_SIG", "5"))        # 12-20：8σ ⇒ 5σ（線の値段は箱の大きさで決まる）
+C = int(mean_e + BOX_SIG * sd_e) + 4096
+print(f"1周に撃つ辺：見込み {mean_e:,.0f}（1歩 {mean_e * CYC:,.0f}）・箱 {C:,}（見込み ＋ {BOX_SIG:g}σ）", flush=True)
 
 # ---- 素子（型ごとに共有する 8 → 32 → 1）----
 NT = 12
@@ -182,7 +183,11 @@ feat = torch.zeros(NL, 8, device=dev)
 out_s = torch.zeros(NL, device=dev)
 rate_scale = torch.ones((), device=dev)
 
-def elements():
+FAST = os.environ.get("ANAPLEX_GT_FAST", "1") != "0"      # 12-20 --parts：そのままの足し込みは 29ms／周、torch.compile で 0.73ms／周
+import torch._inductor.config as _ic
+_ic.assert_indirect_indexing = False                       # 版77 と同じ（RX 9070 XT で assert 入りの核が起動できない）
+
+def elements_slow():
     feat[:, :7] = tr
     feat[:, 7] = I_now
     xs = feat[perm]
@@ -195,7 +200,7 @@ def elements():
     out_s[perm] = torch.cat(outs)
     v.mul_(v_decay).add_(out_s)
 
-def deliver():
+def deliver_slow():
     lens = torch.where(fired, deg_t, torch.zeros_like(deg_t))
     csum = lens.cumsum(0)
     tot = csum[-1]
@@ -205,6 +210,55 @@ def deliver():
     e = torch.where(valid, e, torch.zeros_like(e))
     contrib = wgt[e].float() * valid
     I_nxt.index_add_(0, recv[e], contrib)
+    n_fired_e.add_(tot.double())
+    n_over.add_((tot > C).long())
+
+# 速い形：興奮・細胞体側の抑え・樹状突起側の抑え の 3つごとに 4型を詰めて bmm（詰めの無駄を減らす）・線は 1つの核に
+pads = []
+for k in range(3):
+    ts = [k * 4 + t for t in range(4)]
+    Mk = max(1, int(max(np.sum(typ == t) for t in ts)))
+    pk = np.full((4, Mk), NL, dtype=np.int64)
+    for j, t in enumerate(ts):
+        it = np.nonzero(typ == t)[0]
+        pk[j, :len(it)] = it
+    pads.append(torch.tensor(pk, device=dev))
+print("素子の詰め：" + "・".join(f"{['興奮', '細胞体側の抑え', '樹状突起側の抑え'][k]} 4×{pads[k].shape[1]:,}" for k in range(3)), flush=True)
+
+def _el_core(tr_, I_, p0, p1, p2, W1_, B1_, W2_, B2_, v_, vd_):
+    fx = torch.cat([torch.cat([tr_, I_[:, None]], 1), torch.zeros(1, 8, device=tr_.device)], 0)
+    ox = torch.zeros(fx.shape[0], device=tr_.device)
+    for k, pk in enumerate((p0, p1, p2)):
+        xs = fx[pk]
+        h = torch.relu(torch.bmm(xs, W1_[4 * k:4 * k + 4]) + B1_[4 * k:4 * k + 4, None, :])
+        o = (torch.bmm(h, W2_[4 * k:4 * k + 4]) + B2_[4 * k:4 * k + 4, None, :])[..., 0]
+        ox = ox.index_put((pk.reshape(-1),), o.reshape(-1))
+    return v_ * vd_ + ox[:-1]
+
+def _line_core(fired_, deg_, start_, jj_, wgt_, recv_, n_recv: int):
+    lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
+    csum = lens.cumsum(0)
+    tot = csum[-1]
+    valid = jj_ < tot
+    s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=deg_.shape[0] - 1)
+    e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
+    e2 = torch.where(valid, e2, torch.zeros_like(e2))
+    c2 = wgt_[e2].float() * valid
+    return torch.zeros(n_recv, device=wgt_.device).index_add(0, recv_[e2].long(), c2), tot
+
+_elc = torch.compile(_el_core, dynamic=False) if FAST else None
+_lnc = torch.compile(_line_core, dynamic=False) if FAST else None
+
+def elements():
+    if not FAST:
+        return elements_slow()
+    v.copy_(_elc(tr, I_now, pads[0], pads[1], pads[2], W1, B1, W2, B2, v, v_decay))
+
+def deliver():
+    if not FAST:
+        return deliver_slow()
+    I_, tot = _lnc(fired, deg_t, start_t, jj, wgt, recv, NL)
+    I_nxt.copy_(I_)
     n_fired_e.add_(tot.double())
     n_over.add_((tot > C).long())
 
@@ -321,7 +375,7 @@ def run_parts():
         st = torch.cat([torch.zeros(1, dtype=ends.dtype, device=dev), ends[:-1]])
         I_nxt.copy_((cs[ends] - cs[st]).float())
     bench("線 f 足し込み 累積和の差（受け手の順に並べたあと・並べる時間は入れない）", p_seg)
-    bench("線 g 今の形ぜんぶ（a〜c、そのまま）", lambda: (I_nxt.zero_(), deliver()))
+    bench("線 g 今の形ぜんぶ（a〜c、そのまま）", lambda: (I_nxt.zero_(), deliver_slow()))
     def core(fired_, deg_, start_, jj_, wgt_, recv_, I_):
         lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
         csum = lens.cumsum(0)
@@ -337,7 +391,7 @@ def run_parts():
     except Exception as ex:
         print(f"  線 h torch.compile：✗ {type(ex).__name__}", flush=True)
     # 素子
-    bench("素子 a 今の形（型ごとに 12回）", elements)
+    bench("素子 a 今の形（型ごとに 12回）", elements_slow)
     cnt_t = np.bincount(typ, minlength=NT)
     M = int(cnt_t.max())
     pad = np.full((NT, M), NL, dtype=np.int64)
