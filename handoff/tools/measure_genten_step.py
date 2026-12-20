@@ -7,6 +7,8 @@
     1歩 10.67ms を 10周。届く遅れは 1周。率：興奮 3.3Hz・抑え 4.7Hz・目と耳と他 3.3Hz
   使い方：python3 measure_genten_step.py [温め=300] [記録=300] [--x2]   （--x2：線を全部 2倍＝初めを多めにした網）
          python3 measure_genten_step.py [温め=300] [記録=300] --tag   （撃った辺に印。足し込みの核で書き、学びの回りは 印 × 信号）
+         --quick：全部 ＋ 学びの回り だけを測る ／ ANAPLEX_GT_EL_DT＝bf16・fp16（素子の掛け算の型、既定 fp32）
+         箱からあふれた送り手は 捨てずに次の周へ回す（12-21。ANAPLEX_GT_BOX_SIG で箱を縮めて余りを作る）
          python3 measure_genten_step.py [温め=20] [記録=100] --parts   （1周の中の部分を 1つずつ測る・足し方と素子の回し方を比べる）
          コンテナ：python3 measure_genten_step.py 5 5 --test（CPU・小さい網・形だけ確かめる）
   休み：1歩ごとに GPU の終わりを待ち、かかった時間の (1/ANAPLEX_DUTY − 1) 倍休む（既定 0.95）。
@@ -21,6 +23,7 @@ import torch
 TEST = "--test" in sys.argv
 X2 = "--x2" in sys.argv
 PARTS = "--parts" in sys.argv
+QUICK = "--quick" in sys.argv       # 12-21：全部 ＋ 学び だけを測る
 TAG = "--tag" in sys.argv          # 12-21：撃った辺に印を付ける（足し込みのついでに書く）・回りは 印 × 信号 で重さに
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 WARM = int(args[0]) if args else 300
@@ -157,7 +160,7 @@ p_np = rate * STEP_MS / 1000.0 / CYC
 mean_e = float((p_np * deg).sum())
 sd_e = float(np.sqrt((p_np * (1 - p_np) * deg.astype(float) ** 2).sum()))
 BOX_SIG = float(os.environ.get("ANAPLEX_GT_BOX_SIG", "5"))        # 12-20：8σ ⇒ 5σ（線の値段は箱の大きさで決まる）
-C = int(mean_e + BOX_SIG * sd_e) + 4096
+C = int(mean_e + BOX_SIG * sd_e) + int(os.environ.get("ANAPLEX_GT_BOX_PAD", "4096"))
 print(f"1周に撃つ辺：見込み {mean_e:,.0f}（1歩 {mean_e * CYC:,.0f}）・箱 {C:,}（見込み ＋ {BOX_SIG:g}σ）", flush=True)
 
 # ---- 素子（型ごとに共有する 8 → 32 → 1）----
@@ -228,32 +231,40 @@ for k in range(3):
     pads.append(torch.tensor(pk, device=dev))
 print("素子の詰め：" + "・".join(f"{['興奮', '細胞体側の抑え', '樹状突起側の抑え'][k]} 4×{pads[k].shape[1]:,}" for k in range(3)), flush=True)
 
+EL_DT = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(os.environ.get("ANAPLEX_GT_EL_DT", "fp32"), torch.float32)
+W1d, W2d = W1.to(EL_DT), W2.to(EL_DT)
+print(f"素子の掛け算の型：{str(EL_DT).replace('torch.', '')}", flush=True)
+
 def _el_core(tr_, I_, p0, p1, p2, W1_, B1_, W2_, B2_, v_, vd_):
-    fx = torch.cat([torch.cat([tr_, I_[:, None]], 1), torch.zeros(1, 8, device=tr_.device)], 0)
+    fx = torch.cat([torch.cat([tr_, I_[:, None]], 1), torch.zeros(1, 8, device=tr_.device)], 0).to(W1_.dtype)
     ox = torch.zeros(fx.shape[0], device=tr_.device)
     for k, pk in enumerate((p0, p1, p2)):
         xs = fx[pk]
-        h = torch.relu(torch.bmm(xs, W1_[4 * k:4 * k + 4]) + B1_[4 * k:4 * k + 4, None, :])
-        o = (torch.bmm(h, W2_[4 * k:4 * k + 4]) + B2_[4 * k:4 * k + 4, None, :])[..., 0]
+        h = torch.relu(torch.bmm(xs, W1_[4 * k:4 * k + 4]).float() + B1_[4 * k:4 * k + 4, None, :])
+        o = (torch.bmm(h.to(W2_.dtype), W2_[4 * k:4 * k + 4]).float() + B2_[4 * k:4 * k + 4, None, :])[..., 0]
         ox = ox.index_put((pk.reshape(-1),), o.reshape(-1))
     return v_ * vd_ + ox[:-1]
 
 def _line_core(fired_, deg_, start_, jj_, wgt_, recv_, n_recv: int):
     lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
     csum = lens.cumsum(0)
-    tot = csum[-1]
+    fit = csum <= jj_.shape[0]                           # 箱に丸ごと入る送り手だけ（12-21：あふれた送り手は次の周へ）
+    tot = torch.where(fit, csum, torch.zeros_like(csum)).max()
+    carry = (lens > 0) & ~fit
     valid = jj_ < tot
     s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=deg_.shape[0] - 1)
     e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
     e2 = torch.where(valid, e2, torch.zeros_like(e2))
     c2 = wgt_[e2].float() * valid
-    return torch.zeros(n_recv, device=wgt_.device).index_add(0, recv_[e2].long(), c2), tot
+    return torch.zeros(n_recv, device=wgt_.device).index_add(0, recv_[e2].long(), c2), tot, carry
 
 def _line_tag_core(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, n_recv: int):
     """足し込み ＋ 撃った辺の印（印 += 受け手の短い跡。測りのための形で、強める側・弱める側の式は §9-4 で決める）"""
     lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
     csum = lens.cumsum(0)
-    tot = csum[-1]
+    fit = csum <= jj_.shape[0]                           # 箱に丸ごと入る送り手だけ（12-21：あふれた送り手は次の周へ）
+    tot = torch.where(fit, csum, torch.zeros_like(csum)).max()
+    carry = (lens > 0) & ~fit
     valid = jj_ < tot
     s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=deg_.shape[0] - 1)
     e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
@@ -261,7 +272,7 @@ def _line_tag_core(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, n_recv: 
     r = recv_[e2].long()
     c2 = wgt_[e2].float() * valid
     nt = (tag_[e2].float() + 0.1 * post_[r] * valid).to(tag_.dtype)
-    return torch.zeros(n_recv, device=wgt_.device).index_add(0, r, c2), tot, e2, nt
+    return torch.zeros(n_recv, device=wgt_.device).index_add(0, r, c2), tot, e2, nt, carry
 
 _elc = torch.compile(_el_core, dynamic=False) if FAST else None
 
@@ -312,23 +323,29 @@ def learn_chunk():
 _lnc = torch.compile(_line_core, dynamic=False) if FAST else None
 _ltc = torch.compile(_line_tag_core, dynamic=False) if (FAST and TAG) else None
 tag = torch.zeros(E if TAG else 1, dtype=torch.float16, device=dev)
+send = torch.zeros(N, dtype=torch.bool, device=dev)
+carry_s = torch.zeros(N, dtype=torch.bool, device=dev)
+n_carry = torch.zeros((), dtype=torch.long, device=dev)
 
 def elements():
     if not FAST:
         return elements_slow()
-    v.copy_(_elc(tr, I_now, pads[0], pads[1], pads[2], W1, B1, W2, B2, v, v_decay))
+    v.copy_(_elc(tr, I_now, pads[0], pads[1], pads[2], W1d, B1, W2d, B2, v, v_decay))
 
 def deliver():
     if not FAST:
         return deliver_slow()
+    send.copy_(fired | carry_s)
     if TAG:
-        I_, tot, e2, nt = _ltc(fired, deg_t, start_t, jj, wgt, recv, tag, tr[:, 1], NL)
+        I_, tot, e2, nt, cr = _ltc(send, deg_t, start_t, jj, wgt, recv, tag, tr[:, 1], NL)
         tag.index_put_((e2,), nt)
     else:
-        I_, tot = _lnc(fired, deg_t, start_t, jj, wgt, recv, NL)
+        I_, tot, cr = _lnc(send, deg_t, start_t, jj, wgt, recv, NL)
+    carry_s.copy_(cr)
     I_nxt.copy_(I_)
     n_fired_e.add_(tot.double())
-    n_over.add_((tot > C).long())
+    n_over.add_(cr.any().long())
+    n_carry.add_(cr.sum())
 
 def one_step(do_elem, do_line, do_learn=False):
     for _ in range(CYC):
@@ -366,13 +383,13 @@ def build(do_elem, do_line, do_learn=False):
 def measure(label, do_elem, do_line, scale, do_learn=False):
     rate_scale.fill_(scale)
     fn, how = build(do_elem, do_line, do_learn)
-    n_fired_e.zero_(); n_over.zero_()
+    n_fired_e.zero_(); n_over.zero_(); n_carry.zero_(); carry_s.zero_()
     rec = []
     total = WARM + NS
     base_med = None
     for i in range(total):
         if i == WARM:
-            n_fired_e.zero_(); n_over.zero_()
+            n_fired_e.zero_(); n_over.zero_(); n_carry.zero_()
         sync(); t1 = time.perf_counter()
         fn()
         sync(); dt = time.perf_counter() - t1
@@ -392,7 +409,7 @@ def measure(label, do_elem, do_line, scale, do_learn=False):
     r = np.array(rec) if rec else np.array([float("nan")])
     fe = float(n_fired_e) / max(1, len(rec))
     print(f"  {label}（{how}）：1歩 中央 {np.median(r):.2f}ms・平均 {r.mean():.2f}ms・95% {np.percentile(r, 95):.2f}ms ／ 撃った辺 {fe:,.0f}本/歩"
-          + (f" ／ 箱あふれ {int(n_over)}周" if do_line else ""), flush=True)
+          + (f" ／ 箱あふれ {int(n_over)}周（次の周へ回した送り手 {int(n_carry):,}）" if do_line else ""), flush=True)
     return float(np.median(r)), fe
 
 
@@ -506,6 +523,12 @@ _hist = []
 if gpu:
     torch.cuda.reset_peak_memory_stats()
 print("測る（温め {} 歩・記録 {} 歩）".format(WARM, NS), flush=True)
+if QUICK:
+    t_learn, _ = measure(f"全部 ＋ 学びの回り（全部の辺 {E:,}本を {SPLIT}歩で1回り・1歩に {CS:,}本）", True, True, 1.0, True)
+    print(f"まとめ：全部 ＋ 学び {t_learn:.2f}ms（実時間の {t_learn / STEP_MS * 100:.0f}%）・休み 0.95 なら {t_learn / 0.95:.2f}ms（{t_learn / 0.95 / STEP_MS * 100:.0f}%）", flush=True)
+    if gpu:
+        print(f"VRAM：使用の山 {torch.cuda.max_memory_allocated() / 2 ** 30:.2f}GiB", flush=True)
+    sys.exit(0)
 t_all, fe_all = measure("全部（素子 ＋ 線）", True, True, 1.0)
 t_line, fe_line = measure("線だけ", False, True, 1.0)
 t_elem, _ = measure("素子だけ", True, False, 1.0)
