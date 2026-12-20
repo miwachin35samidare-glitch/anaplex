@@ -6,6 +6,7 @@
     素子：12型（時定数 4段 × 興奮／細胞体側の抑え／樹状突起側の抑え）・型ごとに重みを共有（8 → 32 → 1）
     1歩 10.67ms を 10周。届く遅れは 1周。率：興奮 3.3Hz・抑え 4.7Hz・目と耳と他 3.3Hz
   使い方：python3 measure_genten_step.py [温め=300] [記録=300] [--x2]   （--x2：線を全部 2倍＝初めを多めにした網）
+         python3 measure_genten_step.py [温め=20] [記録=100] --parts   （1周の中の部分を 1つずつ測る・足し方と素子の回し方を比べる）
          コンテナ：python3 measure_genten_step.py 5 5 --test（CPU・小さい網・形だけ確かめる）
   休み：1歩ごとに GPU の終わりを待ち、かかった時間の (1/ANAPLEX_DUTY − 1) 倍休む（既定 0.95）。
   止め：直近 9歩の中央値が はじめ（10〜60歩目）の 2倍を越えたら その測りを止める（ANAPLEX_BRAKE=0 で外す）
@@ -18,6 +19,7 @@ import torch
 
 TEST = "--test" in sys.argv
 X2 = "--x2" in sys.argv
+PARTS = "--parts" in sys.argv
 args = [a for a in sys.argv[1:] if not a.startswith("--")]
 WARM = int(args[0]) if args else 300
 NS = int(args[1]) if len(args) > 1 else 300
@@ -267,6 +269,113 @@ def measure(label, do_elem, do_line, scale):
     print(f"  {label}（{how}）：1歩 中央 {np.median(r):.2f}ms・平均 {r.mean():.2f}ms・95% {np.percentile(r, 95):.2f}ms ／ 撃った辺 {fe:,.0f}本/歩"
           + (f" ／ 箱あふれ {int(n_over)}周" if do_line else ""), flush=True)
     return float(np.median(r)), fe
+
+
+# ---- 部分を 1つずつ（--parts）：12-20 の測りで 線 33.8ms／100万本（版115 の 1.25 の 27倍）・素子 6.5ms（見込み 1.73）だったため ----
+def bench(label, fn, reps=None, warm=None, per_step=True):
+    reps = NS if reps is None else reps
+    warm = WARM if warm is None else warm
+    rec = []
+    for i in range(warm + reps):
+        fired.copy_(torch.rand(N, device=dev) < p_cyc)
+        sync(); t1 = time.perf_counter()
+        fn()
+        sync(); dt = time.perf_counter() - t1
+        if i >= warm:
+            rec.append(dt * 1000)
+        if DUTY < 1:
+            time.sleep(dt * (1 / DUTY - 1))
+    r = np.array(rec)
+    print(f"  {label}：1周 中央 {np.median(r):.3f}ms" + (f"（1歩 10周で {np.median(r) * CYC:.2f}ms）" if per_step else ""), flush=True)
+    return float(np.median(r))
+
+def run_parts():
+    import torch._inductor.config as _ic
+    _ic.assert_indirect_indexing = False       # 版77 と同じ（RX 9070 XT で assert 入りの核が起動できない）
+    print(f"部分を測る（温め {WARM}・記録 {NS} 回。1周ぶん）", flush=True)
+    box = {}
+    def p_index():
+        lens = torch.where(fired, deg_t, torch.zeros_like(deg_t))
+        csum = lens.cumsum(0)
+        valid = jj < csum[-1]
+        s_ = torch.searchsorted(csum, jj, right=True).clamp_(max=N - 1)
+        e_ = start_t[s_] + (jj - (csum[s_] - lens[s_]))
+        box["e"] = torch.where(valid, e_, torch.zeros_like(e_)); box["valid"] = valid
+    bench("線 a 番号づけ（cumsum・searchsorted）", p_index)
+    p_index()
+    e_, valid = box["e"], box["valid"]
+    def p_gather():
+        box["c"] = wgt[e_].float() * valid; box["r32"] = recv[e_]
+    bench("線 b 重さと受け手を引く", p_gather)
+    p_gather()
+    c_, r32 = box["c"], box["r32"]
+    r64 = r32.long()
+    bench("線 c 足し込み index_add（番号 int32）", lambda: I_nxt.zero_().index_add_(0, r32, c_))
+    bench("線 d 足し込み index_add（番号 int64）", lambda: I_nxt.zero_().index_add_(0, r64, c_))
+    bench("線 e 足し込み scatter_add（番号 int64）", lambda: I_nxt.zero_().scatter_add_(0, r64, c_))
+    order = torch.argsort(r64)
+    rs, cs_ = r64[order], c_[order]
+    ends = torch.searchsorted(rs, torch.arange(1, NL + 1, device=dev))
+    def p_seg():
+        cs = torch.cat([torch.zeros(1, dtype=torch.float64, device=dev), cs_.double().cumsum(0)])
+        st = torch.cat([torch.zeros(1, dtype=ends.dtype, device=dev), ends[:-1]])
+        I_nxt.copy_((cs[ends] - cs[st]).float())
+    bench("線 f 足し込み 累積和の差（受け手の順に並べたあと・並べる時間は入れない）", p_seg)
+    bench("線 g 今の形ぜんぶ（a〜c、そのまま）", lambda: (I_nxt.zero_(), deliver()))
+    def core(fired_, deg_, start_, jj_, wgt_, recv_, I_):
+        lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
+        csum = lens.cumsum(0)
+        valid = jj_ < csum[-1]
+        s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=N - 1)
+        e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
+        e2 = torch.where(valid, e2, torch.zeros_like(e2))
+        c2 = wgt_[e2].float() * valid
+        return torch.zeros_like(I_).index_add(0, recv_[e2].long(), c2)
+    try:
+        cc = torch.compile(core, dynamic=False)
+        bench("線 h 今の形ぜんぶを torch.compile（1つの核へ）", lambda: I_nxt.copy_(cc(fired, deg_t, start_t, jj, wgt, recv, I_nxt)))
+    except Exception as ex:
+        print(f"  線 h torch.compile：✗ {type(ex).__name__}", flush=True)
+    # 素子
+    bench("素子 a 今の形（型ごとに 12回）", elements)
+    cnt_t = np.bincount(typ, minlength=NT)
+    M = int(cnt_t.max())
+    pad = np.full((NT, M), NL, dtype=np.int64)
+    for t in range(NT):
+        idx_t = np.nonzero(typ == t)[0]
+        pad[t, :len(idx_t)] = idx_t
+    pad_t = torch.tensor(pad, device=dev)
+    feat_x = torch.zeros(NL + 1, 8, device=dev)
+    out_x = torch.zeros(NL + 1, device=dev)
+    def el_bmm():
+        feat_x[:NL, :7] = tr
+        feat_x[:NL, 7] = I_now
+        xs = feat_x[pad_t]                                   # [12, M, 8]
+        h = torch.relu(torch.bmm(xs, W1) + B1[:, None, :])
+        o = (torch.bmm(h, W2) + B2[:, None, :])[..., 0]
+        out_x[pad_t.reshape(-1)] = o.reshape(-1)
+        v.mul_(v_decay).add_(out_x[:NL])
+    bench(f"素子 b 型ごとに詰めて 1回の bmm（詰め {NT}×{M:,}）", el_bmm)
+    try:
+        def el_core(tr_, I_, pad_, W1_, B1_, W2_, B2_, v_, vd_):
+            fx = torch.cat([torch.cat([tr_, I_[:, None]], 1), torch.zeros(1, 8, device=tr_.device)], 0)
+            xs = fx[pad_]
+            h = torch.relu(torch.bmm(xs, W1_) + B1_[:, None, :])
+            o = (torch.bmm(h, W2_) + B2_[:, None, :])[..., 0]
+            ox = torch.zeros(fx.shape[0], device=tr_.device).index_put((pad_.reshape(-1),), o.reshape(-1))
+            return v_ * vd_ + ox[:-1]
+        ec = torch.compile(el_core, dynamic=False)
+        bench("素子 c 詰めた bmm を torch.compile", lambda: v.copy_(ec(tr, I_now, pad_t, W1, B1, W2, B2, v, v_decay)))
+    except Exception as ex:
+        print(f"  素子 c torch.compile：✗ {type(ex).__name__}", flush=True)
+    if gpu:
+        print(f"VRAM：取り置きの山 {torch.cuda.max_memory_reserved() / 2 ** 30:.2f}GiB・使用の山 {torch.cuda.max_memory_allocated() / 2 ** 30:.2f}GiB", flush=True)
+
+if PARTS:
+    if not args:
+        WARM, NS = 20, 100
+    run_parts()
+    sys.exit(0)
 
 _hist = []
 if gpu:
