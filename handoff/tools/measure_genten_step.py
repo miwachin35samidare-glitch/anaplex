@@ -10,7 +10,7 @@
          コンテナ：python3 measure_genten_step.py 5 5 --test（CPU・小さい網・形だけ確かめる）
   休み：1歩ごとに GPU の終わりを待ち、かかった時間の (1/ANAPLEX_DUTY − 1) 倍休む（既定 0.95）。
   止め：直近 9歩の中央値が はじめ（10〜60歩目）の 2倍を越えたら その測りを止める（ANAPLEX_BRAKE=0 で外す）
-  ノブ：ANAPLEX_GT_LOCAL（近くの線の割合 0.5）・ANAPLEX_GT_SIGMA（近くの広がり 24体）・ANAPLEX_GT_CV（相手の数のばらつき 0.5）
+  ノブ：ANAPLEX_GT_LEARN_SPLIT（学びの回りで 全部の辺を何歩で1回りするか 20）・ANAPLEX_GT_LOCAL（近くの線の割合 0.5）・ANAPLEX_GT_SIGMA（近くの広がり 24体）・ANAPLEX_GT_CV（相手の数のばらつき 0.5）
   出すもの：測り方ごとの 1歩の中央・平均、撃った辺の数、辺 100万本あたり、VRAM。網のファイルは読まず・書かない
 """
 import os, sys, time, math
@@ -247,6 +247,34 @@ def _line_core(fired_, deg_, start_, jj_, wgt_, recv_, n_recv: int):
     return torch.zeros(n_recv, device=wgt_.device).index_add(0, recv_[e2].long(), c2), tot
 
 _elc = torch.compile(_el_core, dynamic=False) if FAST else None
+
+# 学びの回り（§9-4、12-20）：辺ごとの跡は持たず、送り手の跡 × 受け手の跡 × 信号 を その場で計算して重さを動かす。
+#   全部の辺を SPLIT 歩に分けて 1回り（1歩に 1切れ）。測りは いつも信号 1（一番重い場合）
+SPLIT = int(os.environ.get("ANAPLEX_GT_LEARN_SPLIT", "20"))
+CS = (E + SPLIT - 1) // SPLIT
+pre_tr = torch.zeros(N, device=dev)                       # 送り手の跡（1秒。目と耳も）
+pre_decay = math.exp(-(STEP_MS / CYC) / 1000.0)
+l_base = torch.zeros((), dtype=torch.long, device=dev)
+l_ar = torch.arange(CS, device=dev)
+l_sig = torch.ones((), device=dev)
+ends_t = start_t[1:].contiguous()
+
+def _learn_core(base_, ar_, ends_, recv_, wgt_, pre_, post_, sig_, n_e: int):
+    idx = base_ + ar_
+    valid = idx < n_e
+    idx = torch.where(valid, idx, torch.zeros_like(idx))
+    snd = torch.searchsorted(ends_, idx, right=True)
+    r = recv_[idx].long()
+    dw = 1e-4 * sig_ * pre_[snd] * post_[r] * valid
+    return idx, (wgt_[idx].float() + dw).to(wgt_.dtype)
+
+_lrc = torch.compile(_learn_core, dynamic=False) if FAST else _learn_core
+
+def learn_chunk():
+    idx, nw = _lrc(l_base, l_ar, ends_t, recv, wgt, pre_tr, tr[:, 5], l_sig, E)
+    wgt.index_put_((idx,), nw)
+    l_base.add_(CS)
+    l_base.remainder_(CS * SPLIT)
 _lnc = torch.compile(_line_core, dynamic=False) if FAST else None
 
 def elements():
@@ -262,39 +290,42 @@ def deliver():
     n_fired_e.add_(tot.double())
     n_over.add_((tot > C).long())
 
-def one_step(do_elem, do_line):
+def one_step(do_elem, do_line, do_learn=False):
     for _ in range(CYC):
         fired.copy_(torch.rand(N, device=dev) < p_cyc * rate_scale)
         tr.mul_(tr_decay).add_(fired[:NL].float()[:, None])
+        pre_tr.mul_(pre_decay).add_(fired.float())
         if do_elem:
             elements()
         if do_line:
             I_nxt.zero_()
             deliver()
             I_now.copy_(I_nxt)
+    if do_learn:
+        learn_chunk()
 
-def build(do_elem, do_line):
+def build(do_elem, do_line, do_learn=False):
     if not gpu:
-        return lambda: one_step(do_elem, do_line), "そのまま"
+        return lambda: one_step(do_elem, do_line, do_learn), "そのまま"
     try:
         s_ = torch.cuda.Stream()
         s_.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(s_):
             for _ in range(3):
-                one_step(do_elem, do_line)
+                one_step(do_elem, do_line, do_learn)
         torch.cuda.current_stream().wait_stream(s_)
         gr = torch.cuda.CUDAGraph()
         with torch.cuda.graph(gr):
-            one_step(do_elem, do_line)
+            one_step(do_elem, do_line, do_learn)
         return gr.replay, "グラフ"
     except Exception as ex:
         print(f"  ⚠️ グラフに撮れない（{type(ex).__name__}）⇒ そのまま回す", flush=True)
         sync()
-        return lambda: one_step(do_elem, do_line), "そのまま"
+        return lambda: one_step(do_elem, do_line, do_learn), "そのまま"
 
-def measure(label, do_elem, do_line, scale):
+def measure(label, do_elem, do_line, scale, do_learn=False):
     rate_scale.fill_(scale)
-    fn, how = build(do_elem, do_line)
+    fn, how = build(do_elem, do_line, do_learn)
     n_fired_e.zero_(); n_over.zero_()
     rec = []
     total = WARM + NS
@@ -439,10 +470,13 @@ t_all, fe_all = measure("全部（素子 ＋ 線）", True, True, 1.0)
 t_line, fe_line = measure("線だけ", False, True, 1.0)
 t_elem, _ = measure("素子だけ", True, False, 1.0)
 t_none, _ = measure("どちらも無し（くじと跡だけ）", False, False, 1.0)
+t_learn, _ = measure(f"全部 ＋ 学びの回り（全部の辺 {E:,}本を {SPLIT}歩で1回り・1歩に {CS:,}本）", True, True, 1.0, True)
 print("まとめ：", flush=True)
 print(f"  全部 {t_all:.2f}ms（実時間の 1歩 {STEP_MS}ms の {t_all / STEP_MS * 100:.0f}%）", flush=True)
 print(f"  どちらも無し {t_none:.2f}ms（くじ・跡・呼び出しの固定の時間に近い）", flush=True)
 print(f"  素子の分 {t_elem - t_none:.2f}ms", flush=True)
+print(f"  学びの回りの分 {t_learn - t_all:.2f}ms（1歩に {CS:,}本 ⇒ 100万本あたり {(t_learn - t_all) / (CS / 1e6):.3f}ms ／ 全部の辺を {SPLIT}歩＝{SPLIT * STEP_MS / 1000:.2f}秒で1回り）"
+      f" ／ 全部 ＋ 学び {t_learn:.2f}ms（実時間の {t_learn / STEP_MS * 100:.0f}%）", flush=True)
 if fe_line > 0:
     print(f"  線の分 {t_line - t_none:.2f}ms ／ 撃った辺 100万本あたり {(t_line - t_none) / (fe_line / 1e6):.2f}ms"
           f"（線は 1周ごとに箱 {C:,} 本ぶん回すので、撃った数より箱の大きさで決まる）", flush=True)
