@@ -29,6 +29,7 @@ ap.add_argument("--out", default="genten_elem_v5.npz")
 ap.add_argument("--self-frac", type=float, default=0.1)
 ap.add_argument("--lo", type=float, default=0.25)        # 録る強さの幅
 ap.add_argument("--hi", type=float, default=4.0)
+ap.add_argument("--dwell", default="300,3000")        # 強さの切り替えの とどまる長さ（ms、対数で一様）
 A = ap.parse_args()
 torch.set_num_threads(max(1, torch.get_num_threads()))
 DT = 10.67 / 10                      # 1周 ms
@@ -60,7 +61,8 @@ def make_inputs(n, T, seed, lo, hi, jumps=False):
     base = torch.tensor([0.24, 0.08, 0.08])          # 1ms あたりの数（興奮・細胞体側・樹状突起側）
     z = torch.zeros(n, 3)
     out = torch.empty(T, n, 3)
-    dwell = torch.exp(torch.empty(n).uniform_(math.log(300.0), math.log(3000.0), generator=g))
+    d_lo, d_hi = (float(x) for x in A.dwell.split(","))
+    dwell = torch.exp(torch.empty(n).uniform_(math.log(d_lo), math.log(d_hi), generator=g))
     p_sw = DT / dwell
     hi_lo = torch.rand(n, generator=g) < 0.5
     for t in range(T):
