@@ -29,9 +29,11 @@ ap.add_argument("--out", default="genten_elem_v5.npz")
 ap.add_argument("--self-frac", type=float, default=0.1)
 ap.add_argument("--lo", type=float, default=0.25)        # 録る強さの幅
 ap.add_argument("--hi", type=float, default=4.0)
-ap.add_argument("--dwell", default="300,3000")
+ap.add_argument("--dwell", default="300,3000")       # 強さの切り替えの とどまる長さ（ms、対数で一様）
 ap.add_argument("--check", default="")              # 焼いた npz を読んで 確かめだけ（焼かない）
-ap.add_argument("--seed", type=int, default=0)        # 確かめのくじをずらす（12-22：ずれが測りの揺れか見る）        # 強さの切り替えの とどまる長さ（ms、対数で一様）
+ap.add_argument("--seed", type=int, default=0)       # 確かめのくじをずらす（12-22：ずれが測りの揺れか見る）
+ap.add_argument("--slow-mult", type=int, default=1)    # 2秒の型だけ 体を何倍にするか（12-22：撃つ数が少なく 学ぶ材料が足りない）
+ap.add_argument("--reps", type=int, default=10)      # 立ち上がり・落ち方を 上げ下げ何回の平均で測るか
 A = ap.parse_args()
 torch.set_num_threads(max(1, torch.get_num_threads()))
 DT = 10.67 / 10                      # 1周 ms
@@ -83,8 +85,10 @@ class Cells:
     def __init__(self, n, seed, self_frac):
         g = torch.Generator().manual_seed(seed + 7)
         self.n = n
-        N = n * NT
-        self.typ = torch.arange(NT).repeat_interleave(n)
+        cnt = torch.tensor([n * (A.slow_mult if P[t]["tq"] >= 2000 and not P[t]["self"] else 1) for t in range(NT)])
+        N = int(cnt.sum())
+        self.N = N
+        self.typ = torch.arange(NT).repeat_interleave(cnt)
         f = lambda key: torch.tensor([P[t][key] for t in self.typ.tolist()], dtype=torch.float32)
         self.tm, self.tth, self.slope, self.dth = f("tm"), f("tth"), f("slope"), f("dth")
         self.tq, self.gam = f("tq"), f("gam")
@@ -99,7 +103,7 @@ class Cells:
         self.reset()
 
     def reset(self):
-        N = self.n * NT
+        N = self.N
         z = lambda: torch.zeros(N)
         self.v, self.th, self.ref = z(), torch.ones(N), torch.zeros(N)
         self.ie, self.is_, self.id_ = z(), z(), z()
@@ -137,13 +141,13 @@ class Cells:
 
 def record(n, T, seed, lo, hi):
     c = Cells(n, seed, A.self_frac)
-    inp, _ = make_inputs(n * NT, T, seed, lo, hi, jumps=True)
+    inp, _ = make_inputs(c.N, T, seed, lo, hi, jumps=True)
     g = torch.Generator().manual_seed(seed + 99)
-    X = torch.empty(T, n * NT, 8); Y = torch.empty(T, n * NT)
+    X = torch.empty(T, c.N, 8); Y = torch.empty(T, c.N)
     for t in range(T):
         p = c.teacher_p(inp[t])
         X[t] = c.feats()
-        s = torch.rand(n * NT, generator=g) < p
+        s = torch.rand(c.N, generator=g) < p
         Y[t] = s.float()
         c.after(s)
     return X, Y, c
@@ -186,7 +190,7 @@ def run(c, inp, nets=None, mus=None, sds=None, seed=5):
     """手本（nets=None）か焼いた素子で回す ⇒ 撃った [T,N]"""
     c.reset()
     g = torch.Generator().manual_seed(seed)
-    T = inp.shape[0]; N = c.n * NT
+    T = inp.shape[0]; N = c.N
     S = torch.zeros(T, N, dtype=torch.bool)
     for t in range(T):
         if nets is None:
@@ -239,7 +243,7 @@ def _down_tau(S, m, t0):
     return float(hit[0, 0]) * DT if len(hit) else float("nan")
 
 t0 = time.time()
-print(f"genten の素子を焼く：型 {NT}（時定数 {'・'.join(f'{x:g}' for x in TAUS)}ms × {'・'.join(KIND)} ＋ 一人で撃つ型 3）・型ごと {A.cells}体 × {A.T:,}周（{A.T * DT / 1000:.0f}秒）", flush=True)
+print(f"genten の素子を焼く：2秒の型は体 {A.slow_mult}倍・立ち上がりと落ち方は 上げ下げ {A.reps}回の平均 ／ 型 {NT}（時定数 {'・'.join(f'{x:g}' for x in TAUS)}ms × {'・'.join(KIND)} ＋ 一人で撃つ型 3）・型ごと {A.cells}体 × {A.T:,}周（{A.T * DT / 1000:.0f}秒）", flush=True)
 if A.check:
     d = np.load(A.check)
     nets = []
@@ -261,25 +265,43 @@ else:
 
 # 確かめ：焼くのに使っていない くじ・強さ 0.15〜6倍
 Tv = min(A.T, 20000)
-inp_v, _ = make_inputs(A.cells * NT, Tv, 11 + 100 * A.seed, A.lo * 0.6, A.hi * 1.5)
+inp_v, _ = make_inputs(cells.N, Tv, 11 + 100 * A.seed, A.lo * 0.6, A.hi * 1.5)
 S_t = run(cells, inp_v, seed=21 + 100 * A.seed)
 S_b = run(cells, inp_v, nets, MU, SD, seed=21 + 100 * A.seed)
 # 立ち上がり：入力の強さを 0.5倍 → 2倍 に上げる
-Ts = 6000; ts0 = 3000
+# 立ち上がり・落ち方（12-22）：入力を 低い ⇄ 高い に 3秒ずつ、reps 回くり返し、切り替えのたびに揃えて 平均した率から 63% までの ms を測る
 lo_s, hi_s = max(A.lo, 0.1), min(A.hi, 2.0)
-step = torch.ones(Ts, 1, 1) * lo_s; step[ts0:] = hi_s
-inp_s = torch.poisson((torch.tensor([0.24, 0.08, 0.08]) * DT)[None, None, :].expand(Ts, A.cells * NT, 3) * step,
+HALF = int(round(3000 / DT))
+Tr = 2 * HALF * A.reps + HALF
+lev = torch.full((Tr, 1, 1), lo_s)
+for r_ in range(A.reps):
+    lev[HALF + 2 * HALF * r_: 2 * HALF + 2 * HALF * r_] = hi_s
+inp_r = torch.poisson((torch.tensor([0.24, 0.08, 0.08]) * DT)[None, None, :].expand(Tr, cells.N, 3) * lev,
                       generator=torch.Generator().manual_seed(31 + 100 * A.seed))
-St_s = run(cells, inp_s, seed=41 + 100 * A.seed)
-Sb_s = run(cells, inp_s, nets, MU, SD, seed=41 + 100 * A.seed)
-# 持っておく長さ：入力を下げた t0 からの 落ち方（63% までの ms）
-down = torch.ones(Ts, 1, 1) * hi_s; down[ts0:] = lo_s
-inp_d = torch.poisson((torch.tensor([0.24, 0.08, 0.08]) * DT)[None, None, :].expand(Ts, A.cells * NT, 3) * down,
-                      generator=torch.Generator().manual_seed(33 + 100 * A.seed))
-St_d = run(cells, inp_d, seed=43 + 100 * A.seed)
-Sb_d = run(cells, inp_d, nets, MU, SD, seed=43 + 100 * A.seed)
+St_r = run(cells, inp_r, seed=41 + 100 * A.seed)
+Sb_r = run(cells, inp_r, nets, MU, SD, seed=41 + 100 * A.seed)
+del inp_r
+
+def rep_tau(S, m, up=True):
+    """切り替えの前後を reps 回ぶん揃えて平均 ⇒ 63% までの ms（up：立ち上がり、else 落ち方）"""
+    r = S[:, m].float().mean(1)
+    segs = []
+    for r_ in range(A.reps):
+        t0_ = HALF + 2 * HALF * r_ + (0 if up else HALF)
+        segs.append(r[t0_ - HALF // 2: t0_ + HALF])
+    a_ = torch.stack(segs).mean(0)
+    k = max(1, int(round(5.0 / DT)))
+    a_ = torch.nn.functional.avg_pool1d(a_[None, None], k, 1, padding=k // 2)[0, 0][: len(segs[0])]
+    pre, post = a_[HALF // 4: HALF // 2].mean(), a_[-HALF // 4:].mean()
+    d_ = post - pre
+    if abs(float(d_)) <= 1e-7:
+        return float("nan")
+    tail = a_[HALF // 2:]
+    hit = torch.nonzero((tail - pre) / d_ >= 0.63)
+    return float(hit[0, 0]) * DT if len(hit) else float("nan")
+
 # 一人で撃つ体：入力なし
-inp0 = torch.zeros(4000, A.cells * NT, 3)
+inp0 = torch.zeros(4000, cells.N, 3)
 St_0 = run(cells, inp0, seed=51)
 Sb_0 = run(cells, inp0, nets, MU, SD, seed=51)
 
@@ -288,8 +310,8 @@ print("  型                        当たり   率Hz（中央）     間隔の�
 for k in range(NT):
     m = (cells.typ == k)
     a, b = stats(S_t, m), stats(S_b, m)
-    sa, sb = step_tau(St_s, m, ts0), step_tau(Sb_s, m, ts0)
-    da, db = _down_tau(St_d, m, ts0), _down_tau(Sb_d, m, ts0)
+    sa, sb = rep_tau(St_r, m, True), rep_tau(Sb_r, m, True)
+    da, db = rep_tau(St_r, m, False), rep_tau(Sb_r, m, False)
     ms = m & cells.selfm
     if ms.any():
         za, zb = stats(St_0, ms), stats(Sb_0, ms)
