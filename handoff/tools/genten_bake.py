@@ -29,7 +29,9 @@ ap.add_argument("--out", default="genten_elem_v5.npz")
 ap.add_argument("--self-frac", type=float, default=0.1)
 ap.add_argument("--lo", type=float, default=0.25)        # 録る強さの幅
 ap.add_argument("--hi", type=float, default=4.0)
-ap.add_argument("--dwell", default="300,3000")        # 強さの切り替えの とどまる長さ（ms、対数で一様）
+ap.add_argument("--dwell", default="300,3000")
+ap.add_argument("--check", default="")              # 焼いた npz を読んで 確かめだけ（焼かない）
+ap.add_argument("--seed", type=int, default=0)        # 確かめのくじをずらす（12-22：ずれが測りの揺れか見る）        # 強さの切り替えの とどまる長さ（ms、対数で一様）
 A = ap.parse_args()
 torch.set_num_threads(max(1, torch.get_num_threads()))
 DT = 10.67 / 10                      # 1周 ms
@@ -238,31 +240,44 @@ def _down_tau(S, m, t0):
 
 t0 = time.time()
 print(f"genten の素子を焼く：型 {NT}（時定数 {'・'.join(f'{x:g}' for x in TAUS)}ms × {'・'.join(KIND)} ＋ 一人で撃つ型 3）・型ごと {A.cells}体 × {A.T:,}周（{A.T * DT / 1000:.0f}秒）", flush=True)
-X, Y, cells = record(A.cells, A.T, 0, A.lo, A.hi)
-print(f"録った：{time.time() - t0:.0f}秒・撃った割合 {Y.mean().item() * 100:.3f}%／周", flush=True)
-nets, MU, SD, rep = bake(X, Y, cells)
-del X, Y
-print(f"焼いた：{time.time() - t0:.0f}秒", flush=True)
+if A.check:
+    d = np.load(A.check)
+    nets = []
+    for k in range(NT):
+        e = Elem()
+        e.l1.weight.data = torch.tensor(d["W1"][k]).T.contiguous(); e.l1.bias.data = torch.tensor(d["B1"][k])
+        e.l2.weight.data = torch.tensor(d["W2"][k]).T.contiguous(); e.l2.bias.data = torch.tensor(d["B2"][k])
+        nets.append(e)
+    MU, SD = torch.tensor(d["mu"]), torch.tensor(d["sd"])
+    cells = Cells(A.cells, 0, A.self_frac)
+    rep = [float("nan")] * NT
+    print(f"確かめだけ：{A.check}・くじ {A.seed}・型ごと {A.cells}体", flush=True)
+else:
+    X, Y, cells = record(A.cells, A.T, 0, A.lo, A.hi)
+    print(f"録った：{time.time() - t0:.0f}秒・撃った割合 {Y.mean().item() * 100:.3f}%／周", flush=True)
+    nets, MU, SD, rep = bake(X, Y, cells)
+    del X, Y
+    print(f"焼いた：{time.time() - t0:.0f}秒", flush=True)
 
 # 確かめ：焼くのに使っていない くじ・強さ 0.15〜6倍
 Tv = min(A.T, 20000)
-inp_v, _ = make_inputs(A.cells * NT, Tv, 11, A.lo * 0.6, A.hi * 1.5)
-S_t = run(cells, inp_v, seed=21)
-S_b = run(cells, inp_v, nets, MU, SD, seed=21)
+inp_v, _ = make_inputs(A.cells * NT, Tv, 11 + 100 * A.seed, A.lo * 0.6, A.hi * 1.5)
+S_t = run(cells, inp_v, seed=21 + 100 * A.seed)
+S_b = run(cells, inp_v, nets, MU, SD, seed=21 + 100 * A.seed)
 # 立ち上がり：入力の強さを 0.5倍 → 2倍 に上げる
 Ts = 6000; ts0 = 3000
 lo_s, hi_s = max(A.lo, 0.1), min(A.hi, 2.0)
 step = torch.ones(Ts, 1, 1) * lo_s; step[ts0:] = hi_s
 inp_s = torch.poisson((torch.tensor([0.24, 0.08, 0.08]) * DT)[None, None, :].expand(Ts, A.cells * NT, 3) * step,
-                      generator=torch.Generator().manual_seed(31))
-St_s = run(cells, inp_s, seed=41)
-Sb_s = run(cells, inp_s, nets, MU, SD, seed=41)
+                      generator=torch.Generator().manual_seed(31 + 100 * A.seed))
+St_s = run(cells, inp_s, seed=41 + 100 * A.seed)
+Sb_s = run(cells, inp_s, nets, MU, SD, seed=41 + 100 * A.seed)
 # 持っておく長さ：入力を下げた t0 からの 落ち方（63% までの ms）
 down = torch.ones(Ts, 1, 1) * hi_s; down[ts0:] = lo_s
 inp_d = torch.poisson((torch.tensor([0.24, 0.08, 0.08]) * DT)[None, None, :].expand(Ts, A.cells * NT, 3) * down,
-                      generator=torch.Generator().manual_seed(33))
-St_d = run(cells, inp_d, seed=43)
-Sb_d = run(cells, inp_d, nets, MU, SD, seed=43)
+                      generator=torch.Generator().manual_seed(33 + 100 * A.seed))
+St_d = run(cells, inp_d, seed=43 + 100 * A.seed)
+Sb_d = run(cells, inp_d, nets, MU, SD, seed=43 + 100 * A.seed)
 # 一人で撃つ体：入力なし
 inp0 = torch.zeros(4000, A.cells * NT, 3)
 St_0 = run(cells, inp0, seed=51)
@@ -284,6 +299,8 @@ for k in range(NT):
     nm = f"{KIND[P[k]['kind']]} {'一人で撃つ' if P[k]['self'] else str(int(P[k]['tq'])) + 'ms'}"
     print(f"  {nm:<20s} {rep[k]:5.1f}%   {a[0]:5.2f} ／ {b[0]:5.2f}   {a[1]:.2f} ／ {b[1]:.2f}   {a[2]:4.1f} ／ {b[2]:4.1f}   {sa:6.1f} ／ {sb:6.1f}   {da:6.1f} ／ {db:6.1f}   {selfs}", flush=True)
 
+if A.check:
+    sys.exit(0)
 W1 = torch.stack([n.l1.weight.detach().T for n in nets]).numpy()          # [12, 8, 32]
 B1 = torch.stack([n.l1.bias.detach() for n in nets]).numpy()
 W2 = torch.stack([n.l2.weight.detach().T for n in nets]).numpy()          # [12, 32, 1]
