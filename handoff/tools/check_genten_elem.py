@@ -8,6 +8,7 @@ import sys, os
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 npz = sys.argv[1]
+_ARGV = list(sys.argv)
 opt = lambda k, d: type(d)(sys.argv[sys.argv.index(k) + 1]) if k in sys.argv else d
 CELLS, TT, SEED = opt("--cells", 64), opt("--T", 20000), opt("--seed", 1)
 import numpy as np, torch
@@ -30,13 +31,13 @@ c = B["Cells"](CELLS, 0, 0.1)
 DT = B["DT"]
 
 
-def elem_run(inp, seed):
-    el = GE.Elements(npz, c.typ.numpy(), "cpu", offset=c.offset.numpy(), compile=False)
+def elem_run(inp, seed, form="groups", layout="block"):
+    el = GE.Elements(npz, c.typ.numpy(), "cpu", offset=c.offset.numpy(), compile=False, form=form, layout=layout, seg=50)
     g = torch.Generator().manual_seed(seed)
     S = torch.zeros(inp.shape[0], c.N, dtype=torch.bool)
     f = torch.zeros(c.N, dtype=torch.bool)
     for t in range(inp.shape[0]):
-        el.step(inp[t].t().reshape(-1), torch.rand(c.N, generator=g), f)
+        el.step((inp[t] if layout == "inter" else inp[t].t()).reshape(-1), torch.rand(c.N, generator=g), f)
         S[t] = f
     return S
 
@@ -46,6 +47,12 @@ with torch.no_grad():
     a = B["run"](c, inp, nets, MU, SD, seed=5)
     b = elem_run(inp, 5)
     print(f"① 同じ入力・同じくじ：撃ち {int(a.sum()):,} ／ {int(b.sum()):,}・違う所 {int((a ^ b).sum())}（{a.numel():,} のうち）")
+    for form in ("groups", "block", "fused"):
+        for lay in ("block", "inter"):
+            b2 = elem_run(inp, 5, form, lay)
+            print(f"   形 {form}・並び {lay}：違う所 {int((a ^ b2).sum())}", flush=True)
+    if "--same" in sys.argv or "--same" in _ARGV:
+        sys.exit(0)
     # ② 1本 w の細かい入力（平均の量は同じ）。強さは genten_bake の確かめと同じ幅
     lam_g = B["make_inputs"]
     real_poisson = torch.poisson

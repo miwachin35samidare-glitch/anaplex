@@ -27,6 +27,7 @@ X2 = "--x2" in sys.argv
 PARTS = "--parts" in sys.argv
 QUICK = "--quick" in sys.argv       # 12-21：全部 ＋ 学び だけを測る
 TAG = "--tag" in sys.argv          # 12-21：撃った辺に印を付ける（足し込みのついでに書く）・回りは 印 × 信号 で重さに
+CUT = "--cut" in sys.argv          # 12-23：焼いた素子を入れたら 9.3 ⇒ 15.7ms になった。線の口の分け方と 素子の掛け算の形を 同じ回の中で並べて測る（--baked --tag と一緒に）
 BAKED = "--baked" in sys.argv      # 12-22：焼いた素子（genten_elem）を入れる
 ELEM = sys.argv[sys.argv.index("--elem") + 1] if "--elem" in sys.argv else "genten_elem_v7b.npz"
 args = [a for a in sys.argv[1:] if not a.startswith("--") and a != ELEM]
@@ -303,6 +304,45 @@ def _line_tag_core(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, n_recv: 
     nt = (tag_[e2].float() + 0.1 * post_[r % post_.shape[0] if NP > 1 else r] * valid).to(tag_.dtype)
     return torch.zeros(n_recv, device=wgt_.device).index_add(0, r, c2), tot, e2, nt, carry
 
+# --cut：3本の口の分け方の候補。中身は同じ（足し込む先の番号の作り方と、印のための受け手の番号の出し方だけが違う）
+def _line_var(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: int, mode: int, nl: int):
+    lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
+    csum = lens.cumsum(0)
+    fit = csum <= jj_.shape[0]
+    tot = torch.where(fit, csum, torch.zeros_like(csum)).max()
+    carry = (lens > 0) & ~fit
+    valid = jj_ < tot
+    s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=deg_.shape[0] - 1)
+    e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
+    e2 = torch.where(valid, e2, torch.zeros_like(e2))
+    r = recv_[e2].long()
+    c2 = wgt_[e2].float() * valid
+    ix = r + port_[s_] * nl if mode == 2 else (r * 3 + port_[s_] if mode == 3 else r)
+    nt = (tag_[e2].float() + 0.1 * post_[r % nl if mode == 1 else r] * valid).to(tag_.dtype)
+    return torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2), tot, e2, nt, carry
+
+#        名前                                           受け手の持ち方  印の跡   mode  箱   素子の並び
+LINES = {"今の形（番号に口を足す・割り算で戻す）":        ("block", "one",   1, 3, "block"),
+         "口なし（前の形、比べるため）":                  ("pure",  "one",   0, 1, None),
+         "口なし ＋ 割り算（比べるため）":                ("pure",  "one",   1, 1, None),
+         "番号に口を足す・跡を 3つ並べる（割り算なし）":   ("block", "tile",  0, 3, "block"),
+         "口は送り手から引く":                            ("pure",  "one",   2, 3, "block"),
+         "口は送り手から引く・体ごとに 3口ずつ":           ("pure",  "one",   3, 3, "inter"),
+         "体ごとに 3口ずつ・跡も 3つずつ":                 ("inter", "inter", 0, 3, "inter")}
+LINE = None
+_layout = ["block"]
+def set_layout(kind_):
+    """受け手の番号の持ち方を替える（block：受け手 ＋ 口×NL ／ inter：受け手×3 ＋ 口 ／ pure：受け手だけ）"""
+    if kind_ == _layout[0]:
+        return
+    ends_ = start_t[1:].contiguous()
+    for lo_ in range(0, E, CH):
+        x = recv[lo_:lo_ + CH].long()
+        r_ = x % NL if _layout[0] == "block" else (x // 3 if _layout[0] == "inter" else x)
+        p_ = port[torch.searchsorted(ends_, torch.arange(lo_, lo_ + len(x), device=dev), right=True)]
+        recv[lo_:lo_ + CH] = (r_ + p_ * NL if kind_ == "block" else (r_ * 3 + p_ if kind_ == "inter" else r_)).to(torch.int32)
+    _layout[0] = kind_
+
 _elc = torch.compile(_el_core, dynamic=False) if FAST else None
 
 # 学びの回り（§9-4、12-20）：辺ごとの跡は持たず、送り手の跡 × 受け手の跡 × 信号 を その場で計算して重さを動かす。
@@ -351,6 +391,8 @@ def learn_chunk():
     l_base.remainder_(CS * SPLIT)
 _lnc = torch.compile(_line_core, dynamic=False) if FAST else None
 _ltc = torch.compile(_line_tag_core, dynamic=False) if (FAST and TAG) else None
+post3 = torch.zeros(NL * 3, device=dev)
+_lvc = torch.compile(_line_var, dynamic=False) if FAST else _line_var
 tag = torch.zeros(E if TAG else 1, dtype=torch.float16, device=dev)
 send = torch.zeros(N, dtype=torch.bool, device=dev)
 carry_s = torch.zeros(N, dtype=torch.bool, device=dev)
@@ -369,6 +411,17 @@ def deliver():
     if not FAST:
         return deliver_slow()
     send.copy_(fired | carry_s)
+    if LINE is not None:
+        _, pk, mode, nb, _ = LINES[LINE]
+        post = tr[:, 1]
+        if pk != "one":
+            post = post3.copy_(post.repeat(3) if pk == "tile" else post[:, None].expand(NL, 3).reshape(-1))
+        I_, tot, e2, nt, cr = _lvc(send, deg_t, start_t, jj, wgt, recv, tag, post, port, NL * nb, mode, NL)
+        tag.index_put_((e2,), nt)
+        carry_s.copy_(cr)
+        I_nxt[:NL * nb].copy_(I_)
+        n_fired_e.add_(tot.double()); n_over.add_(cr.any().long()); n_carry.add_(cr.sum())
+        return
     if TAG:
         I_, tot, e2, nt, cr = _ltc(send, deg_t, start_t, jj, wgt, recv, tag, tr[:, 1], NL * NP)
         tag.index_put_((e2,), nt)
@@ -562,6 +615,58 @@ _hist = []
 if gpu:
     torch.cuda.reset_peak_memory_stats()
 print("測る（温め {} 歩・記録 {} 歩）".format(WARM, NS), flush=True)
+if CUT:
+    if not (BAKED and TAG):
+        sys.exit("--cut は --baked --tag と一緒に使う")
+    import torch._dynamo.config as _dc
+    for k_ in ("recompile_limit", "cache_size_limit"):
+        if hasattr(_dc, k_):
+            setattr(_dc, k_, 64)
+    names = list(LINES)
+    # 先に：どの候補でも 届く量と印が同じか（同じ撃ちで比べる。足す順の丸めの差だけ許す）
+    tr[:, 1] = torch.rand(NL, device=dev)
+    send.copy_(torch.rand(N, device=dev) < p_cyc)
+    ref = None
+    for nm in names:
+        lay_, pk, mode, nb, il = LINES[nm]
+        set_layout(lay_)
+        post = tr[:, 1] if pk == "one" else (tr[:, 1].repeat(3) if pk == "tile" else tr[:, 1:2].expand(NL, 3).reshape(-1))
+        I_, tot, e2, nt, cr = _lvc(send, deg_t, start_t, jj, wgt, recv, tag, post, port, NL * nb, mode, NL)
+        g = I_.view(NL, 3).t().reshape(-1) if il == "inter" else I_
+        if ref is None:
+            ref = (g.clone(), nt.clone())
+        want = ref[0] if nb == 3 else ref[0].view(3, NL).sum(0)
+        d1, d2 = float((g - want).abs().max()), float((nt.float() - ref[1].float()).abs().max())
+        print(f"  同じか：{nm}  届く量の差 最大 {d1:.1e}（届く量の最大 {float(want.max()):.2f}）・印の差 {d2:.1e}", flush=True)
+        if d1 > 1e-3 or d2 > 1e-3:
+            sys.exit("  ⚠️ 中身が違う候補がある ⇒ 測らずに止める")
+    set_layout("block"); tr.zero_()
+    res = {}
+    for nm in names + [names[0]]:                          # 今の形を 初めと終わりに測る（回の中のずれを見る）
+        LINE = nm
+        set_layout(LINES[nm][0])
+        t_, _ = measure(f"線：{nm}", False, True, 1.0)
+        res.setdefault(nm, []).append(t_)
+    eres = {}
+    for form, sg in (("groups", 0), ("block", 256), ("block", 512), ("block", 1024), ("fused", 512), ("groups", 0)):
+        EL = GE.Elements(ELEM, typ, dev, compile=FAST, form=form, seg=sg or 512)
+        t_, _ = measure(f"素子：{form}{' 段 ' + str(sg) if sg else ''}（詰め {EL.padded():,}）", True, False, 1.0)
+        eres.setdefault((form, sg), []).append(t_)
+    t0_, _ = measure("どちらも無し", False, False, 1.0)
+    print("まとめ（1歩 ms、どちらも無し を引いた分）", flush=True)
+    for nm, x in res.items():
+        print(f"  線：{nm}  " + "・".join(f"{y - t0_:.2f}" for y in x), flush=True)
+    for (form, sg), x in eres.items():
+        print(f"  素子：{form}{' 段 ' + str(sg) if sg else ''}  " + "・".join(f"{y - t0_:.2f}" for y in x), flush=True)
+    LINE = min((nm for nm in names if LINES[nm][3] == 3), key=lambda nm: min(res[nm]))
+    form, sg = min(eres, key=lambda k_: min(eres[k_]))
+    set_layout(LINES[LINE][0])
+    EL = GE.Elements(ELEM, typ, dev, compile=FAST, form=form, seg=sg or 512, layout=LINES[LINE][4])
+    t_, _ = measure(f"一番速い組（線：{LINE} ／ 素子：{form} {sg}）で 全部 ＋ 学び", True, True, 1.0, True)
+    print(f"  ⇒ 全部 ＋ 学び {t_:.2f}ms（実時間の {t_ / STEP_MS * 100:.0f}%）・休み 0.95 なら {t_ / 0.95:.2f}ms（{t_ / 0.95 / STEP_MS * 100:.0f}%）", flush=True)
+    if gpu:
+        print(f"VRAM：使用の山 {torch.cuda.max_memory_allocated() / 2 ** 30:.2f}GiB", flush=True)
+    sys.exit(0)
 if QUICK:
     t_learn, _ = measure(f"全部 ＋ 学びの回り（全部の辺 {E:,}本を {SPLIT}歩で1回り・1歩に {CS:,}本）", True, True, 1.0, True)
     print(f"まとめ：全部 ＋ 学び {t_learn:.2f}ms（実時間の {t_learn / STEP_MS * 100:.0f}%）・休み 0.95 なら {t_learn / 0.95:.2f}ms（{t_learn / 0.95 / STEP_MS * 100:.0f}%）", flush=True)

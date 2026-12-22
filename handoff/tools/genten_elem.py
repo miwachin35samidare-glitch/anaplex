@@ -17,7 +17,9 @@ def assign_types(kind, tau_i, is_self):
 
 
 class Elements:
-    def __init__(self, npz, typ, dev, seed=0, offset=None, compile=True):
+    """form：groups（12-22 昼の形。5組に詰めて bmm を 5回ずつ）／ block（全部の型を 同じ長さの段に切って bmm 1回ずつ）／ fused（block と同じ並びで、掛け算を bmm に出さず 1つの核に）
+       layout：block（口ごとに n 体ずつ）／ inter（体ごとに 3口ずつ）。どの形も 計算の中身は同じ"""
+    def __init__(self, npz, typ, dev, seed=0, offset=None, compile=True, form="groups", layout="block", seg=512):
         d = np.load(npz)
         assert d["W1"].shape == (15, 8, 32), "genten_bake v4 以降の 15型の npz が要る"
         typ = np.asarray(typ)
@@ -44,23 +46,71 @@ class Elements:
         self.offset = f(offset)
         self.cur = torch.zeros(self.n, 3, device=dev)
         self.trk = torch.zeros(self.n, 7, device=dev)
-        self._core = torch.compile(_core, dynamic=False) if compile else _core
+        self.form, self.layout = form, layout
+        if form != "groups":
+            rows, rt = [], []
+            for t in range(15):
+                it = np.nonzero(typ == t)[0]
+                for a in range(0, len(it), seg):
+                    r = np.zeros(seg, dtype=np.int64)            # 余りは 0番の体で埋める（その出力は読まない）
+                    r[:len(it[a:a + seg])] = it[a:a + seg]
+                    rows.append((r, len(it[a:a + seg]))); rt.append(t)
+            pad = np.stack([r for r, _ in rows])
+            inv = np.zeros(self.n, dtype=np.int64)
+            for j, (r, m_) in enumerate(rows):
+                inv[r[:m_]] = j * seg + np.arange(m_)
+            self.groups = (torch.tensor(pad, device=dev), torch.tensor(inv, device=dev), f(W1[rt]), f(B1[rt])[:, None, :], f(d["W2"][rt]), f(d["B2"][rt])[:, None, :])
+        core = {"groups": _core, "block": _core_block, "fused": _core_fused}[form]
+        self._core = torch.compile(core, dynamic=False) if compile else core
 
     def step(self, inp3, u, fired_out):
         """inp3 [3n]：口ごとに n 体ずつ並べた この周の入力 ／ u [n]：0〜1 のくじ ／ fired_out [n] bool に書く"""
-        cur, trk, s = self._core(inp3, u, self.cur, self.trk, self.offset, self.dq, self.dth, self.groups)
+        cur, trk, s = self._core(inp3, u, self.cur, self.trk, self.offset, self.dq, self.dth, self.groups, self.layout == "inter")
         self.cur.copy_(cur); self.trk.copy_(trk); fired_out.copy_(s)
 
     def padded(self):
-        return sum(int(g[0].numel()) for g in self.groups)
+        return int(self.groups[0].numel()) if self.form != "groups" else sum(int(g[0].numel()) for g in self.groups)
 
 
 _D10, _D5, _D2 = (math.exp(-DT / t) for t in (10.0, 5.0, 2.0))
 
 
-def _core(inp3, u, cur, trk, offset, dq, dth, groups):
+def _pre(inp3, cur, trk, offset, dq, inter):
     n = offset.shape[0]
-    cur = cur * _D5 + inp3.view(3, n).t()
+    cur = cur * _D5 + (inp3.view(n, 3) if inter else inp3.view(3, n).t())
+    a = trk[:, :3] * _D10 + (1 - _D10) * cur
+    q = trk[:, 6] * dq + (1 - dq) * cur[:, 0]
+    return cur, a, q, torch.cat([a, trk[:, 3:6], q[:, None], offset[:, None]], 1)
+
+
+def _post(lg, u, a, q, trk, dth):
+    s = u < torch.sigmoid(lg)
+    sf = s.float()
+    return torch.stack([a[:, 0], a[:, 1], a[:, 2], trk[:, 3] * _D10 + (1 - _D10) * sf, trk[:, 4] * dth + (1 - dth) * sf,
+                        trk[:, 5] * _D2 + (1 - _D2) * sf, q], 1), s
+
+
+def _core_block(inp3, u, cur, trk, offset, dq, dth, groups, inter: bool):
+    pad, inv, W1, B1, W2, B2 = groups
+    cur, a, q, feat = _pre(inp3, cur, trk, offset, dq, inter)
+    h = torch.tanh(torch.bmm(feat[pad], W1) + B1)
+    lg = (torch.bmm(h, W2) + B2).reshape(-1)[inv]
+    trk, s = _post(lg, u, a, q, trk, dth)
+    return cur, trk, s
+
+
+def _core_fused(inp3, u, cur, trk, offset, dq, dth, groups, inter: bool):
+    pad, inv, W1, B1, W2, B2 = groups
+    cur, a, q, feat = _pre(inp3, cur, trk, offset, dq, inter)
+    h = torch.tanh((feat[pad][:, :, :, None] * W1[:, None, :, :]).sum(2) + B1)
+    lg = ((h * W2[:, None, :, 0]).sum(2) + B2[:, :, 0]).reshape(-1)[inv]
+    trk, s = _post(lg, u, a, q, trk, dth)
+    return cur, trk, s
+
+
+def _core(inp3, u, cur, trk, offset, dq, dth, groups, inter: bool):
+    n = offset.shape[0]
+    cur = cur * _D5 + (inp3.view(n, 3) if inter else inp3.view(3, n).t())
     a = trk[:, :3] * _D10 + (1 - _D10) * cur
     q = trk[:, 6] * dq + (1 - dq) * cur[:, 0]
     feat = torch.cat([a, trk[:, 3:6], q[:, None], offset[:, None]], 1)
