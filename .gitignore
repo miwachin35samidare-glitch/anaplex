@@ -22,6 +22,8 @@ units/
 *.bin
 *.npy
 *.npz
+# 原点の形の焼いた素子（小さい。12-22 に v5〜v7 を上げ落として失った）
+!handoff/data/genten_elem_*.npz
 
 # 音声。VOICEVOX出力や録音
 audio/

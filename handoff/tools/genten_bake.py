@@ -36,6 +36,7 @@ ap.add_argument("--slow-mult", type=int, default=1)    # 2秒の型だけ 体を
 ap.add_argument("--reps", type=int, default=10)      # 立ち上がり・落ち方を 上げ下げ何回の平均で測るか
 A = ap.parse_args()
 torch.set_num_threads(max(1, torch.get_num_threads()))
+torch.manual_seed(1000 + A.seed)       # 12-22：焼きの初めの重み・混ぜる順も くじを決める（前は決めておらず、同じ指定でも同じ素子にならなかった）
 DT = 10.67 / 10                      # 1周 ms
 TAUS = [10.0, 50.0, 300.0, 2000.0]
 KIND = ["興奮", "細胞体側の抑え", "樹状突起側の抑え"]
@@ -329,5 +330,5 @@ W2 = torch.stack([n.l2.weight.detach().T for n in nets]).numpy()          # [12,
 B2 = torch.stack([n.l2.bias.detach() for n in nets]).numpy()
 np.savez(A.out, W1=W1, B1=B1, W2=W2, B2=B2, mu=MU.numpy(), sd=SD.numpy(),
          taus=np.array(TAUS), kinds=np.array(KIND), tth=np.array([p["tth"] for p in P]), self_type=np.array([p["self"] for p in P]), kind_of=np.array([p["kind"] for p in P]), tq=np.array([p["tq"] for p in P]),
-         note="genten 素子 v5（録りに強さの急な切り替え・15型：12型 ＋ 一人で撃つ型 3・持っておく長さの型は γ=1）：手本＝速い膜10ms＋持っておく長さ q（型の τ）＋上がって戻る閾＋不応2周（組み表_原点の形_案 §9-1）。入力8＝興奮10ms・細胞体側の抑え10ms・樹状突起側の抑え10ms・自分10ms・自分τ閾・自分2ms・q（興奮の型τの跡）・ずれ")
+         note="genten 素子（焼いた指定：" + " ".join(a for a in sys.argv[1:] if not a.endswith(".npz")) + "。15型：12型 ＋ 一人で撃つ型 3・持っておく長さの型は γ=1）：手本＝速い膜10ms＋持っておく長さ q（型の τ）＋上がって戻る閾＋不応2周（組み表_原点の形_案 §9-1）。入力8＝興奮10ms・細胞体側の抑え10ms・樹状突起側の抑え10ms・自分10ms・自分τ閾・自分2ms・q（興奮の型τの跡）・ずれ")
 print(f"保存：{A.out}（{time.time() - t0:.0f}秒）", flush=True)

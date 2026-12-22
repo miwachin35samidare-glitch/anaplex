@@ -11,6 +11,8 @@
          箱からあふれた送り手は 捨てずに次の周へ回す（12-21。ANAPLEX_GT_BOX_SIG で箱を縮めて余りを作る）
          python3 measure_genten_step.py [温め=20] [記録=100] --parts   （1周の中の部分を 1つずつ測る・足し方と素子の回し方を比べる）
          コンテナ：python3 measure_genten_step.py 5 5 --test（CPU・小さい網・形だけ確かめる）
+         python3 measure_genten_step.py 300 300 --tag --quick --baked [--elem genten_elem_v7b.npz]   （12-22：焼いた素子を入れる。受け手の口を 3本に分け、体ごとに素子の跡を持つ。
+             線に流す撃ちは 決めた率のくじのまま（値段をそろえるため）。素子は自分の入力で 撃つかまで計算するが、それは まだ線へ流さない）
   休み：1歩ごとに GPU の終わりを待ち、かかった時間の (1/ANAPLEX_DUTY − 1) 倍休む（既定 0.95）。
   止め：直近 9歩の中央値が はじめ（10〜60歩目）の 2倍を越えたら その測りを止める（ANAPLEX_BRAKE=0 で外す）
   ノブ：ANAPLEX_GT_LEARN_SPLIT（学びの回りで 全部の辺を何歩で1回りするか 20）・ANAPLEX_GT_LOCAL（近くの線の割合 0.5）・ANAPLEX_GT_SIGMA（近くの広がり 24体）・ANAPLEX_GT_CV（相手の数のばらつき 0.5）
@@ -25,7 +27,13 @@ X2 = "--x2" in sys.argv
 PARTS = "--parts" in sys.argv
 QUICK = "--quick" in sys.argv       # 12-21：全部 ＋ 学び だけを測る
 TAG = "--tag" in sys.argv          # 12-21：撃った辺に印を付ける（足し込みのついでに書く）・回りは 印 × 信号 で重さに
-args = [a for a in sys.argv[1:] if not a.startswith("--")]
+BAKED = "--baked" in sys.argv      # 12-22：焼いた素子（genten_elem）を入れる
+ELEM = sys.argv[sys.argv.index("--elem") + 1] if "--elem" in sys.argv else "genten_elem_v7b.npz"
+args = [a for a in sys.argv[1:] if not a.startswith("--") and a != ELEM]
+if BAKED:
+    import genten_elem as GE
+    if not os.path.exists(ELEM):
+        sys.exit(f"焼いた素子 {ELEM} が見つからない（この道具と同じ所に置く）")
 WARM = int(args[0]) if args else 300
 NS = int(args[1]) if len(args) > 1 else 300
 DUTY = float(os.environ.get("ANAPLEX_DUTY", "0.95"))
@@ -65,6 +73,9 @@ print(f"原点の形の骨組み：一枚 {W_}×{H_}＝{N_SH:,}体（タイル {
 kind = g_np.choice(3, size=NL, p=[0.8, 0.1, 0.1])     # 0 興奮・1 細胞体側の抑え・2 樹状突起側の抑え
 tau_i = g_np.integers(0, 4, size=NL)
 typ = kind * 4 + tau_i
+SELF = float(os.environ.get("ANAPLEX_GT_SELF", "0.1"))     # 一人で撃つ体の割合（ノブ）
+if BAKED:
+    typ = GE.assign_types(kind, tau_i, np.random.default_rng(1).random(NL) < SELF)   # 別のくじ（相手の数の引き方を 前の形と同じに保つ）
 rate = np.where(kind == 0, 3.3, 4.7)
 rate = np.concatenate([rate, np.full(N_EAR + N_EYE, 3.3)])
 p_cyc = torch.tensor(rate * STEP_MS / 1000.0 / CYC, dtype=torch.float32, device=dev)
@@ -107,6 +118,15 @@ eye_u = torch.rand(N_EYE, device=dev)
 eye_v = torch.rand(N_EYE, device=dev)
 is_inh = torch.zeros(N, dtype=torch.bool, device=dev)
 is_inh[:NL] = torch.tensor(kind > 0, device=dev)
+# 受け手の 3本の口（--baked）：受け手の番号に 送り手の向き × NL を足して持つ ⇒ 足し込みの箱が 3本になるだけで 引く回数は増えない
+NP = 3 if BAKED else 1
+port = torch.zeros(N, dtype=torch.long, device=dev)
+port[:NL] = torch.tensor(kind, device=dev)
+if BAKED:   # 重さ：1体が受ける量の平均を 焼いたときの強さ 1倍（1ms に 0.24・0.08・0.08）にそろえる（値段の測りのための置き方。始めの重さは §9-4 で決める）
+    send_k = np.concatenate([kind, np.zeros(N_EAR + N_EYE, dtype=int)])
+    arr = np.array([(rate * deg)[send_k == k].sum() / 1000.0 / NL for k in range(3)])
+    w_mean = torch.tensor(np.array([0.24, 0.08, 0.08]) / arr, dtype=torch.float32, device=dev)
+    print("口ごとの 1本の重さの平均：" + "・".join(f"{x:.4f}" for x in w_mean.tolist()), flush=True)
 CH = 1 << 23
 a = 0
 while a < N:
@@ -141,16 +161,20 @@ while a < N:
         nx = reflect(torch.round(cxe + torch.randn(len(e_), device=dev) * 6), W_).long()
         ny = reflect(torch.round(cye + torch.randn(len(e_), device=dev) * 6), H_).long()
         tgt[m_eye] = sheet_index(nx, ny)
-    recv[lo:hi] = tgt.to(torch.int32)
-    wv = torch.rand(n, device=dev) * 0.02
-    wgt[lo:hi] = torch.where(is_inh[snd], -wv, wv).to(torch.float16)
+    recv[lo:hi] = (tgt + port[snd] * NL if BAKED else tgt).to(torch.int32)
+    if BAKED:
+        wv = torch.rand(n, device=dev) * 2 * w_mean[port[snd]]              # どの口も 0 以上（引くか割るかは素子が決める）
+        wgt[lo:hi] = wv.to(torch.float16)
+    else:
+        wv = torch.rand(n, device=dev) * 0.02
+        wgt[lo:hi] = torch.where(is_inh[snd], -wv, wv).to(torch.float16)
     del snd, tgt, far_other, m_sh, near, m_ear, m_eye, wv
     a = b
 sync()
 print(f"線を引いた：{time.time() - t0:.1f}秒", flush=True)
 in_deg = torch.zeros(NL, dtype=torch.long, device=dev)
 for lo_ in range(0, E, CH):
-    in_deg += torch.bincount(recv[lo_:lo_ + CH].long(), minlength=NL)
+    in_deg += torch.bincount(recv[lo_:lo_ + CH].long() % NL, minlength=NL)
 in_deg = in_deg[:N_SH].float()
 print(f"受ける線（一枚）：平均 {in_deg.mean():,.0f}・99% {torch.quantile(in_deg[torch.randperm(N_SH, device=dev)[:20000]], 0.99):,.0f}・最大 {in_deg.max():,.0f}", flush=True)
 del in_deg
@@ -179,8 +203,8 @@ v_decay = torch.tensor(np.exp(-(STEP_MS / CYC) / np.array([5.0, 50.0, 300.0, 200
 # ---- 状態（グラフのために置き場所を固定）----
 tr = torch.zeros(NL, 7, device=dev)
 v = torch.zeros(NL, device=dev)
-I_now = torch.zeros(NL, device=dev)
-I_nxt = torch.zeros(NL, device=dev)
+I_now = torch.zeros(NL * NP, device=dev)
+I_nxt = torch.zeros(NL * NP, device=dev)
 fired = torch.zeros(N, dtype=torch.bool, device=dev)
 jj = torch.arange(C, device=dev)
 n_fired_e = torch.zeros((), dtype=torch.float64, device=dev)
@@ -219,9 +243,14 @@ def deliver_slow():
     n_fired_e.add_(tot.double())
     n_over.add_((tot > C).long())
 
+if BAKED:
+    EL = GE.Elements(ELEM, typ, dev, compile=FAST)
+    own = torch.zeros(NL, dtype=torch.bool, device=dev)
+    n_own = torch.zeros((), dtype=torch.long, device=dev)
+    print(f"焼いた素子：15型（一人で撃つ体 {int((typ >= 12).sum()):,}）・詰め {EL.padded():,}（体 {NL:,}）・口 3本", flush=True)
 # 速い形：興奮・細胞体側の抑え・樹状突起側の抑え の 3つごとに 4型を詰めて bmm（詰めの無駄を減らす）・線は 1つの核に
 pads = []
-for k in range(3):
+for k in range(0 if BAKED else 3):
     ts = [k * 4 + t for t in range(4)]
     Mk = max(1, int(max(np.sum(typ == t) for t in ts)))
     pk = np.full((4, Mk), NL, dtype=np.int64)
@@ -229,11 +258,11 @@ for k in range(3):
         it = np.nonzero(typ == t)[0]
         pk[j, :len(it)] = it
     pads.append(torch.tensor(pk, device=dev))
-print("素子の詰め：" + "・".join(f"{['興奮', '細胞体側の抑え', '樹状突起側の抑え'][k]} 4×{pads[k].shape[1]:,}" for k in range(3)), flush=True)
+BAKED or print("素子の詰め：" + "・".join(f"{['興奮', '細胞体側の抑え', '樹状突起側の抑え'][k]} 4×{pads[k].shape[1]:,}" for k in range(3)), flush=True)
 
 EL_DT = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(os.environ.get("ANAPLEX_GT_EL_DT", "fp32"), torch.float32)
 W1d, W2d = W1.to(EL_DT), W2.to(EL_DT)
-print(f"素子の掛け算の型：{str(EL_DT).replace('torch.', '')}", flush=True)
+BAKED or print(f"素子の掛け算の型：{str(EL_DT).replace('torch.', '')}", flush=True)
 
 def _el_core(tr_, I_, p0, p1, p2, W1_, B1_, W2_, B2_, v_, vd_):
     fx = torch.cat([torch.cat([tr_, I_[:, None]], 1), torch.zeros(1, 8, device=tr_.device)], 0).to(W1_.dtype)
@@ -271,7 +300,7 @@ def _line_tag_core(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, n_recv: 
     e2 = torch.where(valid, e2, torch.zeros_like(e2))
     r = recv_[e2].long()
     c2 = wgt_[e2].float() * valid
-    nt = (tag_[e2].float() + 0.1 * post_[r] * valid).to(tag_.dtype)
+    nt = (tag_[e2].float() + 0.1 * post_[r % post_.shape[0] if NP > 1 else r] * valid).to(tag_.dtype)
     return torch.zeros(n_recv, device=wgt_.device).index_add(0, r, c2), tot, e2, nt, carry
 
 _elc = torch.compile(_el_core, dynamic=False) if FAST else None
@@ -293,7 +322,7 @@ def _learn_core(base_, ar_, ends_, recv_, wgt_, pre_, post_, sig_, n_e: int):
     idx = torch.where(valid, idx, torch.zeros_like(idx))
     snd = torch.searchsorted(ends_, idx, right=True)
     r = recv_[idx].long()
-    dw = 1e-4 * sig_ * pre_[snd] * post_[r] * valid
+    dw = 1e-4 * sig_ * pre_[snd] * post_[r % post_.shape[0] if NP > 1 else r] * valid
     return idx, (wgt_[idx].float() + dw).to(wgt_.dtype)
 
 _lrc = torch.compile(_learn_core, dynamic=False) if FAST else _learn_core
@@ -328,6 +357,10 @@ carry_s = torch.zeros(N, dtype=torch.bool, device=dev)
 n_carry = torch.zeros((), dtype=torch.long, device=dev)
 
 def elements():
+    if BAKED:
+        EL.step(I_now, torch.rand(NL, device=dev), own)
+        n_own.add_(own.sum())
+        return
     if not FAST:
         return elements_slow()
     v.copy_(_elc(tr, I_now, pads[0], pads[1], pads[2], W1d, B1, W2d, B2, v, v_decay))
@@ -337,10 +370,10 @@ def deliver():
         return deliver_slow()
     send.copy_(fired | carry_s)
     if TAG:
-        I_, tot, e2, nt, cr = _ltc(send, deg_t, start_t, jj, wgt, recv, tag, tr[:, 1], NL)
+        I_, tot, e2, nt, cr = _ltc(send, deg_t, start_t, jj, wgt, recv, tag, tr[:, 1], NL * NP)
         tag.index_put_((e2,), nt)
     else:
-        I_, tot, cr = _lnc(send, deg_t, start_t, jj, wgt, recv, NL)
+        I_, tot, cr = _lnc(send, deg_t, start_t, jj, wgt, recv, NL * NP)
     carry_s.copy_(cr)
     I_nxt.copy_(I_)
     n_fired_e.add_(tot.double())
@@ -390,6 +423,8 @@ def measure(label, do_elem, do_line, scale, do_learn=False):
     for i in range(total):
         if i == WARM:
             n_fired_e.zero_(); n_over.zero_(); n_carry.zero_()
+            if BAKED:
+                n_own.zero_()
         sync(); t1 = time.perf_counter()
         fn()
         sync(); dt = time.perf_counter() - t1
@@ -410,6 +445,8 @@ def measure(label, do_elem, do_line, scale, do_learn=False):
     fe = float(n_fired_e) / max(1, len(rec))
     print(f"  {label}（{how}）：1歩 中央 {np.median(r):.2f}ms・平均 {r.mean():.2f}ms・95% {np.percentile(r, 95):.2f}ms ／ 撃った辺 {fe:,.0f}本/歩"
           + (f" ／ 箱あふれ {int(n_over)}周（次の周へ回した送り手 {int(n_carry):,}）" if do_line else ""), flush=True)
+    if BAKED and do_elem and do_line:
+        print(f"    素子が自分の入力で撃った数：1体 平均 {int(n_own) / NL / max(1, len(rec)) / (STEP_MS / 1000):.2f}Hz（線へは流していない。計算が通っているかの印だけ、率は読まない）", flush=True)
     return float(np.median(r)), fe
 
 
@@ -514,6 +551,8 @@ def run_parts():
         print(f"VRAM：取り置きの山 {torch.cuda.max_memory_reserved() / 2 ** 30:.2f}GiB・使用の山 {torch.cuda.max_memory_allocated() / 2 ** 30:.2f}GiB", flush=True)
 
 if PARTS:
+    if BAKED:
+        sys.exit("--parts は --baked と一緒には使わない")
     if not args:
         WARM, NS = 20, 100
     run_parts()
