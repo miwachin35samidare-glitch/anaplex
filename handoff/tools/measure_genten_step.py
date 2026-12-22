@@ -321,6 +321,39 @@ def _line_var(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv
     nt = (tag_[e2].float() + 0.1 * post_[r % nl if mode == 1 else r] * valid).to(tag_.dtype)
     return torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2), tot, e2, nt, carry
 
+# 同じ計算を 2つの核に分けた形（12-23：GPU で 1つの核の答えが CPU と違ったときの替わり）
+def _line_a(fired_, deg_, start_, jj_):
+    lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
+    csum = lens.cumsum(0)
+    fit = csum <= jj_.shape[0]
+    tot = torch.where(fit, csum, torch.zeros_like(csum)).max()
+    carry = (lens > 0) & ~fit
+    valid = jj_ < tot
+    s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=deg_.shape[0] - 1)
+    e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
+    return s_, torch.where(valid, e2, torch.zeros_like(e2)), valid, tot, carry
+
+def _line_b(s_, e2, valid, wgt_, recv_, tag_, post_, port_, n_recv: int, mode: int, nl: int):
+    r = recv_[e2].long()
+    c2 = wgt_[e2].float() * valid
+    ix = r + port_[s_] * nl if mode == 2 else (r * 3 + port_[s_] if mode == 3 else r)
+    nt = (tag_[e2].float() + 0.1 * post_[r % nl if mode == 1 else r] * valid).to(tag_.dtype)
+    return torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2), nt
+
+def line_call(impl, send_, post, nb, mode):
+    """impl：1核（torch.compile で1つ）／ 2核（番号づけ と 足し込みに分ける）／ 素（コンパイルなし、確かめるときだけ）"""
+    if impl == "2核":
+        s_, e2, valid, tot, cr = _lac(send_, deg_t, start_t, jj)
+        I_, nt = _lbc(s_, e2, valid, wgt, recv, tag, post, port, NL * nb, mode, NL)
+        return I_, tot, e2, nt, cr
+    return (_lvc if impl == "1核" else _line_var)(send_, deg_t, start_t, jj, wgt, recv, tag, post, port, NL * nb, mode, NL)
+
+def post_for(pk):
+    if pk == "one":
+        return tr[:, 1]
+    return post3.copy_(tr[:, 1].repeat(3) if pk == "tile" else tr[:, 1:2].expand(NL, 3).reshape(-1))
+
+LINE_IMPL = "1核"
 #        名前                                           受け手の持ち方  印の跡   mode  箱   素子の並び
 LINES = {"今の形（番号に口を足す・割り算で戻す）":        ("block", "one",   1, 3, "block"),
          "口なし（前の形、比べるため）":                  ("pure",  "one",   0, 1, None),
@@ -393,6 +426,8 @@ _lnc = torch.compile(_line_core, dynamic=False) if FAST else None
 _ltc = torch.compile(_line_tag_core, dynamic=False) if (FAST and TAG) else None
 post3 = torch.zeros(NL * 3, device=dev)
 _lvc = torch.compile(_line_var, dynamic=False) if FAST else _line_var
+_lac = torch.compile(_line_a, dynamic=False) if FAST else _line_a
+_lbc = torch.compile(_line_b, dynamic=False) if FAST else _line_b
 tag = torch.zeros(E if TAG else 1, dtype=torch.float16, device=dev)
 send = torch.zeros(N, dtype=torch.bool, device=dev)
 carry_s = torch.zeros(N, dtype=torch.bool, device=dev)
@@ -413,10 +448,7 @@ def deliver():
     send.copy_(fired | carry_s)
     if LINE is not None:
         _, pk, mode, nb, _ = LINES[LINE]
-        post = tr[:, 1]
-        if pk != "one":
-            post = post3.copy_(post.repeat(3) if pk == "tile" else post[:, None].expand(NL, 3).reshape(-1))
-        I_, tot, e2, nt, cr = _lvc(send, deg_t, start_t, jj, wgt, recv, tag, post, port, NL * nb, mode, NL)
+        I_, tot, e2, nt, cr = line_call(LINE_IMPL, send, post_for(pk), nb, mode)
         tag.index_put_((e2,), nt)
         carry_s.copy_(cr)
         I_nxt[:NL * nb].copy_(I_)
@@ -623,46 +655,104 @@ if CUT:
         if hasattr(_dc, k_):
             setattr(_dc, k_, 64)
     names = list(LINES)
-    # 先に：どの候補でも 届く量と印が同じか（同じ撃ちで比べる。足す順の丸めの差だけ許す）
+    # 先に：CPU（numpy）で出した答えと照らす。合ったものだけ測る（12-23：GPU だけ中身が違った）
+    print("確かめ：CPU の答えと照らす（番号＝撃った辺の番号の違う数・届く量の差・印の差）", flush=True)
     tr[:, 1] = torch.rand(NL, device=dev)
-    send.copy_(torch.rand(N, device=dev) < p_cyc)
-    ref = None
+    fired.copy_(torch.rand(N, device=dev) < p_cyc)
+    send.copy_(fired); carry_s.zero_(); tag.zero_(); sync()
+    recv_np = recv.cpu().numpy().astype(np.int64)              # block の持ち方（受け手 ＋ 口×NL）
+    lens_ = np.where(send.cpu().numpy(), deg, 0); cs_ = np.cumsum(lens_)
+    tot_ = int(np.where(cs_ <= C, cs_, 0).max()); jn = np.arange(C); va_ = jn < tot_
+    sn = np.minimum(np.searchsorted(cs_, jn, side="right"), N - 1)
+    en = np.where(va_, start[sn] + (jn - (cs_[sn] - lens_[sn])), 0)
+    wn = wgt[torch.tensor(en, device=dev)].float().cpu().numpy() * va_
+    I_np = np.bincount(recv_np[en], weights=wn, minlength=NL * 3)
+    nt_np = (0.1 * tr[:, 1].cpu().numpy()[recv_np[en] % NL] * va_).astype(np.float16).astype(np.float64)
+    def agree(I_, tot, e2, nt, nb, il):
+        g = I_.double().cpu().numpy()
+        g = g.reshape(NL, 3).T.reshape(-1) if il == "inter" else g
+        want = I_np if nb == 3 else I_np.reshape(3, NL).sum(0)
+        de = int((e2.cpu().numpy() != en).sum()); d1 = float(np.abs(g - want).max()); d2 = float(np.abs(nt.double().cpu().numpy() - nt_np).max())
+        ok = int(tot) == tot_ and de == 0 and d1 < 1e-4 and d2 < 1e-3
+        return ok, f"{'○' if ok else '✗'} 本数 {int(tot):,}／{tot_:,}・番号 {de:,}・届く量 {d1:.1e}（{int((np.abs(g - want) > 1e-4).sum()):,}体）・印 {d2:.1e}"
+    good = {}
     for nm in names:
         lay_, pk, mode, nb, il = LINES[nm]
-        set_layout(lay_)
-        post = tr[:, 1] if pk == "one" else (tr[:, 1].repeat(3) if pk == "tile" else tr[:, 1:2].expand(NL, 3).reshape(-1))
-        I_, tot, e2, nt, cr = _lvc(send, deg_t, start_t, jj, wgt, recv, tag, post, port, NL * nb, mode, NL)
-        g = I_.view(NL, 3).t().reshape(-1) if il == "inter" else I_
-        if ref is None:
-            ref = (g.clone(), nt.clone())
-        want = ref[0] if nb == 3 else ref[0].view(3, NL).sum(0)
-        d1, d2 = float((g - want).abs().max()), float((nt.float() - ref[1].float()).abs().max())
-        print(f"  同じか：{nm}  届く量の差 最大 {d1:.1e}（届く量の最大 {float(want.max()):.2f}）・印の差 {d2:.1e}", flush=True)
-        if d1 > 1e-3 or d2 > 1e-3:
-            sys.exit("  ⚠️ 中身が違う候補がある ⇒ 測らずに止める")
+        set_layout(lay_); sync()
+        rn = recv_np if lay_ == "block" else (recv_np % NL if lay_ == "pure" else recv_np % NL * 3 + recv_np // NL)
+        bad = int((recv.cpu().numpy() != rn).sum())
+        print(f"  {nm}" + (f"  ⚠️ 受け手の表の書き替えが {bad:,}本ちがう" if bad else ""), flush=True)
+        for impl in ("素", "1核", "2核"):
+            try:
+                a_ = [agree(*[x for k_, x in enumerate(line_call(impl, send, post_for(pk), nb, mode)) if k_ < 4], nb, il) for _ in range(2)]
+            except Exception as ex:
+                print(f"      {impl}：✗ {type(ex).__name__} {str(ex)[:120]}", flush=True)
+                continue
+            print(f"      {impl}：{a_[0][1]}" + ("" if a_[0] == a_[1] else f" ／ 2回目 {a_[1][1]}"), flush=True)
+            if impl != "素" and a_[0][0] and a_[1][0] and not bad:
+                good.setdefault(nm, []).append(impl)
+    del recv_np
+    keep = (fired.clone(), tr[:, 1].clone())                 # あとで グラフに撮った形も同じ答えかを見る
+    # 素子も：CPU で回した撃ちと 200周 照らす
+    egood = []
+    EFORMS = (("groups", 0), ("block", 256), ("block", 512), ("block", 1024), ("fused", 512))
+    gc = torch.Generator().manual_seed(3)
+    seq = [(torch.poisson(torch.tensor([0.26, 0.085, 0.085]).repeat_interleave(NL) * 4, generator=gc) * 0.25, torch.rand(NL, generator=gc)) for _ in range(200)]
+    ec, out_c = GE.Elements(ELEM, typ, "cpu", compile=False, form="block"), []
+    for x_, u_ in seq:
+        o_ = torch.zeros(NL, dtype=torch.bool); ec.step(x_, u_, o_); out_c.append(o_)
+    for form, sg in EFORMS:
+        eg, bad, o_ = GE.Elements(ELEM, typ, dev, compile=FAST, form=form, seg=sg or 512), 0, torch.zeros(NL, dtype=torch.bool, device=dev)
+        for (x_, u_), w_ in zip(seq, out_c):
+            eg.step(x_.to(dev), u_.to(dev), o_); bad += int((o_.cpu() ^ w_).sum())
+        n_ = int(sum(int(w_.sum()) for w_ in out_c)); ok = bad <= max(2, n_ * 0.002)
+        print(f"  素子 {form}{' 段 ' + str(sg) if sg else ''}：{'○' if ok else '✗'} 違う撃ち {bad:,}／{n_:,}", flush=True)
+        if ok:
+            egood.append((form, sg))
+    # 学びの回りも
+    tag[:CS] = torch.rand(CS, device=dev)
+    x1, x2 = _ltlc(l_base, l_ar, wgt, tag, l_sig, tag_decay, E), _learn_tag_core(l_base, l_ar, wgt, tag, l_sig, tag_decay, E)
+    print(f"  学びの回り：番号 {int((x1[0] != x2[0]).sum()):,}・重さ {float((x1[1].float() - x2[1].float()).abs().max()):.1e}・印 {float((x1[2].float() - x2[2].float()).abs().max()):.1e}", flush=True)
+    tag.zero_()
+    if not any(LINES[nm][3] == 3 for nm in good) or not egood:
+        sys.exit("  ⚠️ 合う形が無い ⇒ 時間は測らない")
     set_layout("block"); tr.zero_()
     res = {}
-    for nm in names + [names[0]]:                          # 今の形を 初めと終わりに測る（回の中のずれを見る）
-        LINE = nm
-        set_layout(LINES[nm][0])
-        t_, _ = measure(f"線：{nm}", False, True, 1.0)
-        res.setdefault(nm, []).append(t_)
+    todo = [(nm, impl) for nm in names for impl in good.get(nm, [])]
+    for key in todo + todo[:1]:                            # 初めの形を 終わりにもう一度（回の中のずれを見る）
+        LINE, LINE_IMPL = key
+        set_layout(LINES[LINE][0])
+        t_, _ = measure(f"線：{LINE}・{LINE_IMPL}", False, True, 1.0)
+        res.setdefault(key, []).append(t_)
     eres = {}
-    for form, sg in (("groups", 0), ("block", 256), ("block", 512), ("block", 1024), ("fused", 512), ("groups", 0)):
+    for form, sg in egood + egood[:1]:
         EL = GE.Elements(ELEM, typ, dev, compile=FAST, form=form, seg=sg or 512)
         t_, _ = measure(f"素子：{form}{' 段 ' + str(sg) if sg else ''}（詰め {EL.padded():,}）", True, False, 1.0)
         eres.setdefault((form, sg), []).append(t_)
     t0_, _ = measure("どちらも無し", False, False, 1.0)
     print("まとめ（1歩 ms、どちらも無し を引いた分）", flush=True)
-    for nm, x in res.items():
-        print(f"  線：{nm}  " + "・".join(f"{y - t0_:.2f}" for y in x), flush=True)
+    for (nm, impl), x in res.items():
+        print(f"  線：{nm}・{impl}  " + "・".join(f"{y - t0_:.2f}" for y in x), flush=True)
     for (form, sg), x in eres.items():
         print(f"  素子：{form}{' 段 ' + str(sg) if sg else ''}  " + "・".join(f"{y - t0_:.2f}" for y in x), flush=True)
-    LINE = min((nm for nm in names if LINES[nm][3] == 3), key=lambda nm: min(res[nm]))
+    LINE, LINE_IMPL = min((k_ for k_ in res if LINES[k_[0]][3] == 3), key=lambda k_: min(res[k_]))
     form, sg = min(eres, key=lambda k_: min(eres[k_]))
     set_layout(LINES[LINE][0])
+    if gpu:   # グラフに撮って回したときも CPU の答えと同じか
+        def one_():
+            I_nxt.zero_(); deliver()
+        one_(); g_ = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(g_):
+            one_()
+        fired.copy_(keep[0]); tr[:, 1] = keep[1]; carry_s.zero_(); tag.zero_()
+        g_.replay(); sync()
+        d_ = float(np.abs(tag[torch.tensor(en[:tot_], device=dev)].double().cpu().numpy() - nt_np[:tot_]).max())
+        g3 = I_nxt.double().cpu().numpy(); g3 = g3.reshape(NL, 3).T.reshape(-1) if LINES[LINE][4] == "inter" else g3
+        d1 = float(np.abs(g3 - I_np).max())
+        print(f"  グラフで回した形：{'○' if d1 < 1e-4 and d_ < 1e-3 else '✗'} 届く量 {d1:.1e}・印 {d_:.1e}", flush=True)
+        del g_; tr.zero_(); tag.zero_(); carry_s.zero_()
     EL = GE.Elements(ELEM, typ, dev, compile=FAST, form=form, seg=sg or 512, layout=LINES[LINE][4])
-    t_, _ = measure(f"一番速い組（線：{LINE} ／ 素子：{form} {sg}）で 全部 ＋ 学び", True, True, 1.0, True)
+    t_, _ = measure(f"一番速い組（線：{LINE}・{LINE_IMPL} ／ 素子：{form} {sg}）で 全部 ＋ 学び", True, True, 1.0, True)
     print(f"  ⇒ 全部 ＋ 学び {t_:.2f}ms（実時間の {t_ / STEP_MS * 100:.0f}%）・休み 0.95 なら {t_ / 0.95:.2f}ms（{t_ / 0.95 / STEP_MS * 100:.0f}%）", flush=True)
     if gpu:
         print(f"VRAM：使用の山 {torch.cuda.max_memory_allocated() / 2 ** 30:.2f}GiB", flush=True)
