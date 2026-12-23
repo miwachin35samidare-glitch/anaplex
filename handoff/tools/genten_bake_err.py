@@ -209,6 +209,6 @@ o = {k: np.concatenate([b[k], nets[k].astype(b[k].dtype)]) for k in ("W1", "B1",
 np.savez(A.out, **o, taus=b["taus"], kinds=b["kinds"], tth=np.concatenate([b["tth"], [30.0, 30.0]]), self_type=np.concatenate([b["self_type"], [False, False]]),
          kind_of=np.concatenate([b["kind_of"], [0, 0]]), tq=np.concatenate([b["tq"], [A.tc, A.tc]]), tc=np.concatenate([np.full(15, 10.0), [A.tc, A.tc]]),
          pred=np.array([False] * 15 + [True, True]),
-         note=str(b["note"]) + f" ／ v8：誤差の体 2型（15 来た・16 来ない、比べる跡 {A.tc:g}ms）を genten_bake_err で足した。0〜14 は {A.base} のまま")
+         note=str(b["note"]) + f" ／ v8：誤差の体 2型（15 来た・16 来ない、比べる跡 {A.tc:g}ms）を genten_bake_err で足した。0〜14 は {os.path.basename(A.base)} のまま")
 print(f"保存：{A.out}（{time.time() - t0:.0f}秒）", flush=True)
 check({k: v.astype(np.float64) for k, v in nets.items()})
