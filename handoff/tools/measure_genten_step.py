@@ -321,31 +321,35 @@ def _line_var(fired_, deg_, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv
     nt = (tag_[e2].float() + 0.1 * post_[r % nl if mode == 1 else r] * valid).to(tag_.dtype)
     return torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2), tot, e2, nt, carry
 
-# 同じ計算を 2つの核に分けた形（12-23：GPU で 1つの核の答えが CPU と違ったときの替わり）
-def _line_a(fired_, deg_, start_, jj_):
-    lens = torch.where(fired_, deg_, torch.zeros_like(deg_))
-    csum = lens.cumsum(0)
+# 12-23【測】arkhe：コンパイルした形は 1核も 2核も 撃った辺の番号が狂い、回すたびに違った。素の形は全部合った ⇒ 累積和（cumsum）をコンパイルの外へ出す
+def _line_c(lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: int, mode: int, nl: int):
+    """累積和だけ外（番号を探すのは中）"""
+    s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=start_.shape[0] - 2)
+    return _line_d(s_, lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv, mode, nl)
+
+def _line_d(s_, lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: int, mode: int, nl: int):
+    """累積和も 番号を探すのも外"""
     fit = csum <= jj_.shape[0]
     tot = torch.where(fit, csum, torch.zeros_like(csum)).max()
     carry = (lens > 0) & ~fit
     valid = jj_ < tot
-    s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=deg_.shape[0] - 1)
     e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
-    return s_, torch.where(valid, e2, torch.zeros_like(e2)), valid, tot, carry
-
-def _line_b(s_, e2, valid, wgt_, recv_, tag_, post_, port_, n_recv: int, mode: int, nl: int):
+    e2 = torch.where(valid, e2, torch.zeros_like(e2))
     r = recv_[e2].long()
     c2 = wgt_[e2].float() * valid
     ix = r + port_[s_] * nl if mode == 2 else (r * 3 + port_[s_] if mode == 3 else r)
     nt = (tag_[e2].float() + 0.1 * post_[r % nl if mode == 1 else r] * valid).to(tag_.dtype)
-    return torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2), nt
+    return torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2), tot, e2, nt, carry
 
 def line_call(impl, send_, post, nb, mode):
-    """impl：1核（torch.compile で1つ）／ 2核（番号づけ と 足し込みに分ける）／ 素（コンパイルなし、確かめるときだけ）"""
-    if impl == "2核":
-        s_, e2, valid, tot, cr = _lac(send_, deg_t, start_t, jj)
-        I_, nt = _lbc(s_, e2, valid, wgt, recv, tag, post, port, NL * nb, mode, NL)
-        return I_, tot, e2, nt, cr
+    """impl：1核（累積和も中。12-23 に狂うと分かった形）／ 和は外 ／ 和も番号も外 ／ 素（コンパイルなし、確かめるときだけ）"""
+    if impl in ("和は外", "和も番号も外"):
+        lens = torch.where(send_, deg_t, 0)
+        csum = lens.cumsum(0)
+        a_ = (start_t, jj, wgt, recv, tag, post, port, NL * nb, mode, NL)
+        if impl == "和は外":
+            return _lcc(lens, csum, *a_)
+        return _ldc(torch.searchsorted(csum, jj, right=True).clamp_(max=N - 1), lens, csum, *a_)
     return (_lvc if impl == "1核" else _line_var)(send_, deg_t, start_t, jj, wgt, recv, tag, post, port, NL * nb, mode, NL)
 
 def post_for(pk):
@@ -353,11 +357,10 @@ def post_for(pk):
         return tr[:, 1]
     return post3.copy_(tr[:, 1].repeat(3) if pk == "tile" else tr[:, 1:2].expand(NL, 3).reshape(-1))
 
-LINE_IMPL = "1核"
+LINE_IMPL = "和は外"
 #        名前                                           受け手の持ち方  印の跡   mode  箱   素子の並び
 LINES = {"今の形（番号に口を足す・割り算で戻す）":        ("block", "one",   1, 3, "block"),
          "口なし（前の形、比べるため）":                  ("pure",  "one",   0, 1, None),
-         "口なし ＋ 割り算（比べるため）":                ("pure",  "one",   1, 1, None),
          "番号に口を足す・跡を 3つ並べる（割り算なし）":   ("block", "tile",  0, 3, "block"),
          "口は送り手から引く":                            ("pure",  "one",   2, 3, "block"),
          "口は送り手から引く・体ごとに 3口ずつ":           ("pure",  "one",   3, 3, "inter"),
@@ -426,8 +429,8 @@ _lnc = torch.compile(_line_core, dynamic=False) if FAST else None
 _ltc = torch.compile(_line_tag_core, dynamic=False) if (FAST and TAG) else None
 post3 = torch.zeros(NL * 3, device=dev)
 _lvc = torch.compile(_line_var, dynamic=False) if FAST else _line_var
-_lac = torch.compile(_line_a, dynamic=False) if FAST else _line_a
-_lbc = torch.compile(_line_b, dynamic=False) if FAST else _line_b
+_lcc = torch.compile(_line_c, dynamic=False) if FAST else _line_c
+_ldc = torch.compile(_line_d, dynamic=False) if FAST else _line_d
 tag = torch.zeros(E if TAG else 1, dtype=torch.float16, device=dev)
 send = torch.zeros(N, dtype=torch.bool, device=dev)
 carry_s = torch.zeros(N, dtype=torch.bool, device=dev)
@@ -682,14 +685,14 @@ if CUT:
         rn = recv_np if lay_ == "block" else (recv_np % NL if lay_ == "pure" else recv_np % NL * 3 + recv_np // NL)
         bad = int((recv.cpu().numpy() != rn).sum())
         print(f"  {nm}" + (f"  ⚠️ 受け手の表の書き替えが {bad:,}本ちがう" if bad else ""), flush=True)
-        for impl in ("素", "1核", "2核"):
+        for impl in (("素", "1核") if nm == names[0] else ()) + ("和は外", "和も番号も外"):
             try:
                 a_ = [agree(*[x for k_, x in enumerate(line_call(impl, send, post_for(pk), nb, mode)) if k_ < 4], nb, il) for _ in range(2)]
             except Exception as ex:
                 print(f"      {impl}：✗ {type(ex).__name__} {str(ex)[:120]}", flush=True)
                 continue
             print(f"      {impl}：{a_[0][1]}" + ("" if a_[0] == a_[1] else f" ／ 2回目 {a_[1][1]}"), flush=True)
-            if impl != "素" and a_[0][0] and a_[1][0] and not bad:
+            if impl not in ("素", "1核") and a_[0][0] and a_[1][0] and not bad:
                 good.setdefault(nm, []).append(impl)
     del recv_np
     keep = (fired.clone(), tr[:, 1].clone())                 # あとで グラフに撮った形も同じ答えかを見る
