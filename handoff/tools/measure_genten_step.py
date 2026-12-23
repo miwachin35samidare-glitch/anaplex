@@ -55,7 +55,8 @@ if TEST:
     K, K_EYE = 40, 20
     N_HIP, N_OUT, N_SIG, N_EAR, N_EYE = 40, 20, 12, 16, 600
 else:
-    TS, TW, TH = 32, 7, 6
+    TS = 32
+    TW, TH = (int(x) for x in os.environ.get("ANAPLEX_GT_TILES", "7x6").split("x"))   # 一枚のタイルの数（何体なら実時間に乗るかを測る。12-23）
     K, K_EYE = 2800, 1000
     N_HIP, N_OUT, N_SIG, N_EAR, N_EYE = 3500, 1120, 512, 800, 55680
 if X2:
@@ -246,7 +247,7 @@ def deliver_slow():
     n_over.add_((tot > C).long())
 
 if BAKED:
-    EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=256, layout="block" if os.environ.get("ANAPLEX_GT_SPLIT", "1") != "0" else "inter")   # 12-23【測】fused 1.3ms ／ 5組の bmm 4.3ms
+    EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=256, layout="block" if os.environ.get("ANAPLEX_GT_SPLIT", "0") != "0" else "inter")   # 12-23【測】fused 1.3ms ／ 5組の bmm 4.3ms
     own = torch.zeros(NL, dtype=torch.bool, device=dev)
     n_own = torch.zeros((), dtype=torch.long, device=dev)
     print(f"焼いた素子：15型（一人で撃つ体 {int((typ >= 12).sum()):,}）・詰め {EL.padded():,}（体 {NL:,}）・口 3本", flush=True)
@@ -382,7 +383,7 @@ def learn_chunk():
     l_base.add_(CS)
     l_base.remainder_(CS * SPLIT)
 _lcc = torch.compile(_line_c, dynamic=False) if FAST else _line_c
-OD = Plan_(port, NP, "floor" if NP == 1 else ([[0], [1], [2]] if os.environ.get("ANAPLEX_GT_SPLIT", "1") != "0" else "one"))
+OD = Plan_(port, NP, "floor" if NP == 1 else ([[0], [1], [2]] if os.environ.get("ANAPLEX_GT_SPLIT", "0") != "0" else "one"))
 tag = torch.zeros(E + 1 if TAG else 1, dtype=torch.float16, device=dev)
 send = torch.zeros(N, dtype=torch.bool, device=dev)
 carry_s = torch.zeros(N, dtype=torch.bool, device=dev)
@@ -652,17 +653,22 @@ if CUT:
             t_, _ = measure(f"線：{nm}", False, True, 1.0)
             res.setdefault(nm, []).append(t_); ods[nm] = od
     print("CPU の答えと照らしてから、合った形だけ時間を測る", flush=True)
-    floor = Plan_(port, 1, "floor")
-    one_form("口なし（床）", floor)
-    one_form("口なし・置き場所だけ 2倍（空き）", Plan_(port, 1, "floor", 2))
-    one_form("口なし・置き場所だけ 3倍（空き）", Plan_(port, 1, "floor", 3))
-    one_form("3口・番号だけ 3倍（口はどれも 0番）", Plan_(port * 0, 3, "one"))
-    one_form("3口・1回で", Plan_(port, 3, "one"))
-    one_form("3口・口ごとに 3回", Plan_(port, 3, [[0], [1], [2]]))
-    one_form("3口・興奮と抑えの 2回", Plan_(port, 3, [[0], [1, 2]]))
-    one_form("4口・口ごとに 4回", Plan_(port4, 4, [[0], [3], [1], [2]]))
-    one_form("4口・興奮 2回 ＋ 抑え 1回", Plan_(port4, 4, [[0], [3], [1, 2]]))
-    one_form("口なし（床）", floor)                          # 回の中のずれを見る
+    SIZE = "--size" in sys.argv                             # 大きさだけを比べる：3口・4口を 1回で足す形だけ
+    if SIZE:
+        one_form("3口・1回で", Plan_(port, 3, "one"))
+        one_form("4口・1回で", Plan_(port4, 4, "one"))
+    else:
+        floor = Plan_(port, 1, "floor")
+        one_form("口なし（床）", floor)
+        one_form("口なし・置き場所だけ 2倍（空き）", Plan_(port, 1, "floor", 2))
+        one_form("口なし・置き場所だけ 3倍（空き）", Plan_(port, 1, "floor", 3))
+        one_form("3口・番号だけ 3倍（口はどれも 0番）", Plan_(port * 0, 3, "one"))
+        one_form("3口・1回で", Plan_(port, 3, "one"))
+        one_form("3口・口ごとに 3回", Plan_(port, 3, [[0], [1], [2]]))
+        one_form("3口・興奮と抑えの 2回", Plan_(port, 3, [[0], [1, 2]]))
+        one_form("4口・口ごとに 4回", Plan_(port4, 4, [[0], [3], [1], [2]]))
+        one_form("4口・興奮 2回 ＋ 抑え 1回", Plan_(port4, 4, [[0], [3], [1, 2]]))
+        one_form("口なし（床）", floor)                          # 回の中のずれを見る
     # 素子：CPU で回した撃ちと 200周 照らす
     gc = torch.Generator().manual_seed(3)
     seq = [(torch.poisson(torch.tensor([0.26, 0.085, 0.085]).repeat(NL) * 4, generator=gc) * 0.25, torch.rand(NL, generator=gc)) for _ in range(200)]
@@ -670,7 +676,7 @@ if CUT:
     for x_, u_ in seq:
         o_ = torch.zeros(NL, dtype=torch.bool); ec.step(x_, u_, o_); out_c.append(o_)
     n_ = int(sum(int(w_.sum()) for w_ in out_c)); eres = {}
-    for sg in (256, 512, 1024):
+    for sg in ((256,) if SIZE else (256, 512, 1024)):
         EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=sg, layout="inter")
         bad, o_ = 0, torch.zeros(NL, dtype=torch.bool, device=dev)
         for (x_, u_), w_ in zip(seq, out_c):
