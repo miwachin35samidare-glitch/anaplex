@@ -189,12 +189,18 @@ print(f"受ける線（一枚）：平均 {in_deg.mean():,.0f}・99% {torch.quan
 del in_deg
 if ERR:                                                     # 誤差の体へ入る興奮の線の 半分を「予測」の口（3）へ【仮】。ほかは 送り手の向きのまま
     is_err_t = torch.tensor(err_c > 0, device=dev)
+    deg_p = torch.zeros(N, dtype=torch.long, device=dev)     # 送り手ごとの 予測の線の数
     for a_ in range(0, N, 4096):
         b_ = min(a_ + 4096, N); lo_, hi_ = int(start[a_]), int(start[b_])
         pt = torch.repeat_interleave(port[a_:b_], deg_t[a_:b_]); rr = recv[lo_:hi_].long()
         pt = torch.where((pt == 0) & is_err_t[rr] & (torch.rand(hi_ - lo_, device=dev) < 0.5), 3, pt)
         recv[lo_:hi_] = (rr * 4 + pt).to(torch.int32)
-    del pt, rr
+        # 予測の線を 送り手ごとの並びの頭に寄せる（撃った LATE 周あとに 予測の線だけ もう一度訪ねるため。12-24）
+        sn = torch.repeat_interleave(torch.arange(b_ - a_, device=dev), deg_t[a_:b_])
+        od_ = torch.argsort(sn * 2 + (pt != 3).long(), stable=True)
+        recv[lo_:hi_] = recv[lo_:hi_][od_]; wgt[lo_:hi_] = wgt[lo_:hi_][od_]
+        deg_p[a_:b_] = torch.bincount(sn[pt == 3], minlength=b_ - a_)
+    del pt, rr, sn, od_
 
 # ---- 1周に撃つ辺の箱の大きさ（見込み ＋ 8σ）----
 p_np = rate * STEP_MS / 1000.0 / CYC
@@ -293,7 +299,7 @@ def _el_core(tr_, I_, p0, p1, p2, W1_, B1_, W2_, B2_, v_, vd_):
 
 # 12-23【測】arkhe（probe_scan）：大きさを固定したコンパイル（dynamic=False）の中の累積和は、64,000個から毎回 違う答えを出す（素の形と dynamic=True は合う）
 #   ⇒ 累積和は コンパイルの外で取り、下の核には答えを渡す
-def _line_c(lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: int, nb: int, ep: bool = False):
+def _line_c(lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: int, nb: int, ep: bool = False, late: bool = False):
     """撃った線をたどって 受け手の口へ足し込む ＋ 撃った辺の印（印 += 受け手の短い跡。測りのための形で、式は §9-4 で決める）
     送り手の並び（lens・csum・start_・port_）は どんな順でもよい。start_ は送り手の数 ＋ 1（終わりに余り1つ）"""
     fit = csum <= jj_.shape[0]                           # 箱に丸ごと入る送り手だけ（あふれた送り手は次の周へ）
@@ -312,6 +318,8 @@ def _line_c(lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: in
     out = torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2)
     if tag_ is None:
         return out, tot, e2, carry
+    if ep:
+        valid = valid & ((ix & 3) != 3) if late else valid
     nt = (tag_[e2].float() + 0.1 * post_[r] * valid).to(tag_.dtype)
     return out, tot, e2, carry, nt
 
@@ -337,7 +345,7 @@ class Part:
     def call(self, send_, compiled=True):
         lens = torch.where(send_ if self.idx is None else send_[self.idx], self.deg, 0)
         r_ = (_lcc if compiled else _line_c)(lens, lens.cumsum(0), self.start, self.jj, wgt, recv, tag if TAG else None, tr[:, 1], self.port,
-                                            NL * self.nb * self.wide, self.nb, ERR)
+                                            NL * self.nb * self.wide, self.nb, ERR, bool(ERR and TAG and int(os.environ.get("ANAPLEX_GT_LATE", "40"))))
         return r_ if TAG else (*r_, None)
 
 class Plan_:
@@ -436,8 +444,43 @@ def deliver():
         n_over.add_(cr.any().long())
         n_carry.add_(cr.sum())
 
+# 予測の線の印（12-24、genten_learn_small【測】）：撃った瞬間でなく LATE 周あとに 受け手の「実際 − 予測」を付ける。訪ねるのは予測の線だけ（ANAPLEX_GT_LATE、0 で無し。10 の倍数）
+LATE = int(os.environ.get("ANAPLEX_GT_LATE", "40")) if ERR and TAG else 0
+if LATE:
+    assert LATE % CYC == 0
+    dp_ = deg_p.cpu().numpy().astype(float)
+    me_p, sd_p = float((p_np * dp_).sum()), float(np.sqrt((p_np * (1 - p_np) * dp_ ** 2).sum()))
+    jj_p = torch.arange(int(me_p + BOX_SIG * sd_p) + 4096, device=dev)
+    ring = torch.zeros(LATE // CYC, CYC, N, dtype=torch.bool, device=dev)
+    r_ptr = torch.zeros(1, dtype=torch.long, device=dev)
+    carry_p = torch.zeros(N, dtype=torch.bool, device=dev)
+    diff_t = torch.zeros(NL, device=dev)
+    print(f"もう一度訪ねる：{LATE}周あと・予測の線だけ {int(deg_p.sum()):,}本（全部の {float(deg_p.sum()) / E * 100:.1f}%）・1周に 見込み {me_p:,.0f}・箱 {len(jj_p):,}", flush=True)
+
+def _late_c(lens, csum, start_, jj_, recv_, tag_, diff_):
+    fit = csum <= jj_.shape[0]
+    tot = torch.where(fit, csum, torch.zeros_like(csum)).max()
+    valid = jj_ < tot
+    s_ = torch.searchsorted(csum, jj_, right=True).clamp(max=start_.shape[0] - 2)
+    e2 = start_[s_] + (jj_ - (csum[s_] - lens[s_]))
+    e2 = torch.where(valid, e2, torch.full_like(e2, recv_.shape[0] - 1))
+    return e2, (tag_[e2].float() + 0.1 * diff_[recv_[e2].long() >> 2] * valid).to(tag_.dtype), (lens > 0) & ~fit
+
+_latec = torch.compile(_late_c, dynamic=False) if FAST else _late_c
+
+def late_visit(c):
+    """この周（c）に LATE 周前に撃った送り手の 予測の線を訪ねる。そのあと 今の撃ちを しまう"""
+    old = ring.index_select(0, r_ptr)[0, c]
+    lens = torch.where(old | carry_p, deg_p, 0)
+    diff_t.copy_(EL.trk[:, 0] - EL.trk[:, 6])
+    e2, nt, cr = _latec(lens, lens.cumsum(0), start_t, jj_p, recv, tag, diff_t)
+    tag.index_put_((e2,), nt); carry_p.copy_(cr)
+    ring[:, c].index_copy_(0, r_ptr, fired[None])
+
 def one_step(do_elem, do_line, do_learn=False):
-    for _ in range(CYC):
+    if LATE and do_line:
+        r_ptr.add_(1).remainder_(LATE // CYC)
+    for c_ in range(CYC):
         fired.copy_(torch.rand(N, device=dev) < p_cyc * rate_scale)
         tr.mul_(tr_decay).add_(fired[:NL].float()[:, None])
         pre_tr.mul_(pre_decay).add_(fired.float())
@@ -447,6 +490,8 @@ def one_step(do_elem, do_line, do_learn=False):
             I_nxt.zero_()
             deliver()
             I_now.copy_(I_nxt)
+            if LATE:
+                late_visit(c_)
     if do_learn:
         learn_chunk()
 
@@ -633,7 +678,7 @@ if CUT:
         et = torch.tensor(en, device=dev)
         r_ = recv[et].long().cpu().numpy()
         if ERR:
-            return en, np.bincount(r_, weights=wgt[et].float().cpu().numpy(), minlength=NL * 4), (0.1 * tr[:, 1].cpu().numpy()[r_ >> 2]).astype(np.float16).astype(np.float64)
+            return en, np.bincount(r_, weights=wgt[et].float().cpu().numpy(), minlength=NL * 4), np.where(((r_ & 3) == 3) & (LATE > 0), 0.0, 0.1 * tr[:, 1].cpu().numpy()[r_ >> 2]).astype(np.float16).astype(np.float64)
         ix = r_ if od.kind == "floor" else (r_ * od.nports + ps if od.layout == "inter" else ps * NL + r_)
         return en, np.bincount(ix, weights=wgt[et].float().cpu().numpy(), minlength=NL * od.nports), (0.1 * tr[:, 1].cpu().numpy()[r_]).astype(np.float16).astype(np.float64)
     def prep(od):
@@ -673,6 +718,30 @@ if CUT:
             res.setdefault(nm, []).append(t_); ods[nm] = od
     print("CPU の答えと照らしてから、合った形だけ時間を測る", flush=True)
     SIZE = "--size" in sys.argv                             # 大きさだけを比べる：3口・4口を 1回で足す形だけ
+    if LATE:                                                # もう一度訪ねる核：CPU で出した答えと照らす（1回・グラフ）
+        EL.trk[:, 0] = torch.rand(NL, device=dev); EL.trk[:, 6] = torch.rand(NL, device=dev)
+        fired.copy_(torch.rand(N, device=dev) < p_cyc); f_ = np.nonzero(fired.cpu().numpy())[0]; dpn = deg_p.cpu().numpy()
+        en = np.concatenate([np.arange(start[i], start[i] + dpn[i]) for i in f_]); rn = recv[torch.tensor(en, device=dev)].long().cpu().numpy()
+        want = (0.1 * (EL.trk[:, 0] - EL.trk[:, 6]).cpu().numpy()[rn >> 2]).astype(np.float16).astype(np.float64)
+        def lv_():
+            late_visit(3)
+        res_l = []
+        for k_ in range(3 if gpu else 2):
+            ring.zero_(); ring[0, 3] = fired; r_ptr.zero_(); tag.zero_(); carry_p.zero_()
+            if k_ == 2:
+                g_ = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g_):
+                    lv_()
+                ring.zero_(); ring[0, 3] = fired; r_ptr.zero_(); tag.zero_(); carry_p.zero_(); g_.replay()
+            else:
+                lv_()
+            sync(); d_ = float(np.abs(tag[torch.tensor(en, device=dev)].double().cpu().numpy() - want).max())
+            res_l.append((d_ < 1e-3 and int(torch.count_nonzero(tag)) == int(np.count_nonzero(want)) and bool(((rn & 3) == 3).all()) and not bool(carry_p.any()), d_))
+        ok_l = all(x[0] for x in res_l)
+        print(f"  {'○' if ok_l else '✗'} もう一度訪ねる核：印の違い {max(x[1] for x in res_l):.1e}・訪ねた線 {len(en):,}", flush=True)
+        ring.zero_(); tag.zero_(); r_ptr.zero_(); carry_p.zero_(); EL.trk.zero_()
+        if not ok_l:
+            sys.exit("  ⚠️ 答えと合わない ⇒ 時間は測らない")
     if ERR:
         one_form("4口・口は線ごと・1回で", Plan_(port, 4, "one"))
     elif SIZE:
