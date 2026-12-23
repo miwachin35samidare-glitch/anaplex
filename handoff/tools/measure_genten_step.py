@@ -445,6 +445,7 @@ def deliver():
         n_carry.add_(cr.sum())
 
 # 予測の線の印（12-24、genten_learn_small【測】）：撃った瞬間でなく LATE 周あとに 受け手の「実際 − 予測」を付ける。訪ねるのは予測の線だけ（ANAPLEX_GT_LATE、0 で無し。10 の倍数）
+#   【人と違う】人の切片では 送り手が先の組は弱まる（Verhoog 2013）・【人では未確認】撃ちでなく差で動かす（組み表_原点の形_案 §7b）
 LATE = int(os.environ.get("ANAPLEX_GT_LATE", "40")) if ERR and TAG else 0
 if LATE:
     assert LATE % CYC == 0
