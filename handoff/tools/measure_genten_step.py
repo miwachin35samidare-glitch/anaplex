@@ -35,6 +35,8 @@ if BAKED:
     import genten_elem as GE
     if not os.path.exists(ELEM):
         sys.exit(f"焼いた素子 {ELEM} が見つからない（この道具と同じ所に置く）")
+# 12-24：誤差の体が入った素子（v8、17型）なら 口は 4本で、口は線ごとに持つ（同じ体が 上へは「実際」・下へは「予測」を送るため）。線の受け手の番号に 口を詰める（受け手×4 ＋ 口）
+ERR = BAKED and np.load(ELEM)["W1"].shape[0] == 17
 WARM = int(args[0]) if args else 300
 NS = int(args[1]) if len(args) > 1 else 300
 DUTY = float(os.environ.get("ANAPLEX_DUTY", "0.95"))
@@ -77,7 +79,11 @@ tau_i = g_np.integers(0, 4, size=NL)
 typ = kind * 4 + tau_i
 SELF = float(os.environ.get("ANAPLEX_GT_SELF", "0.1"))     # 一人で撃つ体の割合（ノブ）
 if BAKED:
-    typ = GE.assign_types(kind, tau_i, np.random.default_rng(1).random(NL) < SELF)   # 別のくじ（相手の数の引き方を 前の形と同じに保つ）
+    err_c = np.zeros(NL, dtype=int)
+    if ERR:                                                 # 誤差の体：一枚の興奮の体の 半分（来た・来ない 半々）【仮】値段を見るための置き方
+        u_ = np.random.default_rng(2).random(NL)
+        err_c = np.where((kind == 0) & (np.arange(NL) < N_SH), np.where(u_ < 0.25, 1, np.where(u_ < 0.5, 2, 0)), 0)
+    typ = GE.assign_types(kind, tau_i, np.random.default_rng(1).random(NL) < SELF, err_c if ERR else None)   # 別のくじ（相手の数の引き方を 前の形と同じに保つ）
 rate = np.where(kind == 0, 3.3, 4.7)
 rate = np.concatenate([rate, np.full(N_EAR + N_EYE, 3.3)])
 p_cyc = torch.tensor(rate * STEP_MS / 1000.0 / CYC, dtype=torch.float32, device=dev)
@@ -122,7 +128,7 @@ eye_v = torch.rand(N_EYE, device=dev)
 is_inh = torch.zeros(N, dtype=torch.bool, device=dev)
 is_inh[:NL] = torch.tensor(kind > 0, device=dev)
 # 受け手の 3本の口（--baked）：口は送り手の向きで決まる ⇒ 線には持たせず 送り手から引く。足し込む先は 体ごとに 3口ずつ並べる（受け手×3 ＋ 口、12-23）
-NP = 3 if BAKED else 1
+NP = (4 if ERR else 3) if BAKED else 1
 port = torch.zeros(N, dtype=torch.long, device=dev)
 port[:NL] = torch.tensor(kind, device=dev)
 if BAKED:   # 重さ：1体が受ける量の平均を 焼いたときの強さ 1倍（1ms に 0.24・0.08・0.08）にそろえる（値段の測りのための置き方。始めの重さは §9-4 で決める）
@@ -181,6 +187,14 @@ for lo_ in range(0, E, CH):
 in_deg = in_deg[:N_SH].float()
 print(f"受ける線（一枚）：平均 {in_deg.mean():,.0f}・99% {torch.quantile(in_deg[torch.randperm(N_SH, device=dev)[:20000]], 0.99):,.0f}・最大 {in_deg.max():,.0f}", flush=True)
 del in_deg
+if ERR:                                                     # 誤差の体へ入る興奮の線の 半分を「予測」の口（3）へ【仮】。ほかは 送り手の向きのまま
+    is_err_t = torch.tensor(err_c > 0, device=dev)
+    for a_ in range(0, N, 4096):
+        b_ = min(a_ + 4096, N); lo_, hi_ = int(start[a_]), int(start[b_])
+        pt = torch.repeat_interleave(port[a_:b_], deg_t[a_:b_]); rr = recv[lo_:hi_].long()
+        pt = torch.where((pt == 0) & is_err_t[rr] & (torch.rand(hi_ - lo_, device=dev) < 0.5), 3, pt)
+        recv[lo_:hi_] = (rr * 4 + pt).to(torch.int32)
+    del pt, rr
 
 # ---- 1周に撃つ辺の箱の大きさ（見込み ＋ 8σ）----
 p_np = rate * STEP_MS / 1000.0 / CYC
@@ -247,10 +261,10 @@ def deliver_slow():
     n_over.add_((tot > C).long())
 
 if BAKED:
-    EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=256, layout="block" if os.environ.get("ANAPLEX_GT_SPLIT", "0") != "0" else "inter")   # 12-23【測】fused 1.3ms ／ 5組の bmm 4.3ms
+    EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=256, layout="block" if os.environ.get("ANAPLEX_GT_SPLIT", "0") != "0" and not ERR else "inter", ports=NP)   # 12-23【測】fused 1.3ms ／ 5組の bmm 4.3ms
     own = torch.zeros(NL, dtype=torch.bool, device=dev)
     n_own = torch.zeros((), dtype=torch.long, device=dev)
-    print(f"焼いた素子：15型（一人で撃つ体 {int((typ >= 12).sum()):,}）・詰め {EL.padded():,}（体 {NL:,}）・口 3本", flush=True)
+    print(f"焼いた素子：{17 if ERR else 15}型（一人で撃つ体 {int(((typ >= 12) & (typ < 15)).sum()):,}・誤差の体 {int((typ >= 15).sum()):,}）・詰め {EL.padded():,}（体 {NL:,}）・口 {NP}本", flush=True)
 # 速い形：興奮・細胞体側の抑え・樹状突起側の抑え の 3つごとに 4型を詰めて bmm（詰めの無駄を減らす）・線は 1つの核に
 pads = []
 for k in range(0 if BAKED else 3):
@@ -279,7 +293,7 @@ def _el_core(tr_, I_, p0, p1, p2, W1_, B1_, W2_, B2_, v_, vd_):
 
 # 12-23【測】arkhe（probe_scan）：大きさを固定したコンパイル（dynamic=False）の中の累積和は、64,000個から毎回 違う答えを出す（素の形と dynamic=True は合う）
 #   ⇒ 累積和は コンパイルの外で取り、下の核には答えを渡す
-def _line_c(lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: int, nb: int):
+def _line_c(lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: int, nb: int, ep: bool = False):
     """撃った線をたどって 受け手の口へ足し込む ＋ 撃った辺の印（印 += 受け手の短い跡。測りのための形で、式は §9-4 で決める）
     送り手の並び（lens・csum・start_・port_）は どんな順でもよい。start_ は送り手の数 ＋ 1（終わりに余り1つ）"""
     fit = csum <= jj_.shape[0]                           # 箱に丸ごと入る送り手だけ（あふれた送り手は次の周へ）
@@ -291,7 +305,10 @@ def _line_c(lens, csum, start_, jj_, wgt_, recv_, tag_, post_, port_, n_recv: in
     e2 = torch.where(valid, e2, torch.full_like(e2, recv_.shape[0] - 1))
     r = recv_[e2].long()
     c2 = wgt_[e2].float() * valid
-    ix = r * nb + port_[s_] if nb > 1 else r
+    if ep:                                               # 口は線の番号に詰めてある
+        ix, r = r, r >> 2
+    else:
+        ix = r * nb + port_[s_] if nb > 1 else r
     out = torch.zeros(n_recv, device=wgt_.device).index_add(0, ix, c2)
     if tag_ is None:
         return out, tot, e2, carry
@@ -320,7 +337,7 @@ class Part:
     def call(self, send_, compiled=True):
         lens = torch.where(send_ if self.idx is None else send_[self.idx], self.deg, 0)
         r_ = (_lcc if compiled else _line_c)(lens, lens.cumsum(0), self.start, self.jj, wgt, recv, tag if TAG else None, tr[:, 1], self.port,
-                                            NL * self.nb * self.wide, self.nb)
+                                            NL * self.nb * self.wide, self.nb, ERR)
         return r_ if TAG else (*r_, None)
 
 class Plan_:
@@ -355,7 +372,7 @@ def _learn_core(base_, ar_, ends_, recv_, wgt_, pre_, post_, sig_, n_e: int):
     idx = torch.where(valid, idx, torch.zeros_like(idx))
     snd = torch.searchsorted(ends_, idx, right=True)
     r = recv_[idx].long()
-    dw = 1e-4 * sig_ * pre_[snd] * post_[r % post_.shape[0] if NP > 1 else r] * valid
+    dw = 1e-4 * sig_ * pre_[snd] * post_[r >> 2 if ERR else (r % post_.shape[0] if NP > 1 else r)] * valid
     return idx, (wgt_[idx].float() + dw).to(wgt_.dtype)
 
 _lrc = torch.compile(_learn_core, dynamic=False) if FAST else _learn_core
@@ -383,7 +400,7 @@ def learn_chunk():
     l_base.add_(CS)
     l_base.remainder_(CS * SPLIT)
 _lcc = torch.compile(_line_c, dynamic=False) if FAST else _line_c
-OD = Plan_(port, NP, "floor" if NP == 1 else ([[0], [1], [2]] if os.environ.get("ANAPLEX_GT_SPLIT", "0") != "0" else "one"))
+OD = Plan_(port, NP, "floor" if NP == 1 else ([[0], [1], [2]] if os.environ.get("ANAPLEX_GT_SPLIT", "0") != "0" and not ERR else "one"))
 tag = torch.zeros(E + 1 if TAG else 1, dtype=torch.float16, device=dev)
 send = torch.zeros(N, dtype=torch.bool, device=dev)
 carry_s = torch.zeros(N, dtype=torch.bool, device=dev)
@@ -391,7 +408,7 @@ n_carry = torch.zeros((), dtype=torch.long, device=dev)
 
 def elements():
     if BAKED:
-        EL.step(I_now[:NL * 3], torch.rand(NL, device=dev), own)
+        EL.step(I_now[:NL * (4 if ERR else 3)], torch.rand(NL, device=dev), own)
         n_own.add_(own.sum())
         return
     if not FAST:
@@ -615,6 +632,8 @@ if CUT:
         ps = np.repeat(od.port.cpu().numpy()[s_], deg[s_])
         et = torch.tensor(en, device=dev)
         r_ = recv[et].long().cpu().numpy()
+        if ERR:
+            return en, np.bincount(r_, weights=wgt[et].float().cpu().numpy(), minlength=NL * 4), (0.1 * tr[:, 1].cpu().numpy()[r_ >> 2]).astype(np.float16).astype(np.float64)
         ix = r_ if od.kind == "floor" else (r_ * od.nports + ps if od.layout == "inter" else ps * NL + r_)
         return en, np.bincount(ix, weights=wgt[et].float().cpu().numpy(), minlength=NL * od.nports), (0.1 * tr[:, 1].cpu().numpy()[r_]).astype(np.float16).astype(np.float64)
     def prep(od):
@@ -654,7 +673,9 @@ if CUT:
             res.setdefault(nm, []).append(t_); ods[nm] = od
     print("CPU の答えと照らしてから、合った形だけ時間を測る", flush=True)
     SIZE = "--size" in sys.argv                             # 大きさだけを比べる：3口・4口を 1回で足す形だけ
-    if SIZE:
+    if ERR:
+        one_form("4口・口は線ごと・1回で", Plan_(port, 4, "one"))
+    elif SIZE:
         one_form("3口・1回で", Plan_(port, 3, "one"))
         one_form("4口・1回で", Plan_(port4, 4, "one"))
     else:
@@ -671,13 +692,13 @@ if CUT:
         one_form("口なし（床）", floor)                          # 回の中のずれを見る
     # 素子：CPU で回した撃ちと 200周 照らす
     gc = torch.Generator().manual_seed(3)
-    seq = [(torch.poisson(torch.tensor([0.26, 0.085, 0.085]).repeat(NL) * 4, generator=gc) * 0.25, torch.rand(NL, generator=gc)) for _ in range(200)]
-    ec, out_c = GE.Elements(ELEM, typ, "cpu", compile=False, form="block", layout="inter"), []
+    seq = [(torch.poisson(torch.tensor([0.26, 0.085, 0.085] + ([0.26] if ERR else [])).repeat(NL) * 4, generator=gc) * 0.25, torch.rand(NL, generator=gc)) for _ in range(200)]
+    ec, out_c = GE.Elements(ELEM, typ, "cpu", compile=False, form="block", layout="inter", ports=NP), []
     for x_, u_ in seq:
         o_ = torch.zeros(NL, dtype=torch.bool); ec.step(x_, u_, o_); out_c.append(o_)
     n_ = int(sum(int(w_.sum()) for w_ in out_c)); eres = {}
-    for sg in ((256,) if SIZE else (256, 512, 1024)):
-        EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=sg, layout="inter")
+    for sg in ((256,) if SIZE or ERR else (256, 512, 1024)):
+        EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=sg, layout="inter", ports=NP)
         bad, o_ = 0, torch.zeros(NL, dtype=torch.bool, device=dev)
         for (x_, u_), w_ in zip(seq, out_c):
             EL.step(x_.to(dev), u_.to(dev), o_); bad += int((o_.cpu() ^ w_).sum())
@@ -699,9 +720,9 @@ if CUT:
         if not c_:
             continue
         nm = min(c_, key=lambda k_: min(res[k_])); OD = ods[nm]
-        EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=sg, layout=OD.layout if nb == 3 else "block")
+        EL = GE.Elements(ELEM, typ, dev, compile=FAST, form="fused", seg=sg, layout=OD.layout if nb == NP else "block", ports=NP)
         t_, _ = measure(f"{nb}口の一番速い組（{nm} ／ 素子 段 {sg}）で 全部 ＋ 学び", True, True, 1.0, True)
-        print(f"  ⇒ {nb}口：全部 ＋ 学び {t_:.2f}ms（実時間の {t_ / STEP_MS * 100:.0f}%）・休み 0.95 なら {t_ / 0.95:.2f}ms（{t_ / 0.95 / STEP_MS * 100:.0f}%）" + ("（素子はまだ 3口ぶん）" if nb == 4 else ""), flush=True)
+        print(f"  ⇒ {nb}口：全部 ＋ 学び {t_:.2f}ms（実時間の {t_ / STEP_MS * 100:.0f}%）・休み 0.95 なら {t_ / 0.95:.2f}ms（{t_ / 0.95 / STEP_MS * 100:.0f}%）" + ("（素子はまだ 3口ぶん）" if nb == 4 and not ERR else ""), flush=True)
     if gpu:
         print(f"VRAM：使用の山 {torch.cuda.max_memory_allocated() / 2 ** 30:.2f}GiB", flush=True)
     sys.exit(0)

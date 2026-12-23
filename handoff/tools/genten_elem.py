@@ -1,6 +1,8 @@
 """genten_elem — 焼いた素子（genten_bake の npz）を網の中で 1周ぶん回す部品（原点の形、12-22）
   入力は 3本の口：興奮・細胞体側の抑え・樹状突起側の抑え（その周に着いた重みの和、どれも 0 以上）
   体ごとに持つもの：口ごとの 5ms の電流 3つ ＋ 素子に入れる跡 7つ（興奮10ms・細胞体側10ms・樹状突起側10ms・自分10ms・自分τ閾・自分2ms・q＝興奮の型τ）＋ ずれ
+  v8（12-24）：誤差の体 2型（15 来た・16 来ない）が足された 17型の npz では 口は 4本（3 ＝ 上からの予測）。誤差の体は 1つ目の跡と q の席を 実際・予測の跡（どちらも tc ms）に使う。
+    ほかの型は 4本目の口を読まない。ports=3 なら 前と同じ計算
   1周の順は genten_bake の run と同じ：着いた入力を足す → 跡 → 焼いた網 → くじ → 自分の撃ちの跡。不応も外から足さない（素子に焼いてある）
   確かめ：check_genten_elem.py（genten_bake と同じ入力・同じくじで 撃ちが 1つずつ一致するか）
 """
@@ -11,18 +13,22 @@ import torch
 DT = 10.67 / 10
 
 
-def assign_types(kind, tau_i, is_self):
-    """向き（0 興奮・1 細胞体側の抑え・2 樹状突起側の抑え）・時定数の段・一人で撃つか ⇒ npz の型の番号（12型 ＋ 一人で撃つ型 3）"""
-    return np.where(is_self, 12 + kind, kind * 4 + tau_i)
+def assign_types(kind, tau_i, is_self, err=None):
+    """向き（0 興奮・1 細胞体側の抑え・2 樹状突起側の抑え）・時定数の段・一人で撃つか ⇒ npz の型の番号（12型 ＋ 一人で撃つ型 3）
+    err：0 誤差の体でない・1 来た・2 来ない ⇒ 15・16"""
+    t = np.where(is_self, 12 + kind, kind * 4 + tau_i)
+    return t if err is None else np.where(np.asarray(err) > 0, 14 + np.asarray(err), t)
 
 
 class Elements:
     """form：groups（12-22 昼の形。5組に詰めて bmm を 5回ずつ）／ block（全部の型を 同じ長さの段に切って bmm 1回ずつ）／ fused（block と同じ並びで、掛け算を bmm に出さず 1つの核に）
        layout：block（口ごとに n 体ずつ）／ inter（体ごとに 3口ずつ）。どの形も 計算の中身は同じ"""
-    def __init__(self, npz, typ, dev, seed=0, offset=None, compile=True, form="groups", layout="block", seg=512):
+    def __init__(self, npz, typ, dev, seed=0, offset=None, compile=True, form="groups", layout="block", seg=512, ports=3):
         d = np.load(npz)
-        assert d["W1"].shape == (15, 8, 32), "genten_bake v4 以降の 15型の npz が要る"
+        NT = d["W1"].shape[0]
+        assert d["W1"].shape[1:] == (8, 32) and NT in (15, 17), "15型（v4〜v7b）か 17型（v8）の npz が要る"
         typ = np.asarray(typ)
+        assert typ.max() < NT and (ports == 4 or typ.max() < 15) and (ports == 3 or form != "groups"), "誤差の体は 口 4本・block か fused で"
         self.n, self.dev = len(typ), dev
         f = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32, device=dev)
         # 入力の標準化（平均と幅）は 1段目の重みへ畳み込む ⇒ 毎周の掛け算が増えない
@@ -44,12 +50,16 @@ class Elements:
         if offset is None:                                   # 体ごとのずれ（genten_bake と同じ：SD 0.08、一人で撃つ型は ＋1.1）
             offset = np.random.default_rng(seed).normal(0, 0.08, self.n) + 1.1 * d["self_type"][typ]
         self.offset = f(offset)
-        self.cur = torch.zeros(self.n, 3, device=dev)
+        self.ports = ports
+        self.cur = torch.zeros(self.n, ports, device=dev)
+        err = typ >= 15
+        self.err = torch.tensor(err, device=dev)
+        self.d0 = f(np.exp(-DT / d["tc"])[typ]) if "tc" in d.files else torch.full((self.n,), _D10, device=dev)
         self.trk = torch.zeros(self.n, 7, device=dev)
         self.form, self.layout = form, layout
         if form != "groups":
             rows, rt = [], []
-            for t in range(15):
+            for t in range(NT):
                 it = np.nonzero(typ == t)[0]
                 for a in range(0, len(it), seg):
                     r = np.zeros(seg, dtype=np.int64)            # 余りは 0番の体で埋める（その出力は読まない）
@@ -64,8 +74,8 @@ class Elements:
         self._core = torch.compile(core, dynamic=False) if compile else core
 
     def step(self, inp3, u, fired_out):
-        """inp3 [3n]：口ごとに n 体ずつ並べた この周の入力 ／ u [n]：0〜1 のくじ ／ fired_out [n] bool に書く"""
-        cur, trk, s = self._core(inp3, u, self.cur, self.trk, self.offset, self.dq, self.dth, self.groups, self.layout == "inter")
+        """inp3 [ports × n]：口ごとに n 体ずつ並べた この周の入力 ／ u [n]：0〜1 のくじ ／ fired_out [n] bool に書く"""
+        cur, trk, s = self._core(inp3, u, self.cur, self.trk, self.offset, self.dq, self.dth, self.groups, self.layout == "inter", *((self.d0, self.err) if self.ports == 4 else ()))
         self.cur.copy_(cur); self.trk.copy_(trk); fired_out.copy_(s)
 
     def padded(self):
@@ -75,11 +85,16 @@ class Elements:
 _D10, _D5, _D2 = (math.exp(-DT / t) for t in (10.0, 5.0, 2.0))
 
 
-def _pre(inp3, cur, trk, offset, dq, inter):
+def _pre(inp3, cur, trk, offset, dq, inter, d0=None, err=None):
     n = offset.shape[0]
-    cur = cur * _D5 + (inp3.view(n, 3) if inter else inp3.view(3, n).t())
-    a = trk[:, :3] * _D10 + (1 - _D10) * cur
-    q = trk[:, 6] * dq + (1 - dq) * cur[:, 0]
+    if d0 is None:
+        cur = cur * _D5 + (inp3.view(n, 3) if inter else inp3.view(3, n).t())
+        a = trk[:, :3] * _D10 + (1 - _D10) * cur
+        q = trk[:, 6] * dq + (1 - dq) * cur[:, 0]
+    else:
+        cur = cur * _D5 + (inp3.view(n, 4) if inter else inp3.view(4, n).t())
+        a = torch.cat([(trk[:, 0] * d0 + (1 - d0) * cur[:, 0])[:, None], trk[:, 1:3] * _D10 + (1 - _D10) * cur[:, 1:3]], 1)
+        q = trk[:, 6] * dq + (1 - dq) * torch.where(err, cur[:, 3], cur[:, 0])
     return cur, a, q, torch.cat([a, trk[:, 3:6], q[:, None], offset[:, None]], 1)
 
 
@@ -90,18 +105,18 @@ def _post(lg, u, a, q, trk, dth):
                         trk[:, 5] * _D2 + (1 - _D2) * sf, q], 1), s
 
 
-def _core_block(inp3, u, cur, trk, offset, dq, dth, groups, inter: bool):
+def _core_block(inp3, u, cur, trk, offset, dq, dth, groups, inter: bool, d0=None, err=None):
     pad, inv, W1, B1, W2, B2 = groups
-    cur, a, q, feat = _pre(inp3, cur, trk, offset, dq, inter)
+    cur, a, q, feat = _pre(inp3, cur, trk, offset, dq, inter, d0, err)
     h = torch.tanh(torch.bmm(feat[pad], W1) + B1)
     lg = (torch.bmm(h, W2) + B2).reshape(-1)[inv]
     trk, s = _post(lg, u, a, q, trk, dth)
     return cur, trk, s
 
 
-def _core_fused(inp3, u, cur, trk, offset, dq, dth, groups, inter: bool):
+def _core_fused(inp3, u, cur, trk, offset, dq, dth, groups, inter: bool, d0=None, err=None):
     pad, inv, W1, B1, W2, B2 = groups
-    cur, a, q, feat = _pre(inp3, cur, trk, offset, dq, inter)
+    cur, a, q, feat = _pre(inp3, cur, trk, offset, dq, inter, d0, err)
     h = torch.tanh((feat[pad][:, :, :, None] * W1[:, None, :, :]).sum(2) + B1)
     lg = ((h * W2[:, None, :, 0]).sum(2) + B2[:, :, 0]).reshape(-1)[inv]
     trk, s = _post(lg, u, a, q, trk, dth)
