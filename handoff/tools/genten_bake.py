@@ -34,6 +34,8 @@ ap.add_argument("--check", default="")              # 焼いた npz を読んで
 ap.add_argument("--seed", type=int, default=0)       # 確かめのくじをずらす（12-22：ずれが測りの揺れか見る）
 ap.add_argument("--slow-mult", type=int, default=1)    # 2秒の型だけ 体を何倍にするか（12-22：撃つ数が少なく 学ぶ材料が足りない）
 ap.add_argument("--reps", type=int, default=10)      # 立ち上がり・落ち方を 上げ下げ何回の平均で測るか
+ap.add_argument("--wide", type=float, default=0)     # v9（12-24）：録る強さの上を 興奮 この倍まで・抑えは その5倍まで、口ごとに別々に。1本の重さも体ごとに 0.03〜1。0 なら前のまま
+ap.add_argument("--dend", type=int, default=0)       # v9：1 で 樹状突起側の抑えが 持っておく跡 q も割る（v3〜v8 は 50ms・300ms・2秒の型に まったく効いていなかった）
 A = ap.parse_args()
 torch.set_num_threads(max(1, torch.get_num_threads()))
 torch.manual_seed(1000 + A.seed)       # 12-22：焼きの初めの重み・混ぜる順も くじを決める（前は決めておらず、同じ指定でも同じ素子にならなかった）
@@ -61,6 +63,13 @@ def make_inputs(n, T, seed, lo, hi, jumps=False):
       （v4 で 興奮の持っておく型の落ち方が 手本より速く焼けた：q と速い跡が いつも一緒に動く録りでは 焼いた網が速い跡に頼る）"""
     g = torch.Generator().manual_seed(seed)
     scale = torch.exp(torch.empty(n).uniform_(math.log(lo), math.log(hi), generator=g))
+    wide = A.wide > 0 and jumps
+    if wide:                                                          # 口ごとに別々の強さ。興奮は半分の体を ふだんの範囲（lo〜hi）に残す
+        top = torch.tensor([A.wide, A.wide * 5, A.wide * 5])
+        s3 = torch.exp(torch.rand(n, 3, generator=g) * (torch.log(top) - math.log(lo)) + math.log(lo))
+        half = torch.rand(n, generator=g) < 0.5
+        s3[half, 0] = scale[half]
+        gw = torch.exp(torch.empty(n).uniform_(math.log(0.03), 0, generator=g))[:, None]
     tau_ou = torch.tensor([50.0, 500.0, 3000.0])[torch.randint(0, 3, (n,), generator=g)]
     a = torch.exp(-DT / tau_ou)
     base = torch.tensor([0.24, 0.08, 0.08])          # 1ms あたりの数（興奮・細胞体側・樹状突起側）
@@ -74,11 +83,11 @@ def make_inputs(n, T, seed, lo, hi, jumps=False):
         eps = torch.randn(n, 3, generator=g)
         shared = torch.randn(n, 1, generator=g)
         z = z * a[:, None] + torch.sqrt(1 - a[:, None] ** 2) * (0.6 * eps + 0.8 * shared) * 0.7
-        lam = base[None, :] * scale[:, None] * torch.exp(z - 0.245) * DT
+        lam = base[None, :] * (s3 if wide else scale[:, None]) * torch.exp(z - 0.245) * DT
         if jumps:
             hi_lo = hi_lo ^ (torch.rand(n, generator=g) < p_sw)
             lam = lam * torch.where(hi_lo, 1.8, 0.2)[:, None]
-        out[t] = torch.poisson(lam, generator=g)
+        out[t] = torch.poisson(lam / gw, generator=g) * gw if wide else torch.poisson(lam, generator=g)
     return out, scale
 
 class Cells:
@@ -125,7 +134,7 @@ class Cells:
     def teacher_p(self, cnt):
         self.step_inputs(cnt)
         now = self.ie / (1.0 + self.id_ * 0.2)
-        drive = (1 - self.gam) * now + self.gam * self.tr[:, 6] - self.is_ * 0.2 + self.offset
+        drive = (1 - self.gam) * now + self.gam * self.tr[:, 6] / (1.0 + (self.tr[:, 2] * 0.2 if A.dend else 0.0)) - self.is_ * 0.2 + self.offset
         self.v = self.v * self.dm + (1 - self.dm) * drive
         p = 0.5 * torch.sigmoid((self.v - self.th) / self.slope)
         return torch.where(self.ref > 0, torch.zeros_like(p), p)

@@ -24,6 +24,7 @@ ap.add_argument("--epochs", type=int, default=12)
 ap.add_argument("--tc", type=float, default=30.0)   # 【測】手本だけで 12-24：予測の 10ms のずれで 撃つ率 10ms 3.4Hz・30ms 0.4Hz・50ms 0.02Hz、20ms のずれで 9.5・5〜6・2〜3Hz
 
 ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--wide", type=float, default=4)     # 録る強さの上（実際・予測）。抑えは 4 なら 4倍まで・それより広ければ その5倍まで（v9、12-24）
 A = ap.parse_args()
 torch.manual_seed(1000 + A.seed)
 DT = 10.67 / 10
@@ -90,13 +91,13 @@ def run(inp, seed, nets=None, record=False):
 def train_inputs(T, seed):
     g = np.random.default_rng(seed); N = 2 * A.cells
     w = np.exp(g.uniform(math.log(0.03), 0, N))[:, None]
-    inh = np.exp(g.uniform(math.log(0.03), math.log(4), (N, 2)))
+    inh = np.exp(g.uniform(math.log(0.03), math.log(A.wide * (5 if A.wide > 4 else 1)), (N, 2)))
     a_ou = np.exp(-DT / np.array([50.0, 500.0, 3000.0])[g.integers(0, 3, N)])
     st = dict(z=np.zeros((N, 4)), a=np.zeros(N), p=np.zeros(N), i=np.ones((N, 2)))
     p_sw = DT / np.exp(g.uniform(math.log(100), math.log(2000), N))
 
     def draw(k):
-        lv = lambda m: np.exp(g.uniform(math.log(0.03), math.log(4), m))
+        lv = lambda m: np.exp(g.uniform(math.log(0.03), math.log(A.wide), m))
         a, p, mode = lv(k), lv(k), g.integers(0, 7, k)
         p = np.choose(mode, [np.zeros(k), np.zeros(k), p, a, a * 0.5, a * 1.5, p])
         a = np.where((mode == 0) | (mode == 2), 0.0, a)
