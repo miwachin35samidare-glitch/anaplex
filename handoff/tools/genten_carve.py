@@ -17,8 +17,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 ap = argparse.ArgumentParser()
 for k, v in dict(npz=os.path.join(HERE, "../data/genten_elem_v9.npz"), learn="all", save="", tag="").items(): ap.add_argument("--" + k, default=v)
-for k, v in dict(seed=0, W=50, H=32, maps=2, rewire=1, control=0, check=0, k=120, kp=200, ki=60, late=40, report=0, teach=0).items(): ap.add_argument("--" + k, type=int, default=v)
-for k, v in dict(sec=120, dur=100, etaW=0.01, etaP=0.01, etaI=0.02, prune=0.2, pprune=0.1, near=5, wrec=0.2, wear=0.3, wei=0.3, wi0=3.0, werr=0.15, wimax=20, clip=6, smax=0.03, kap=0.01, sumx=10, selfp=0.1, hzon=60, hzoff=2, earY=0.3, earS=0.6, xs=2.0).items(): ap.add_argument("--" + k, type=float, default=v)
+for k, v in dict(seed=0, W=50, H=32, maps=2, rewire=1, control=0, check=0, k=120, kp=200, ki=60, late=40, plag=0, report=0, teach=0, split=1, ceil=0).items(): ap.add_argument("--" + k, type=int, default=v)
+for k, v in dict(sec=120, dur=100, etaW=0.01, etaP=0.01, etaI=0.02, prune=0.2, pprune=0.1, near=5, wrec=0.2, far=0.1, farsend=0.22, wear=0.3, wei=0.3, wi0=3.0, werr=0.15, wimax=20, clip=6, smax=0.03, kap=0.01, sumx=10, selfp=0.1, hzon=60, hzoff=2, earY=0.3, earS=0.6, xs=2.0).items(): ap.add_argument("--" + k, type=float, default=v)
 A = ap.parse_args()
 DT = 1.067; NB = 40; NX = 800
 so = os.path.join(tempfile.gettempdir(), f"gcarve_{os.getpid()}.so")
@@ -28,7 +28,7 @@ FP = ct.POINTER(ct.c_float); U8 = ct.POINTER(ct.c_uint8); IP = ct.POINTER(ct.c_i
 class S(ct.Structure):
     _fields_ = [(k, ct.c_int) for k in "n nR r1 r2 r3 nx late split rewire learnW learnP learnI nband hasP".split()] + [(k, ct.c_float) for k in "etaW etaP etaI target targetI wimax prune pprune newW newP newI clip smax kap sumx".split()] + \
         [(k, FP) for k in "W1 B1 W2 B2".split()] + [("typ", IP)] + [(k, FP) for k in "d0 dq dth off cur trk W".split()] + [("M", U8), ("T", FP), ("P", FP), ("MP", U8), ("TP", FP), ("CW", FP), ("CP", FP), ("Sum", FP), ("Sum0", FP)] + \
-        [(k, FP) for k in "rate yf amean srate".split()] + [("fired", U8), ("q", IP), ("qn", ct.c_int), ("cyc", ct.c_int64), ("rng", ct.c_uint64), ("nrew", ct.c_int64), ("teach", ct.c_int), ("tv", FP), ("tth", FP), ("tref", U8), ("tdth", FP), ("tsl", FP), ("tdt", FP)]
+        [(k, FP) for k in "rate yf amean srate".split()] + [("fired", U8), ("q", IP), ("qn", ct.c_int), ("cyc", ct.c_int64), ("rng", ct.c_uint64), ("nrew", ct.c_int64), ("teach", ct.c_int), ("tv", FP), ("tth", FP), ("tref", U8), ("tdth", FP), ("tsl", FP), ("tdt", FP), ("Fe", FP), ("plag", ct.c_int), ("tick", ct.c_int64)]
 g = np.random.default_rng(A.seed)
 n = A.W * A.H; nR = int(n * .6); n1 = n2 = int(n * .1); nE = n - nR - n1 - n2; r1, r2 = nR + n1, nR + n1 + n2; r3 = r2 + nE // 2
 pos = g.permutation(n); X, Y = pos % A.W, pos // A.W                       # 型は 一枚の上に でたらめに散らす
@@ -42,7 +42,7 @@ def ptr(name, a):
     K[name] = a
     return a.ctypes.data_as({np.dtype("float32"): FP, np.dtype("uint8"): U8, np.dtype("int32"): IP}[a.dtype])
 z = S(); z.n, z.nR, z.r1, z.r2, z.r3, z.nx, z.nband = n, nR, r1, r2, r3, NX, NB
-z.late = A.late; z.rewire = A.rewire; z.hasP = 1
+z.late = A.late; z.plag = A.plag; assert max(A.late, A.plag) < 256; z.rewire = A.rewire; z.hasP = 1
 z.learnW = A.learn in ("all",); z.learnP = A.learn in ("all", "p"); z.learnI = A.learn != "none"
 for k in "etaW etaP etaI wimax prune pprune clip smax kap sumx".split(): setattr(z, k, getattr(A, k))
 z.target = 3.3; z.targetI = 4.7; z.newW = 0.5; z.newP = 0.005
@@ -59,7 +59,9 @@ lx = sum(dx2(X[None] - c[:, None]) for c in cx); ly = np.exp(-(Y / (A.H - 1) - A
 Qe = lx * ly[None]; Qe *= A.k / 3 / np.quantile(Qe.sum(0), .8)              # 耳に近い体で 約 k/3 本
 r2d = (X[:, None] - X[None]) ** 2 + (Y[:, None] - Y[None]) ** 2
 near = np.exp(-r2d / (2 * A.near ** 2)); np.fill_diagonal(near, 0)
-Qs = near[:nR] / near[:nR].sum(0) * .5 + .5 / nR                            # 表現の体から：半分は近く・半分は どこからでも
+fs = g.permutation(nR) < A.farsend * nR                                     # 遠くへ線を出す体（--farsend の割合だけ）
+FQ = np.where(fs, 1. / max(1, fs.sum()), 0.)[:, None]
+Qs = near[:nR] / near[:nR].sum(0) * (1 - A.far) + A.far * FQ                  # 表現の体から：--far は どこからでも・残りは近く
 Qw = np.zeros((n + NX, n)); Qw[:nR] = Qs * A.k * 2 / 3; Qw[n:] = Qe
 Qw *= np.exp(g.normal(-.02, .2, n))[None]; np.fill_diagonal(Qw[:n], 0)       # 相手の数は体ごとにばらす
 M = g.random(Qw.shape) < Qw
@@ -69,12 +71,12 @@ W[:nR, r2:] = A.werr; W[n:, r2:] = A.werr
 W = W * M * ln(Qw.shape)
 Sum = W.sum(0); Qi = near[nR:r2, :nR] / near[nR:r2, :nR].sum(0) * A.ki     # 抑えは近くへ
 Mi = g.random(Qi.shape) < Qi; W[nR:r2, :nR] = A.wi0 * Mi * ln(Qi.shape); M[nR:r2, :nR] = Mi
-Qp = near[:nR, r2:] / near[:nR, r2:].sum(0) * .5 + .5 / nR; MP = g.random(Qp.shape) < Qp * A.kp
+Qp = near[:nR, r2:] / near[:nR, r2:].sum(0) * (1 - A.far) + A.far * FQ; MP = g.random(Qp.shape) < Qp * A.kp
 z.W = ptr("W", f32(W)); z.M = ptr("M", M.astype(np.uint8)); z.T = ptr("T", np.zeros_like(K["W"]))
 z.P = ptr("P", f32(MP * g.random(Qp.shape) * .02)); z.MP = ptr("MP", MP.astype(np.uint8)); z.TP = ptr("TP", np.zeros_like(K["P"]))
-z.CW = ptr("CW", f32(np.cumsum(Qw.T, 1))); z.CP = ptr("CP", f32(np.cumsum(Qp.T, 1))); Sum = np.maximum(Sum, .3 * np.median(Sum)); z.Sum = ptr("Sum", f32(Sum)); z.Sum0 = ptr("Sum0", f32(Sum))
+z.CW = ptr("CW", f32(np.cumsum(Qw.T, 1))); z.CP = ptr("CP", f32(np.cumsum(Qp.T, 1))); z.split = A.split; z.Fe = ptr("Fe", f32(W[n:].sum(0) / np.maximum(W[:nR].sum(0) + W[n:].sum(0), 1e-9))); Sum = np.maximum(Sum, .3 * np.median(Sum)); z.Sum = ptr("Sum", f32(Sum)); z.Sum0 = ptr("Sum0", f32(Sum))
 z.rate = ptr("rate", np.full(n, 3.3, np.float32)); z.yf = ptr("yf", np.zeros(n, np.float32)); z.amean = ptr("amean", np.full(nE, .3, np.float32)); z.srate = ptr("srate", np.full(n + NX, 3.3, np.float32)); K["srate"][n:] = 15
-z.fired = ptr("fired", np.zeros(n, np.uint8)); z.q = ptr("q", np.zeros((A.late, nR + 1), np.int32)); z.rng = 88172645463325252 + 7919 * (A.seed + 1)
+z.fired = ptr("fired", np.zeros(n, np.uint8)); z.q = ptr("q", np.zeros((256, nR + 1), np.int32)); z.rng = 88172645463325252 + 7919 * (A.seed + 1)
 
 z.teach = A.teach; kd = D["kind_of"][typ]; sf = D["self_type"][typ].astype(bool)
 z.tv = ptr("tv", np.zeros(n, np.float32)); z.tth = ptr("tth", np.ones(n, np.float32)); z.tref = ptr("tref", np.zeros(n, np.uint8))
@@ -132,6 +134,24 @@ def test(sec=60, seed=900):
     r["耳の帯の広がり"] = (1 / (w_ ** 2).sum(0)).mean(); r["耳の割合"] = float(tot.sum() / K["Sum"][:nR].sum())
     cb = (w_ * np.arange(NB)[:, None]).sum(0); xx = np.abs(X[:nR][near_e] - (A.W - 1) / 2) if A.maps == 2 else X[:nR][near_e]; r["高さの並び"] = np.corrcoef(cb, xx)[0, 1]
     for kk, v in keep.items(): K[kk][:] = v
+    if A.ceil:                                                             # 言い分けの天井：いまの表現の撃ちから 0以上の重さだけで どこまで言い分けられるか（別の60秒で合わせ、抜けの所で採点）
+        from scipy.optimize import nnls
+        MS = (15, 30, 45, 70, 95)
+        def tr(Sx, k):                                                     # 5ms の電流 → 30ms の跡（誤差の体が見るのと同じ）。言葉 × 4つの区間 × 5つの時刻
+            x = Sx[:, :nR].astype(np.float32); c = np.zeros(nR, np.float32); q = np.zeros(nR, np.float32); d5, d30 = math.exp(-DT / 5), math.exp(-DT / 30)
+            at = {(i * 4 + g_) * CYC + int(v / DT): (i, g_, j) for i in range(k) for g_ in range(4) for j, v in enumerate(MS)}; o = np.zeros((k, 4, len(MS), nR), np.float32)
+            for t in range(len(x)):
+                c = c * d5 + x[t]; q = q * d30 + (1 - d30) * c
+                if t in at: o[at[t]] = q
+            return o
+        rg2 = np.random.default_rng(seed + 50 + A.seed); w2, _, s2 = words(sec * 2, rg2, 0.); c, A.control = A.control, 0; B2 = bands(s2, rg2); A.control = c
+        S2, _, _ = go(B2, False, True); xa, xb = tr(S2, len(w2)), tr(S_, k); reg = np.sqrt(2.) * .3 * np.eye(nR); w0 = w[om] == 0; e2 = xb[:, 2, :3].mean(1)[om]
+        for nm, slots, js in (("天井 その時だけ", [2], 3), ("天井 いつでも", [0, 1, 2, 3], 5)):   # いつでも＝ほかの時に 見込んではいけないことも一緒に合わせる（網の学びと同じ条件）
+            X2 = xa[:, slots][:, :, :js].reshape(-1, nR).astype(float); f = []
+            for v in (0, 1):
+                y = np.zeros((len(w2), len(slots), js)); y[w2 == v, slots.index(2)] = 1; f.append(nnls(np.vstack([X2, reg]), np.concatenate([y.reshape(-1), np.zeros(nR)]), maxiter=20000)[0])
+            q0, q1 = e2 @ f[0], e2 @ f[1]; gd = q0[w0].mean() + q1[~w0].mean(); bd = q0[~w0].mean() + q1[w0].mean(); r[nm] = (gd - bd) / (gd + bd + 1e-9)
+        for kk, v in keep.items(): K[kk][:] = v
     r["_tell"] = np.nonzero(tell)[0]; r["_m"] = m; r["_h"] = np.stack([x0.mean(0), x1.mean(0)])
     return r
 def show(t, r): print(f"{t:6.0f}秒 " + "・".join(f"{k} {v:.3g}" if not isinstance(v, int) else f"{k} {v}" for k, v in r.items() if k[0] != "_"), flush=True)

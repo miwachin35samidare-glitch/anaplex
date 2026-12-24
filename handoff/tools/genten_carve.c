@@ -15,8 +15,9 @@ typedef struct {
     float *CW, *CP;              // 受け手ごとの 送り手の引きやすさの積み上げ n×(n+nx)・(n-r2)×nR
     float *Sum, *Sum0;                  // 受け手ごとの 興奮の重さの総量（一定）
     float *rate, *yf, *amean, *srate; uint8_t *fired; int *q; int qn; // q: late × (nR+1)
-    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt;
+    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt; float *Fe; int plag; int64_t tick;
 } S;
+#define QN 256
 static inline uint64_t nx64(uint64_t *s){ uint64_t x=*s; x^=x<<13; x^=x>>7; x^=x<<17; *s=x; return x; }
 static inline float uf(uint64_t *s){ return (float)((nx64(s)>>40)*(1.0/16777216.0)); }
 void elem(S *z, const float *restrict inp, const float *restrict u, uint8_t *restrict out){
@@ -56,8 +57,14 @@ static void round_(S *z){   // 40歩ごと：印を重さへ・総量を戻す�
         for(int r=0;r<n;r++) sx[r]=z->etaW*z->Sum[r]/(ct[r]+1);     // 速さは 1本の平均の重さを単位に
         for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n,*t=z->T+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
             for(int r=0;r<n;r++){ float v=w[r]+sx[r]*t[r]; v=v<0?0:v; v=v>z->smax*z->Sum[r]?z->smax*z->Sum[r]:v; w[r]=m[r]?v:0; t[r]=0; sm[r]+=w[r]; } }
+        if(z->split){   // 耳の線と 一枚の中の線を 別々の総量で取り合わせる（耳の分は 始めの割合のまま）
+            for(int g=0;g<2;g++){ int a=g?n:0,b=g?ns:z->nR; memset(sm,0,4*n);
+                for(int s=a;s<b;s++){ float *w=z->W+(size_t)s*n; for(int r=0;r<n;r++) sm[r]+=w[r]; }
+                for(int r=0;r<n;r++){ float f=g?z->Fe[r]:1-z->Fe[r]; sx[r]=sm[r]>0?f*z->Sum[r]/sm[r]:1; }
+                for(int s=a;s<b;s++){ float *w=z->W+(size_t)s*n; for(int r=0;r<n;r++) w[r]*=sx[r]; } }
+        } else {
         for(int r=0;r<n;r++) sx[r]=sm[r]>0?z->Sum[r]/sm[r]:1;
-        for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; for(int r=0;r<n;r++) w[r]*=sx[r]; }
+        for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; for(int r=0;r<n;r++) w[r]*=sx[r]; } }
         if(z->rewire) for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
             for(int r=0;r<n;r++) if(m[r]==1 && w[r]<z->prune*z->Sum[r]/(ct[r]+1) && uf(&z->rng)<z->pprune){
                 for(int k=0;k<6;k++){ int a=pick(z->CW+(size_t)r*ns,ns,uf(&z->rng)); if(a!=r&&!z->M[(size_t)a*n+r]){ m[r]=0; w[r]=0; z->M[(size_t)a*n+r]=1; z->W[(size_t)a*n+r]=z->newW*z->Sum[r]/(ct[r]+1); z->nrew++; break; } } } }
@@ -81,8 +88,10 @@ void run(S *z,int T,const uint8_t *bands,float hzon,float hzoff,int learn,uint8_
         for(int i=0;i<nx;i++) xf[i]=uf(&z->rng)<(b[i*z->nband/nx]?hzon:hzoff)*DT/1000;
         memset(I0,0,4*n);memset(I1,0,4*n);memset(I2,0,4*n);memset(I3,0,4*nE);
         for(int s=0;s<n+nx;s++) if(s<n?z->fired[s]:xf[s-n]){ const float *w=z->W+(size_t)s*n;
-            if(EXC(s)){ for(int r=0;r<n;r++) I0[r]+=w[r]; if(s<nR&&z->hasP){ const float *p=z->P+(size_t)s*nE; for(int r=0;r<nE;r++) I3[r]+=p[r]; } }
+            if(EXC(s)){ for(int r=0;r<n;r++) I0[r]+=w[r]; if(s<nR&&z->hasP&&!z->plag){ const float *p=z->P+(size_t)s*nE; for(int r=0;r<nE;r++) I3[r]+=p[r]; } }
             else if(s<z->r1){ for(int r=0;r<nR;r++) I1[r]+=w[r]; } else if(s<z->r2) for(int r=0;r<nR;r++) I2[r]+=w[r]; }
+        { int *q=z->q+(z->tick%QN)*(nR+1),c=0; for(int s=0;s<nR;s++) if(z->fired[s]) q[++c]=s; q[0]=c; }      // 撃った送り手の控え（予測の線を遅らせて届ける・あとで印を付ける）
+        if(z->hasP&&z->plag&&z->tick>=z->plag){ int *q=z->q+((z->tick-z->plag)%QN)*(nR+1); for(int k=0;k<q[0];k++){ const float *p=z->P+(size_t)q[1+k]*nE; for(int r=0;r<nE;r++) I3[r]+=p[r]; } }
         for(int i=0;i<n;i++){ in[4*i]=I0[i]; in[4*i+1]=I1[i]; in[4*i+2]=I2[i]; in[4*i+3]=i>=z->r2?I3[i-z->r2]:0; u[i]=uf(&z->rng); }
         uint8_t *pf=z->fired; 
         // 学び：この周に着いた線（送り手は 1周前に撃った）へ 受け手のいまを付ける
@@ -95,10 +104,10 @@ void run(S *z,int T,const uint8_t *bands,float hzon,float hzoff,int learn,uint8_
             for(int s=0;s<n+nx;s++){ int f=s<n?pf[s]:xf[s-n]; z->srate[s]=z->srate[s]*DR+(1-DR)*f*1000/DT; if(!f) continue; float *tt=z->T+(size_t)s*n;
                 if(EXC(s)){ float g=z->target/fmaxf(z->srate[s],0.5f); for(int r=0;r<n;r++) tt[r]+=g*rel[r]; }
                 else if(s<z->r2) for(int r=0;r<nR;r++) tt[r]+=z->rate[r]/z->target-1; }
-            if(z->hasP){ int L=z->late,*q=z->q+(z->cyc%L)*(nR+1); if(z->qn>=L) for(int k=0;k<q[0];k++){ float *tp=z->TP+(size_t)q[1+k]*nE; for(int r=0;r<nE;r++) tp[r]+=d[r]; }
-                int c=0; for(int s=0;s<nR;s++) if(pf[s]) q[++c]=s; q[0]=c; z->qn++; }
+            if(z->hasP&&z->tick>=z->late){ int *q=z->q+((z->tick-z->late)%QN)*(nR+1); for(int k=0;k<q[0];k++){ float *tp=z->TP+(size_t)q[1+k]*nE; for(int r=0;r<nE;r++) tp[r]+=d[r]; } }
             memcpy(z->fired,tmp,n); z->cyc++; if(z->cyc%400==0) round_(z);
         } else memcpy(z->fired,nf,n);
+        z->tick++;
         if(So) memcpy(So+(size_t)t*n,z->fired,n);
         if(ao) for(int i=0;i<nE;i++){ ao[(size_t)t*nE+i]=z->trk[7*(i+z->r2)]; po[(size_t)t*nE+i]=z->trk[7*(i+z->r2)+6]; }
     }
