@@ -30,10 +30,17 @@ ap.add_argument("--eta-inh", type=float, default=0.02)
 ap.add_argument("--nsym", type=int, default=6)
 ap.add_argument("--dur", type=float, default=100.0)
 ap.add_argument("--NE", type=int, default=800)
-ap.add_argument("--hist", default="")              # words：学んだあとの 200秒ぶんの撃ちを npz に残す（前の音が残っているかを 別に読むため）
+ap.add_argument("--hist", default="")              # words：学んだあとの撃ちを npz に残す（学び用 240秒 ＋ 抜きのある 60秒）
 ap.add_argument("--task", default="order", choices=["order", "words"])
 ap.add_argument("--lat", default="fixed", choices=["fixed", "spike", "late"])
 ap.add_argument("--inp", default="fixed", choices=["fixed", "spike"])   # 入口 → 表現 の線も 同じ式で学ぶか
+ap.add_argument("--wl", type=float, default=0.05)     # 表現 → 表現 の1本の重さの平均。0.05 だと 表現どうしから来る入力は 撃つのに要る量の約7%しかない（本番の網は大半が一枚の中から来る）
+ap.add_argument("--wei", type=float, default=0.10)    # 表現 → 抑え の1本の平均（80本）
+ap.add_argument("--wxi", type=float, default=0.30)    # 入口 → 抑え の1本の平均（40本）
+ap.add_argument("--wi0", type=float, default=0.05)    # 抑え → 表現 の始めの重さの平均（60本）
+ap.add_argument("--wi-max", type=float, default=2.0)
+ap.add_argument("--probe", action="store_true")       # 始めの重さが止まるかだけを見て終わる（1秒ごとの率・そろい）
+ap.add_argument("--hist-sec", type=float, default=240)
 ap.add_argument("--eta-lat", type=float, default=0.02)
 A = ap.parse_args()
 if A.task == "words":
@@ -56,12 +63,13 @@ def wire(ns, nt, k, w):                              # 送り手 × 受け手。
 # 入口 → 表現・抑え（口 0、止めておく）。入口 → 誤差の体：1つの帯だけを見る
 Wx = np.zeros((NX, n), np.float32)
 Wx[:, :NE + 2 * NI] = wire(NX, NE + 2 * NI, 40, 0.30)
+Wx[:, NE:NE + 2 * NI] *= A.wxi / 0.30
 band = np.concatenate([np.arange(NC) % NB, np.arange(NC) % NB])
 for j in range(2 * NC):
     Wx[band[j] * PB:(band[j] + 1) * PB, NE + 2 * NI + j] = 0.25 * ln(PB, 0.3)
 Wl = np.zeros((NE, NE + 2 * NI), np.float32)         # 表現 → 表現・抑え（口 0、この試しでは止めておく）
-Wl[:, :NE] = wire(NE, NE, 80, 0.05); Wl[:, NE:] = wire(NE, 2 * NI, 80, 0.10); np.fill_diagonal(Wl[:, :NE], 0)
-Wi = wire(2 * NI, NE, 60, 0.05)                      # 抑え → 表現（口 1・2、学ぶ）
+Wl[:, :NE] = wire(NE, NE, 80, A.wl); Wl[:, NE:] = wire(NE, 2 * NI, 80, A.wei); np.fill_diagonal(Wl[:, :NE], 0)
+Wi = wire(2 * NI, NE, 60, A.wi0)                      # 抑え → 表現（口 1・2、学ぶ）
 Mi = Wi > 0
 Wp = (g.random((NE, 2 * NC)) * 0.02).astype(np.float32)   # 表現 → 誤差の体（口 3、学ぶ）
 TARGET = 3.3
@@ -154,7 +162,7 @@ def run(mode, sec, learn, rg, log=None):
             if cyc % 10 == 0:                        # 1歩に 送り手の 1/40 ずつ
                 k = (cyc // 10) % SPL
                 Wp[k::SPL] = np.maximum(0, Wp[k::SPL] + A.eta * Tp[k::SPL]); Tp[k::SPL] = 0
-                Wi[k::SPL] = np.clip(Wi[k::SPL] + A.eta_inh * 0.05 * Ti[k::SPL], 0, 2.0) * Mi[k::SPL]; Ti[k::SPL] = 0
+                Wi[k::SPL] = np.clip(Wi[k::SPL] + A.eta_inh * 0.05 * Ti[k::SPL], 0, A.wi_max) * Mi[k::SPL]; Ti[k::SPL] = 0
                 if A.lat != "fixed":
                     Wl[k::SPL, :NE] = np.maximum(0, Wl[k::SPL, :NE] + A.eta_lat * Wl0[k::SPL] * Tl[k::SPL]); Tl[k::SPL] = 0
                 if A.inp != "fixed":
@@ -169,6 +177,19 @@ def win(a, p, base):
 hz = lambda S, k: S[:, k].mean() * 1000 / DT
 t0 = time.time()
 print(f"小さい網：入口 {NX}・表現 {NE}・抑え {2 * NI}・誤差 {2 * NC} ／ 音 {A.nsym}種 × {A.dur:g}ms ／ 印 {A.mark}{A.late if A.mark == 'late' else ''} ／ 表現どうし {A.lat}・入口 {A.inp}・課題 {A.task} ／ 速さ {A.eta:g} ／ くじ {A.seed}", flush=True)
+if A.probe:
+    def sync(S):                                        # そろい：5周ごとの 全体の率の ばらつき ÷ 独立に撃ったときのばらつき（1 ＝ ばらばら）
+        q = S[:, E_][: len(S) // 5 * 5].reshape(-1, 5, NE).sum((1, 2)); return q.std() / math.sqrt(max(q.mean(), 1e-9))
+    o_ = []
+    for k in range(int(A.sec)):
+        a, p, S, _ = run("order", 1, True, np.random.default_rng(100 + A.seed + k))
+        o_.append((hz(S, E_), hz(S, I1), hz(S, I2), sync(S), Wi[Mi].mean()))
+        if o_[-1][0] > 150:
+            break
+    f = lambda q: " ".join(f"{x:.1f}" for x in q)
+    r_ = rate[:NE]
+    print(f"PROBE wl {A.wl} wei {A.wei} wxi {A.wxi} wi0 {A.wi0} s{A.seed} ⇒ {'✗ 暴走' if o_[-1][0] > 150 else '○'} {len(o_)}秒 ／ 表現Hz 1秒目 {o_[0][0]:.1f} 3秒目 {o_[min(2, len(o_) - 1)][0]:.1f} 終わり {o_[-1][0]:.1f}（10〜90% {np.percentile(r_, 10):.1f}〜{np.percentile(r_, 90):.1f}・0.1Hz未満 {(r_ < .1).mean() * 100:.0f}%） ／ 抑え {o_[-1][1]:.0f}・{o_[-1][2]:.0f} ／ そろい {o_[0][3]:.1f}→{o_[-1][3]:.1f} ／ 抑えの重さ {o_[-1][4]:.2f}", flush=True)
+    sys.exit(0)
 H = []
 def log(t, a, p, S):
     H.append((t * DT / 1000, win(a, p, a.mean(0)), hz(S, E_), hz(S, I1), hz(S, I2), hz(S, C1), hz(S, C2), Wp.mean(), Wi[Mi].mean()))
@@ -176,7 +197,7 @@ run("order", A.sec, True, np.random.default_rng(100 + A.seed), log)
 for h in H[:: max(1, len(H) // 6)] + [H[-1]]:
     print("  {:5.0f}秒 勝った割合 {:+.2f} ／ 率Hz 表現 {:.1f}・抑え {:.1f}・{:.1f}・来た {:.1f}・来ない {:.1f} ／ 重さ 予測 {:.4f}・抑え {:.3f}".format(*h), flush=True)
 if A.task == "words":
-    a, p, S, (s, e, o) = run("omit", 40, False, np.random.default_rng(200 + A.seed))
+    a, p, S, (s, e, o) = run("omit", 20 if A.hist else 40, False, np.random.default_rng(200 + A.seed))
     ce, co = np.where(e[:, None] >= 0, sym[e][:, band[:NC]], False), np.where(o[:, None] >= 0, sym[o][:, band[:NC]], False)
     only_e, only_o = ce & ~co, co & ~ce                 # 来るはずの音だけの帯・取り違えの音だけの帯
     ag = np.arange(len(e)) % CYC
@@ -195,12 +216,12 @@ if A.task == "words":
     print(f"  抜けた 3つ目の「来ない」：正しい続きの帯 {z1:.1f}Hz・取り違えの帯 {z2:.1f}Hz ⇒ 言い分け {(z1 - z2) / max(1e-9, z1 + z2):+.2f} ／ 鳴った 3つ目の勝った割合 {w3:+.2f}", flush=True)
     lw = Wl[:, :NE][Ml] / Wl0[Ml]
     print(f"  表現 → 表現 の重さ（元の何倍）：10% {np.percentile(lw, 10):.2f}・中央 {np.median(lw):.2f}・90% {np.percentile(lw, 90):.2f}・最大 {lw.max():.1f} ／ 表現の率 10%〜90% {np.percentile(r_, 10):.1f}〜{np.percentile(r_, 90):.1f}Hz・最大 {r_.max():.0f}・0.1Hz 未満 {(r_ < 0.1).mean() * 100:.0f}% ／ {time.time() - t0:.0f}秒", flush=True)
-    if A.hist:
-        a, p, S, (s, e, o) = run("order", 200, False, np.random.default_rng(300 + A.seed))
-        k = len(s) // (4 * CYC); T_ = k * 4 * CYC
-        Q = S[:T_, :NE].reshape(k, 4 * CYC, NE)
-        b = int(round(25 / DT)); m_ = 4 * CYC // b
-        np.savez_compressed(A.hist, cnt=Q[:, :m_ * b].reshape(k, m_, b, NE).sum(2).astype(np.uint8), word=(s[:T_].reshape(k, 4 * CYC)[:, 0] == WORDS[1][0]).astype(np.int8), typ=typ[:NE], bin_ms=b * DT, cyc=CYC)
+    if A.hist:                                           # 予測の線は表現の体へ戻らないので、撃ちを1度録れば 予測の学びだけを別に何通りも試せる（genten_pred_replay）
+        out = {}
+        for nm, m_, sec_, sd_ in (("train", "order", A.hist_sec, 300), ("omit", "omit", 60, 400)):
+            a, p, S, (s, e, o) = run(m_, sec_, False, np.random.default_rng(sd_ + A.seed))
+            out |= {f"{nm}_S": np.packbits(S[:, :NE + 2 * NI], axis=1), f"{nm}_a": a[:, :NB].astype(np.float32), f"{nm}_s": s.astype(np.int8), f"{nm}_e": e.astype(np.int8), f"{nm}_o": o.astype(np.int8)}
+        np.savez(A.hist, **out, sym=sym, typ=typ[:NE], cyc=CYC, NE=NE, NI=NI)
     print("RESW", A.lat, A.inp, A.seed, f"{(p1 - p2) / (p1 + p2):.4f} {(z1 - z2) / max(1e-9, z1 + z2):.4f} {w3:.4f} {hz(S, E_):.2f} {lw.max():.2f} {np.percentile(lw, 90):.2f} {z1:.2f} {z2:.2f}")
     sys.exit(0)
 W_keep = Wp.copy()

@@ -1,0 +1,46 @@
+前の音の言い分け：元の切り分け（12-24 朝、容器 CPU、tools/genten_learn_small.py・genten_pred_replay.py）
+
+■ 予測の線だけを 録った撃ちの上で学ばせた（言い分け disc、くじ 0／1）
+いまの式（40周あと）            ＋0.017 ／ −0.004
+時間 4倍                       ＋0.024 ／ −0.005
+毎周 送り手の跡 × 差（理想の形） ＋0.007 ／ −0.017
+重さに負も許す・時間 4倍         ＋0.245 ／ ＋0.187
+同じ条件での足し算の限界（回帰）  0以上だけ ＋0.023 ／ −0.003 ・ 負も許す ＋0.235 ／ ＋0.173
+樹状突起側の抑え → 誤差の体（v8 の割り算）を差で学ばせる  ＋0.006〜＋0.025 ／ −0.017〜＋0.011、抑えの重さの最大 59〜1,612（伸び続ける）、当たりは 0.82 ⇒ 0.50〜0.75 へ落ちる
+
+■ 始めの重さで止まるか（12秒、くじ 1つ）
+PROBE wl 0.2 wei 0.1 wxi 0.05 wi0 0.3 s0 ⇒ ✗ 暴走 1秒 ／ 表現Hz 1秒目 168.8 3秒目 168.8 終わり 168.8（10〜90% 40.7〜177.7・0.1Hz未満 0%） ／ 抑え 183・178 ／ そろい 15.2→15.2 ／ 抑えの重さ 2.86
+PROBE wl 0.2 wei 0.1 wxi 0.05 wi0 1.0 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 27.4 3秒目 20.5 終わり 16.4（10〜90% 11.2〜22.8・0.1Hz未満 0%） ／ 抑え 19・17 ／ そろい 2.5→10.5 ／ 抑えの重さ 2.25
+PROBE wl 0.2 wei 0.1 wxi 0.05 wi0 3.0 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 16.6 3秒目 15.9 終わり 14.7（10〜90% 3.8〜26.1・0.1Hz未満 0%） ／ 抑え 13・11 ／ そろい 5.4→8.9 ／ 抑えの重さ 3.47
+PROBE wl 0.2 wei 0.3 wxi 0.05 wi0 0.3 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 14.4 3秒目 7.7 終わり 6.0（10〜90% 3.5〜8.9・0.1Hz未満 0%） ／ 抑え 25・23 ／ そろい 2.6→4.6 ／ 抑えの重さ 0.82
+PROBE wl 0.2 wei 0.3 wxi 0.05 wi0 1.0 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 6.7 3秒目 6.1 終わり 5.5（10〜90% 1.7〜10.0・0.1Hz未満 1%） ／ 抑え 20・19 ／ そろい 3.1→5.5 ／ 抑えの重さ 1.16
+PROBE wl 0.4 wei 0.1 wxi 0.05 wi0 0.3 s0 ⇒ ✗ 暴走 1秒 ／ 表現Hz 1秒目 420.7 3秒目 420.7 終わり 420.7（10〜90% 159.4〜422.7・0.1Hz未満 0%） ／ 抑え 216・215 ／ そろい 16.0→16.0 ／ 抑えの重さ 5.91
+PROBE wl 0.4 wei 0.1 wxi 0.05 wi0 1.0 s0 ⇒ ✗ 暴走 1秒 ／ 表現Hz 1秒目 406.2 3秒目 406.2 終わり 406.2（10〜90% 124.7〜426.8・0.1Hz未満 0%） ／ 抑え 214・212 ／ そろい 16.8→16.8 ／ 抑えの重さ 6.47
+PROBE wl 0.2 wei 0.3 wxi 0.05 wi0 3.0 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 4.8 3秒目 4.6 終わり 4.4（10〜90% 0.1〜11.3・0.1Hz未満 12%） ／ 抑え 10・9 ／ そろい 3.9→3.5 ／ 抑えの重さ 3.03
+PROBE wl 0.4 wei 0.3 wxi 0.05 wi0 0.3 s0 ⇒ ✗ 暴走 1秒 ／ 表現Hz 1秒目 289.3 3秒目 289.3 終わり 289.3（10〜90% 79.0〜256.3・0.1Hz未満 0%） ／ 抑え 286・264 ／ そろい 23.1→23.1 ／ 抑えの重さ 7.37
+PROBE wl 0.4 wei 0.1 wxi 0.05 wi0 3.0 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 26.3 3秒目 20.4 終わり 17.0（10〜90% 6.4〜27.7・0.1Hz未満 0%） ／ 抑え 21・19 ／ そろい 3.5→9.9 ／ 抑えの重さ 4.24
+PROBE wl 0.4 wei 0.3 wxi 0.05 wi0 1.0 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 11.1 3秒目 7.5 終わり 6.3（10〜90% 3.5〜9.7・0.1Hz未満 0%） ／ 抑え 31・28 ／ そろい 3.1→7.1 ／ 抑えの重さ 1.45
+PROBE wl 0.4 wei 0.3 wxi 0.05 wi0 3.0 s0 ⇒ ○ 12秒 ／ 表現Hz 1秒目 6.0 3秒目 5.4 終わり 5.0（10〜90% 0.1〜12.4・0.1Hz未満 10%） ／ 抑え 15・13 ／ そろい 3.8→4.7 ／ 抑えの重さ 3.07
+
+■ 表現どうしの線を強くした網（学び 60秒。w05・w2・w4 ＝ 表現どうし 0.05・0.2・0.4、表現 → 抑え 0.3、抑え → 表現 1.0。w05old は昨夜の置き方）
+w05old  seed0 rate  3.1Hz | cells telling the two words apart late in B  11/800, of which not firing already in 1st sound   7 | learned exc-only disc +0.024 win +0.82 | signed +0.245 win +0.85
+w05old  seed1 rate  3.4Hz | cells telling the two words apart late in B  13/800, of which not firing already in 1st sound  10 | learned exc-only disc -0.005 win +0.80 | signed +0.187 win +0.83
+w05     seed0 rate  4.6Hz | cells telling the two words apart late in B  21/800, of which not firing already in 1st sound   5 | learned exc-only disc +0.015 win +0.78 | signed +0.362 win +0.75
+w05     seed1 rate  4.5Hz | cells telling the two words apart late in B  15/800, of which not firing already in 1st sound   6 | learned exc-only disc +0.059 win +0.78 | signed +0.252 win +0.72
+w2      seed0 rate  5.1Hz | cells telling the two words apart late in B  13/800, of which not firing already in 1st sound   1 | learned exc-only disc +0.034 win +0.59 | signed +0.311 win -0.51
+w2      seed1 rate  5.0Hz | cells telling the two words apart late in B  11/800, of which not firing already in 1st sound   1 | learned exc-only disc -0.019 win +0.61 | signed +0.218 win -0.66
+w4      seed0 rate  5.0Hz | cells telling the two words apart late in B   7/800, of which not firing already in 1st sound   1 | learned exc-only disc +0.044 win +0.39 | signed +nan win +nan
+w4      seed1 rate  5.4Hz | cells telling the two words apart late in B  12/800, of which not firing already in 1st sound   1 | learned exc-only disc +0.044 win +0.33 | signed -0.209 win -466743251583703783442573426688.00
+
+■ 表現どうしの線を学ばせた（0.4）
+小さい網：入口 800・表現 800・抑え 200・誤差 160 ／ 音 5種 × 100ms ／ 印 late40 ／ 表現どうし late・入口 fixed・課題 words ／ 速さ 0.01 ／ くじ 0
+  表現 → 表現 の重さ（元の何倍）：10% 0.00・中央 0.19・90% 8.06・最大 64.8 ／ 表現の率 10%〜90% 0.0〜5.8Hz・最大 181・0.1Hz 未満 59% ／ 119秒
+小さい網：入口 800・表現 800・抑え 200・誤差 160 ／ 音 5種 × 100ms ／ 印 late40 ／ 表現どうし late・入口 fixed・課題 words ／ 速さ 0.01 ／ くじ 1
+  表現 → 表現 の重さ（元の何倍）：10% 0.00・中央 0.08・90% 9.78・最大 63.6 ／ 表現の率 10%〜90% 0.0〜3.0Hz・最大 747・0.1Hz 未満 80% ／ 122秒
+小さい網：入口 800・表現 800・抑え 200・誤差 160 ／ 音 5種 × 100ms ／ 印 late40 ／ 表現どうし spike・入口 fixed・課題 words ／ 速さ 0.01 ／ くじ 0
+  表現 → 表現 の重さ（元の何倍）：10% 0.00・中央 0.33・90% 5.92・最大 59.5 ／ 表現の率 10%〜90% 0.0〜5.1Hz・最大 294・0.1Hz 未満 64% ／ 114秒
+小さい網：入口 800・表現 800・抑え 200・誤差 160 ／ 音 5種 × 100ms ／ 印 late40 ／ 表現どうし spike・入口 fixed・課題 words ／ 速さ 0.01 ／ くじ 1
+  表現 → 表現 の重さ（元の何倍）：10% 0.00・中央 0.06・90% 5.38・最大 62.0 ／ 表現の率 10%〜90% 0.0〜3.3Hz・最大 740・0.1Hz 未満 79% ／ 110秒
+
+■ 抑えが足りないまま強くした（0.4、表現 → 抑え 0.1・抑え 0.05 から）
+  表現 → 表現 の重さ（元の何倍）：10% 1.00・中央 1.00・90% 1.00・最大 1.0 ／ 表現の率 10%〜90% 558.9〜937.2Hz・最大 937・0.1Hz 未満 0% ／ 129秒
