@@ -15,7 +15,7 @@ typedef struct {
     float *CW, *CP;              // 受け手ごとの 送り手の引きやすさの積み上げ n×(n+nx)・(n-r2)×nR
     float *Sum, *Sum0;                  // 受け手ごとの 興奮の重さの総量（一定）
     float *rate, *yf, *amean, *srate; uint8_t *fired; int *q; int qn; // q: late × (nR+1)
-    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt; float *Fe; int plag; int64_t tick; uint8_t *G; int gate; float *EK, *ge, *gs, gconst, gref, gmax; double gsum; int64_t gn;
+    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt; float *Fe; int plag; int64_t tick; uint8_t *G; int gate; float *EK, *ge, *gs, gconst, gref, gmax; double gsum; int64_t gn; int hold; float *H, htau, hconst; double hnum, hden;
 } S;
 #define QN 256
 static inline uint64_t nx64(uint64_t *s){ uint64_t x=*s; x^=x<<13; x^=x>>7; x^=x<<17; *s=x; return x; }
@@ -50,7 +50,26 @@ static void round_(S *z){   // 40歩ごと：印を重さへ・総量を戻す�
     if(z->learnI) for(int s=z->nR;s<z->r2;s++){ float *w=z->W+(size_t)s*n,*t=z->T+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
         for(int r=0;r<z->nR;r++){ float v=w[r]+z->etaI*t[r]; v=v<0?0:(v>z->wimax?z->wimax:v); w[r]=m[r]?v:0; t[r]=0; } }
     #define EXC(s) ((s)<z->nR||(s)>=n)
-    if(z->learnW){
+    if(z->learnW&&z->hold){   // 線1本ずつの落ち着き h（1 ＝ 今の速さ・0 に近いほど書き換わらない）。総量の取り合いも h に比べて削る（h が全部同じなら 今までの取り合いと同じ）
+        static float *mw=0,*rho=0,*sh=0; if(!mw){mw=malloc(4*8192);rho=malloc(4*8192);sh=malloc(4*8192);}
+        const float dT=0.4268f;   // 400周 ＝ 0.427秒
+        for(int r=0;r<n;r++) rho[r]=1;
+        if(z->kap>0) for(int r=0;r<z->r2;r++){ float tg=r<z->nR?z->target:z->targetI, o=z->Sum[r], v=o*fmaxf(.7f,1+z->kap*(1-z->rate[r]/tg)); z->Sum[r]=fminf(fmaxf(v,.25f*z->Sum0[r]),z->sumx*z->Sum0[r]); rho[r]=o>0?z->Sum[r]/o:1; }
+        memset(ct,0,4*n); for(int s=0;s<ns;s++) if(EXC(s)){ uint8_t *m=z->M+(size_t)s*n; for(int r=0;r<n;r++) ct[r]+=m[r]; }
+        for(int r=0;r<n;r++){ mw[r]=z->Sum[r]/(ct[r]+1)+1e-12f; sx[r]=z->etaW*mw[r]; }
+        #define HH(w_,q_,r_) (z->hold==1?((w_)>mw[r_]?mw[r_]/(w_):1.f):z->hold==2?1.f/(1.f+(q_)):z->hconst)
+        for(int g=0;g<2;g++){ int a=g?n:0,b=g?ns:z->nR; memset(sm,0,4*n); memset(sh,0,4*n);
+            for(int s=a;s<b;s++){ float *w=z->W+(size_t)s*n,*t=z->T+(size_t)s*n,*q=z->H+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
+                for(int r=0;r<n;r++) if(m[r]){ float w0=w[r]*rho[r]; float h=HH(w0,q[r],r), d=sx[r]*t[r]; if(r<z->nR){ z->hnum+=fabsf(d)*h; z->hden+=fabsf(d); }
+                    float v=w0+d*h; v=v<0?0:v; v=v>z->smax*z->Sum[r]?z->smax*z->Sum[r]:v; w[r]=v; sm[r]+=v; sh[r]+=v*h; t[r]=0; } else { w[r]=0; t[r]=0; } }
+            for(int r=0;r<n;r++){ float f=g?z->Fe[r]:1-z->Fe[r]; sh[r]=sh[r]>0?(sm[r]-f*z->Sum[r])/sh[r]:0; }
+            for(int s=a;s<b;s++){ float *w=z->W+(size_t)s*n,*q=z->H+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
+                for(int r=0;r<n;r++) if(m[r]){ float h=HH(w[r],q[r],r), k=1-sh[r]*h; w[r]*=k>0?k:0;
+                    if(z->hold==2){ float y=q[r]+dT/z->htau*(w[r]/mw[r]-1); q[r]=y>0?y:0; } } } }
+        if(z->rewire) for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
+            for(int r=0;r<n;r++) if(m[r]==1 && w[r]<z->prune*mw[r] && uf(&z->rng)<z->pprune){
+                for(int k=0;k<12;k++){ int a=pick(z->CW+(size_t)r*ns,ns,uf(&z->rng)); if(a!=r&&!z->M[(size_t)a*n+r]){ m[r]=0; w[r]=0; z->H[(size_t)s*n+r]=0; z->M[(size_t)a*n+r]=1; z->W[(size_t)a*n+r]=z->newW*mw[r]; z->H[(size_t)a*n+r]=0; z->nrew++; break; } } } }
+    } else if(z->learnW){
         if(z->kap>0) for(int r=0;r<z->r2;r++){ float tg=r<z->nR?z->target:z->targetI, v=z->Sum[r]*fmaxf(.7f,1+z->kap*(1-z->rate[r]/tg)); z->Sum[r]=fminf(fmaxf(v,.25f*z->Sum0[r]),z->sumx*z->Sum0[r]); }   // 恒常性：静かな体は 受ける総量を増やす
         memset(sm,0,4*n); memset(ct,0,4*n);
         for(int s=0;s<ns;s++) if(EXC(s)){ uint8_t *m=z->M+(size_t)s*n; for(int r=0;r<n;r++) ct[r]+=m[r]; }
