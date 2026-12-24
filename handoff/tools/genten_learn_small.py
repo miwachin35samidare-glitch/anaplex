@@ -73,6 +73,13 @@ Wi = wire(2 * NI, NE, 60, A.wi0)                      # 抑え → 表現（口 
 Mi = Wi > 0
 Wp = (g.random((NE, 2 * NC)) * 0.02).astype(np.float32)   # 表現 → 誤差の体（口 3、学ぶ）
 TARGET = 3.3
+# 線の表（00 §4 の点検 6、12-24）：誰が相手を選んだか・重さが学ぶか・付け替わるか。固めた線がある試しから「仕組みが足りない」と言わない
+WIRES = [("入口 → 表現", "くじ", A.inp != "fixed", False), ("入口 → 抑え", "くじ", False, False), ("入口 → 誤差の体", "手（1体に1つの帯）", False, False),
+         ("表現 → 表現", "くじ", A.lat != "fixed", False), ("表現 → 抑え", "くじ", False, False), ("抑え → 表現", "くじ", True, False), ("表現 → 誤差の体", "全部つなぐ", A.mark != "none", False)]
+HELD = [w[0] for w in WIRES if not w[2] or (not w[3] and w[1] != "全部つなぐ")]
+import atexit
+atexit.register(lambda: HELD and print(f"⚠️ 掘られない線がある（{'・'.join(HELD)}）⇒ この結果から「仕組みが足りない」と言わない", flush=True))
+print("線の表：" + " ／ ".join(f"{a} 相手 {b}・重さ {'学ぶ' if c else '固定'}・付け替え {'あり' if d else 'なし'}" for a, b, c, d in WIRES), flush=True)
 
 sym = np.stack([np.isin(np.arange(NB), g.choice(NB, NB // 4, replace=False)) for _ in range(A.nsym)])
 order = g.permutation(A.nsym)
