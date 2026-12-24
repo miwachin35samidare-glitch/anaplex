@@ -15,7 +15,7 @@ typedef struct {
     float *CW, *CP;              // 受け手ごとの 送り手の引きやすさの積み上げ n×(n+nx)・(n-r2)×nR
     float *Sum, *Sum0;                  // 受け手ごとの 興奮の重さの総量（一定）
     float *rate, *yf, *amean, *srate; uint8_t *fired; int *q; int qn; // q: late × (nR+1)
-    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt; float *Fe; int plag; int64_t tick; uint8_t *G;
+    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt; float *Fe; int plag; int64_t tick; uint8_t *G; int gate; float *EK, *ge, *gs, gconst, gref, gmax; double gsum; int64_t gn;
 } S;
 #define QN 256
 static inline uint64_t nx64(uint64_t *s){ uint64_t x=*s; x^=x<<13; x^=x>>7; x^=x<<17; *s=x; return x; }
@@ -107,6 +107,11 @@ void run(S *z,int T,const uint8_t *bands,float hzon,float hzoff,int learn,uint8_
             static uint8_t tmp[8192]; memcpy(tmp,nf,n);
             for(int i=0;i<z->r2;i++){ z->rate[i]=z->rate[i]*DR+(1-DR)*tmp[i]*1000/DT; z->yf[i]=z->yf[i]*D30+(1-D30)*tmp[i]*1000/DT; float v=z->yf[i]/fmaxf(z->rate[i],0.3f); rel[i]=(fminf(v,z->clip)-1)*fminf(1,z->rate[i]/(i<nR?z->target:z->targetI)); }   // 控え：撃たない受け手では動かさない
             for(int i=z->r2;i<n;i++){ float a=z->trk[7*i]; z->amean[i-z->r2]=z->amean[i-z->r2]*DR+(1-DR)*a; rel[i]=fminf(a/fmaxf(z->amean[i-z->r2],1e-4f),z->clip)-1; d[i-z->r2]=a-z->trk[7*i+6]; }
+            if(z->gate){   // 学ぶ強さ g：誤差の体の撃ち（30ms の跡）÷ gref。1 近くの誤差の体から・2 全部の誤差の体の平均・3 一定（gconst）
+                float D=expf(-DT/30); for(int i=0;i<nE;i++) z->ge[i]=z->ge[i]*D+(1-D)*tmp[i+z->r2]*1000/DT;
+                if(z->gate==1){ memset(z->gs,0,4*n); for(int i=0;i<nE;i++) if(z->ge[i]>1e-3f){ const float *k=z->EK+(size_t)i*n; float v=z->ge[i]/z->gref; for(int r=0;r<n;r++) z->gs[r]+=v*k[r]; } }
+                else { float v=z->gconst; if(z->gate==2){ v=0; for(int i=0;i<nE;i++) v+=z->ge[i]; v/=nE*z->gref; } for(int r=0;r<n;r++) z->gs[r]=v; }
+                double q=0; for(int r=0;r<n;r++){ if(z->gs[r]>z->gmax) z->gs[r]=z->gmax; rel[r]*=z->gs[r]; if(r<nR) q+=z->gs[r]; } z->gsum+=q/nR; z->gn++; }
             for(int s=0;s<n+nx;s++){ int f=s<n?pf[s]:xf[s-n]; z->srate[s]=z->srate[s]*DR+(1-DR)*f*1000/DT; if(!f) continue; float *tt=z->T+(size_t)s*n;
                 if(EXC(s)){ float g=z->target/fmaxf(z->srate[s],0.5f); for(int r=0;r<n;r++) tt[r]+=g*rel[r]; }
                 else if(s<z->r2) for(int r=0;r<nR;r++) tt[r]+=z->rate[r]/z->target-1; }
