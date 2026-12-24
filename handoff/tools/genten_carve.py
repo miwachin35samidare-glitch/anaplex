@@ -14,6 +14,8 @@
   --split 0 同じ総量・1 耳だけ別枠・2 近くと外を別枠 ・ --even 1：どの体も3分の1を外（耳・2σ より遠い体）から【人は未調べ】
   --uplow 0〜1：元を分ける対照だけ（上の体を名指しして 下からの割合を決める。形の案には使わない）
   --check N は 焼いた素子で回す（--teach 1 と一緒だと 手本の式と焼いた素子を比べることになり 食い違って当たり前）
+  --eye 0 目なし・1 目の入口はあるが 何も映さない・2 音と関わりのない 動く絵・3 音ごとの口の形（音と同時）・4 口の形 ＋ 背景に動く絵。目は一枚の 耳と反対の端に差す。測るときは いつも目に何も映さない（音だけで言い分けられるか）
+  --extra N：学ぶ間の言葉の半分を 別の音 3つずつの言葉 N 個に替える（音の中身を増やす。測るのは同じ2つの言葉）
   --learn none/i/p/all：学ぶ線を選ぶ対照 ・ --rewire 0/1 ・ --control 1：帯ごとの鳴る量は同じで 並びと組み合わせを壊した音で学ばせる対照
 """
 import argparse, ctypes as ct, math, os, subprocess, sys, tempfile, time, json
@@ -21,10 +23,10 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 ap = argparse.ArgumentParser()
 for k, v in dict(npz=os.path.join(HERE, "../data/genten_elem_v9.npz"), learn="all", pfrom="all", save="", tag="").items(): ap.add_argument("--" + k, default=v)
-for k, v in dict(seed=0, W=50, H=32, maps=2, rewire=1, control=0, check=0, k=120, kp=200, ki=60, late=40, plag=0, report=0, teach=0, split=1, ceil=0, even=0).items(): ap.add_argument("--" + k, type=int, default=v)
+for k, v in dict(seed=0, W=50, H=32, maps=2, rewire=1, control=0, check=0, k=120, kp=200, ki=60, late=40, plag=0, report=0, teach=0, split=1, ceil=0, even=0, eye=0, extra=0).items(): ap.add_argument("--" + k, type=int, default=v)
 for k, v in dict(sec=120, dur=100, etaW=0.01, etaP=0.01, etaI=0.02, prune=0.2, pprune=0.1, near=5, wrec=0.2, far=0.1, farsend=0.22, wear=0.3, wei=0.3, wi0=3.0, werr=0.15, wimax=20, clip=6, smax=0.03, kap=0.01, sumx=10, selfp=0.1, hzon=60, hzoff=2, earY=0.3, earS=0.6, xs=2.0, uplow=-1).items(): ap.add_argument("--" + k, type=float, default=v)
 A = ap.parse_args()
-DT = 1.067; NB = 40; NX = 800
+DT = 1.067; NB = 40; NX = 800 * (2 if A.eye else 1); NBT = NB * (2 if A.eye else 1)   # 耳 800 ＋ 目 800（目も 40枠 × 20本）
 so = os.path.join(tempfile.gettempdir(), f"gcarve_{os.getpid()}.so")
 subprocess.run(["gcc", "-O3", "-march=native", "-ffast-math", "-shared", "-fPIC", "-o", so, os.path.join(HERE, "genten_carve.c"), "-lm"], check=True)
 lib = ct.CDLL(so); os.unlink(so)
@@ -45,7 +47,7 @@ K = {}                                                                     # C �
 def ptr(name, a):
     K[name] = a
     return a.ctypes.data_as({np.dtype("float32"): FP, np.dtype("uint8"): U8, np.dtype("int32"): IP}[a.dtype])
-z = S(); z.n, z.nR, z.r1, z.r2, z.r3, z.nx, z.nband = n, nR, r1, r2, r3, NX, NB
+z = S(); z.n, z.nR, z.r1, z.r2, z.r3, z.nx, z.nband = n, nR, r1, r2, r3, NX, NBT
 z.late = A.late; z.plag = A.plag; assert max(A.late, A.plag) < 256; z.rewire = A.rewire; z.hasP = 1
 z.learnW = A.learn in ("all",); z.learnP = A.learn in ("all", "p"); z.learnI = A.learn != "none"
 for k in "etaW etaP etaI wimax prune pprune clip smax kap sumx".split(): setattr(z, k, getattr(A, k))
@@ -57,10 +59,14 @@ z.cur = ptr("cur", np.zeros((n, 4), np.float32)); z.trk = ptr("trk", np.zeros((n
 
 ln = lambda sh, cv=.5: np.exp(g.normal(-.5 * math.log(1 + cv * cv), math.sqrt(math.log(1 + cv * cv)), sh))
 # 耳の i 番（帯 i//20）が どこに着きやすいか：x は音の高さの順（鏡写し 2枚は 低い音の境を まん中で共有）、y は一枚の一部だけ（残りは音から遠い所）
-b = np.arange(NX) * NB // NX / (NB - 1); dx2 = lambda a: np.exp(-a * a / (2 * A.xs ** 2))
+b = np.arange(800) * NB // 800 / (NB - 1); dx2 = lambda a: np.exp(-a * a / (2 * A.xs ** 2))
 cx = [0.5 * (A.W - 1) * (1 - .9 * b), 0.5 * (A.W - 1) * (1 + .9 * b)] if A.maps == 2 else [(A.W - 1) * (.05 + .9 * b)]
 lx = sum(dx2(X[None] - c[:, None]) for c in cx); ly = np.exp(-(Y / (A.H - 1) - A.earY) ** 2 / (2 * A.earS ** 2)); ly[ly < .1] = 0
 Qe = lx * ly[None]; Qe *= A.k / 3 / np.quantile(Qe.sum(0), .8)              # 耳に近い体で 約 k/3 本
+ly2 = np.zeros(n)
+if A.eye:                                                                   # 目：反対の端の 約5行。横の並びは 絵の横の並びのまま
+    ly2 = np.exp(-(Y / (A.H - 1) - 1) ** 2 / (2 * .07 ** 2)); ly2[ly2 < .1] = 0; ex = (np.arange(800) // 20 % 8 + .5) / 8 * (A.W - 1)
+    Q2 = dx2((X[None] - ex[:, None]) / 2) * ly2[None]; Q2 *= A.k / 3 / np.quantile(Q2.sum(0)[ly2 > .5], .5); Qe = np.vstack([Qe, Q2])
 r2d = (X[:, None] - X[None]) ** 2 + (Y[:, None] - Y[None]) ** 2
 near = np.exp(-r2d / (2 * A.near ** 2)); np.fill_diagonal(near, 0)
 fs = g.permutation(nR) < A.farsend * nR                                     # 遠くへ線を出す体（--farsend の割合だけ）
@@ -72,7 +78,7 @@ if A.even:                                                                  # �
     nq = np.where(OUT[:nR], 0, near[:nR]); fq = np.where(OUT[:nR], 1., 0.) * fs[:, None]
     Qw[:nR] = nq / nq.sum(0) * A.k * 2 / 3 + fq / fq.sum(0) * np.maximum(A.k / 3 - Qe.sum(0), 0)
 if A.uplow >= 0:                                                            # 元を分ける対照：上の体が受ける線の この割合を 下の体から・残りは近くの上から
-    lw = ly[:nR] > 0; uq = ly == 0; a_ = np.where(lw[:, None], 1., 0.) * np.ones((1, n)); b_ = np.where(lw[:, None], 0., near[:nR]); Qu = a_ / a_.sum(0) * A.k * A.uplow + b_ / np.maximum(b_.sum(0), 1e-9) * A.k * (1 - A.uplow)
+    lw = (ly + ly2)[:nR] > 0; uq = (ly + ly2) == 0; a_ = np.where(lw[:, None], 1., 0.) * np.ones((1, n)); b_ = np.where(lw[:, None], 0., near[:nR]); Qu = a_ / a_.sum(0) * A.k * A.uplow + b_ / np.maximum(b_.sum(0), 1e-9) * A.k * (1 - A.uplow)
     Qw[:nR, uq] = Qu[:, uq]
 Qw = np.minimum(Qw, .95)
 Qw *= np.exp(g.normal(-.02, .2, n))[None]; np.fill_diagonal(Qw[:n], 0)       # 相手の数は体ごとにばらす
@@ -84,7 +90,7 @@ W = W * M * ln(Qw.shape)
 Sum = W.sum(0); Qi = near[nR:r2, :nR] / near[nR:r2, :nR].sum(0) * A.ki     # 抑えは近くへ
 Mi = g.random(Qi.shape) < Qi; W[nR:r2, :nR] = A.wi0 * Mi * ln(Qi.shape); M[nR:r2, :nR] = Mi
 low = ly > 0                                                               # 耳の線が直に入りうる所（下）。残りは 耳から何段か経た所（上）
-up = ~low[:nR]
+up = ~(low | (ly2 > 0))[:nR]                                              # 上 ＝ 耳も目も直に入らない所
 if A.pfrom == "all": Qp = near[:nR, r2:] / near[:nR, r2:].sum(0) * (1 - A.far) + A.far * FQ      # 前の形：同じ所の体から
 else:                                                                       # 予測の線を出せる体を 上だけ／下だけ に限る（向きだけを決める。どの体と結ぶかは 乱数から学ぶ）
     al = up if A.pfrom == "up" else ~up; Qp = np.repeat((al / al.sum())[:, None], nE, 1)
@@ -110,10 +116,32 @@ if A.check:                                                                # 素
 
 NSYM = 5; sym = np.stack([np.isin(np.arange(NB), g.choice(NB, NB // 4, replace=False)) for _ in range(NSYM)]); CYC = int(round(A.dur / DT))
 WORDS = np.array([[0, 1, 2, -1], [3, 1, 4, -1]])
-def words(sec, rg, omit=0.):
-    k = int(sec * 1000 / DT / (4 * CYC)); w = rg.integers(0, 2, k); s = WORDS[w].copy(); om = rg.random(k) < omit; s[om, 2] = -1
+if A.extra:
+    ge = np.random.default_rng(4000 + A.seed); sym = np.vstack([sym, np.stack([np.isin(np.arange(NB), ge.choice(NB, NB // 4, replace=False)) for _ in range(3 * A.extra)])])
+    WORDS = np.vstack([WORDS, np.c_[5 + ge.permutation(3 * A.extra).reshape(-1, 3), np.full(A.extra, -1)]])
+def words(sec, rg, omit=0., test=False):
+    k = int(sec * 1000 / DT / (4 * CYC)); w = rg.integers(0, 2, k)
+    if A.extra and not test: w = np.where(rg.random(k) < .5, w, rg.integers(2, 2 + A.extra, k))
+    s = WORDS[w].copy(); om = rg.random(k) < omit; s[om, 2] = -1
     return w, om, np.repeat(s.reshape(-1), CYC)
-def bands(s, rg):
+if A.eye: MOUTH = np.vstack([np.stack([np.isin(np.arange(NB), h.choice(NB, NB // 4, replace=False)) for h in [np.random.default_rng(5000 + A.seed)] for _ in range(len(sym))]), np.zeros((1, NB), bool)])
+def movie(T, rg):
+    """動く絵（作りもの）：8×5 の枠を 3つの明るい塊が動く。0.3〜1.5秒ごとに 場面が替わる。周ごとの 0/1"""
+    o = np.zeros((T, NB), np.uint8); gy, gx = np.divmod(np.arange(NB), 8); t = 0
+    while t < T:
+        L = min(int(rg.uniform(300, 1500) / DT), T - t); tt = np.arange(L)[:, None] * DT / 1000; v = np.zeros((L, NB))
+        for _ in range(3):
+            x0, y0, vx, vy, q = rg.uniform(0, 8), rg.uniform(0, 5), rg.normal(0, 3), rg.normal(0, 2), rg.uniform(.6, 1.3); v = np.maximum(v, np.exp(-(((gx - x0 - vx * tt + 4) % 8 - 4) ** 2 + ((gy - y0 - vy * tt + 2.5) % 5 - 2.5) ** 2) / (2 * q * q)))
+        o[t:t + L] = v > .5; t += L
+    return o
+def bands(s, rg, see=True):
+    B = bands_(s, rg)
+    if not A.eye: return B
+    E = np.zeros_like(B)
+    if see and A.eye in (2, 4): E = movie(len(B), rg)
+    if see and A.eye in (3, 4): E = np.maximum(E, MOUTH[s].astype(np.uint8))
+    return np.ascontiguousarray(np.hstack([B, E]))
+def bands_(s, rg):
     B = np.vstack([sym, np.zeros((1, NB), bool)])[s].astype(np.uint8)
     if A.control:                                                          # 帯ごとに 別々に 区切りの順を混ぜる：帯の鳴る量は同じ・音の組と並びは無い
         q = B[::CYC]
@@ -126,8 +154,8 @@ def go(B, learn, rec=False):
     return So, a, p
 def test(sec=60, seed=900):
     """学びを止めて測る。本物の言葉（3つ目を 1/4 で抜く）"""
-    rg = np.random.default_rng(seed + A.seed); w, om, s = words(sec, rg, .25)
-    c, A.control = A.control, 0; B = bands(s, rg); A.control = c
+    rg = np.random.default_rng(seed + A.seed); w, om, s = words(sec, rg, .25, True)
+    c, A.control = A.control, 0; B = bands(s, rg, False); A.control = c
     keep = {k: K[k].copy() for k in ("rate", "yf", "amean", "srate")}
     S_, a, p = go(B, False, True); k = len(w); sh = lambda x: x[: k * 4 * CYC].reshape(k, 4, CYC, -1)
     S4, a4, p4 = sh(S_), sh(a), sh(p); R = S4.mean(2) * 1000 / DT          # 言葉 × 4つの区間 × 体
@@ -150,7 +178,7 @@ def test(sec=60, seed=900):
         r["上Hz"] = rep[..., up].mean(); r["上 黙り%"] = (rep[..., up].mean((0, 1)) < .1).mean() * 100; r["上 撃ち分ける体"] = int((tell & up).sum()); q = m[:, up & alive]; r["上 選り好み"] = np.mean((1 - q.mean(0) ** 2 / (q ** 2).mean(0)) / (1 - 1 / 5)) if q.size else 0.
     z3 = S4[:, 2, :, r3:].mean(1) * 1000 / DT; k3 = r3 - r2; r["抜けの来ない 正"] = np.mean([z3[(w == 0) & om][:, sC[k3:]].mean(), z3[(w == 1) & om][:, sE[k3:]].mean()]); r["抜けの来ない 誤"] = np.mean([z3[(w == 1) & om][:, sC[k3:]].mean(), z3[(w == 0) & om][:, sE[k3:]].mean()])
     # 線の形：耳の線を 帯ごとに足した重さが 何帯ぶんに広がっているか・山の帯が 差した所の順に並ぶか
-    We = K["W"][n:, :nR].reshape(NB, -1, nR).sum(1); tot = We.sum(0); near_e = tot > .15 * K["Sum"][:nR]; w_ = We[:, near_e] / tot[near_e]
+    We = K["W"][n:n + 800, :nR].reshape(NB, -1, nR).sum(1); tot = We.sum(0); near_e = tot > .15 * K["Sum"][:nR]; w_ = We[:, near_e] / tot[near_e]
     r["耳の帯の広がり"] = (1 / (w_ ** 2).sum(0)).mean(); r["耳の割合"] = float(tot.sum() / K["Sum"][:nR].sum())
     cb = (w_ * np.arange(NB)[:, None]).sum(0); xx = np.abs(X[:nR][near_e] - (A.W - 1) / 2) if A.maps == 2 else X[:nR][near_e]; r["高さの並び"] = np.corrcoef(cb, xx)[0, 1]
     for kk, v in keep.items(): K[kk][:] = v
@@ -163,7 +191,7 @@ def test(sec=60, seed=900):
                 c = c * d5 + (x[t - L_] if t >= L_ else 0); q = q * d30 + (1 - d30) * c
                 if t % 8 == 0: o[t // 8] = q
             return o
-        rg2 = np.random.default_rng(seed + 50 + A.seed); _, _, s2 = words(sec * 2, rg2, 0.); c, A.control = A.control, 0; B2 = bands(s2, rg2); A.control = c
+        rg2 = np.random.default_rng(seed + 50 + A.seed); _, _, s2 = words(sec * 2, rg2, 0., True); c, A.control = A.control, 0; B2 = bands(s2, rg2, False); A.control = c
         S2, aa, _ = go(B2, False, True); ids = np.r_[np.argsort(-pi * np.sqrt(aC))[:12], np.argsort(pi * np.sqrt(aE))[:12]]
         X1 = ft(S2).astype(float); G = np.vstack([X1, np.sqrt(3.) * np.eye(len(al))]); L = np.linalg.cholesky(G.T @ G + 1e-6 * np.eye(len(al))).T; Yy = aa[::8][: len(X1), ids]
         F = np.stack([nnls(L, np.linalg.solve(L.T, X1.T @ Yy[:, j]), maxiter=20000)[0] for j in range(24)], 1); P2 = ft(S_) @ F; Yt = a[::8][: len(P2), ids]
