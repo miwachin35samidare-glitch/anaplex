@@ -11,6 +11,9 @@
   【人と違う】予測の線を40周あとに強める ／【人では未確認】差で学ぶ・来た／来ない の体 ／ 人は未調べ：総量一定の取り合い
   --pfrom up/low/all：予測の線を どこの体から引くか（上＝耳の線が直に入らない所）・--plag 周：予測の線が着くまでの遅れ
   --teach 1：素子を 焼く前の手本の式に替える（暴走が素子の焼きのせいかを分ける）
+  --split 0 同じ総量・1 耳だけ別枠・2 近くと外を別枠 ・ --even 1：どの体も3分の1を外（耳・2σ より遠い体）から【人は未調べ】
+  --uplow 0〜1：元を分ける対照だけ（上の体を名指しして 下からの割合を決める。形の案には使わない）
+  --check N は 焼いた素子で回す（--teach 1 と一緒だと 手本の式と焼いた素子を比べることになり 食い違って当たり前）
   --learn none/i/p/all：学ぶ線を選ぶ対照 ・ --rewire 0/1 ・ --control 1：帯ごとの鳴る量は同じで 並びと組み合わせを壊した音で学ばせる対照
 """
 import argparse, ctypes as ct, math, os, subprocess, sys, tempfile, time, json
@@ -18,8 +21,8 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 ap = argparse.ArgumentParser()
 for k, v in dict(npz=os.path.join(HERE, "../data/genten_elem_v9.npz"), learn="all", pfrom="all", save="", tag="").items(): ap.add_argument("--" + k, default=v)
-for k, v in dict(seed=0, W=50, H=32, maps=2, rewire=1, control=0, check=0, k=120, kp=200, ki=60, late=40, plag=0, report=0, teach=0, split=1, ceil=0).items(): ap.add_argument("--" + k, type=int, default=v)
-for k, v in dict(sec=120, dur=100, etaW=0.01, etaP=0.01, etaI=0.02, prune=0.2, pprune=0.1, near=5, wrec=0.2, far=0.1, farsend=0.22, wear=0.3, wei=0.3, wi0=3.0, werr=0.15, wimax=20, clip=6, smax=0.03, kap=0.01, sumx=10, selfp=0.1, hzon=60, hzoff=2, earY=0.3, earS=0.6, xs=2.0).items(): ap.add_argument("--" + k, type=float, default=v)
+for k, v in dict(seed=0, W=50, H=32, maps=2, rewire=1, control=0, check=0, k=120, kp=200, ki=60, late=40, plag=0, report=0, teach=0, split=1, ceil=0, even=0).items(): ap.add_argument("--" + k, type=int, default=v)
+for k, v in dict(sec=120, dur=100, etaW=0.01, etaP=0.01, etaI=0.02, prune=0.2, pprune=0.1, near=5, wrec=0.2, far=0.1, farsend=0.22, wear=0.3, wei=0.3, wi0=3.0, werr=0.15, wimax=20, clip=6, smax=0.03, kap=0.01, sumx=10, selfp=0.1, hzon=60, hzoff=2, earY=0.3, earS=0.6, xs=2.0, uplow=-1).items(): ap.add_argument("--" + k, type=float, default=v)
 A = ap.parse_args()
 DT = 1.067; NB = 40; NX = 800
 so = os.path.join(tempfile.gettempdir(), f"gcarve_{os.getpid()}.so")
@@ -29,7 +32,7 @@ FP = ct.POINTER(ct.c_float); U8 = ct.POINTER(ct.c_uint8); IP = ct.POINTER(ct.c_i
 class S(ct.Structure):
     _fields_ = [(k, ct.c_int) for k in "n nR r1 r2 r3 nx late split rewire learnW learnP learnI nband hasP".split()] + [(k, ct.c_float) for k in "etaW etaP etaI target targetI wimax prune pprune newW newP newI clip smax kap sumx".split()] + \
         [(k, FP) for k in "W1 B1 W2 B2".split()] + [("typ", IP)] + [(k, FP) for k in "d0 dq dth off cur trk W".split()] + [("M", U8), ("T", FP), ("P", FP), ("MP", U8), ("TP", FP), ("CW", FP), ("CP", FP), ("Sum", FP), ("Sum0", FP)] + \
-        [(k, FP) for k in "rate yf amean srate".split()] + [("fired", U8), ("q", IP), ("qn", ct.c_int), ("cyc", ct.c_int64), ("rng", ct.c_uint64), ("nrew", ct.c_int64), ("teach", ct.c_int), ("tv", FP), ("tth", FP), ("tref", U8), ("tdth", FP), ("tsl", FP), ("tdt", FP), ("Fe", FP), ("plag", ct.c_int), ("tick", ct.c_int64)]
+        [(k, FP) for k in "rate yf amean srate".split()] + [("fired", U8), ("q", IP), ("qn", ct.c_int), ("cyc", ct.c_int64), ("rng", ct.c_uint64), ("nrew", ct.c_int64), ("teach", ct.c_int), ("tv", FP), ("tth", FP), ("tref", U8), ("tdth", FP), ("tsl", FP), ("tdt", FP), ("Fe", FP), ("plag", ct.c_int), ("tick", ct.c_int64), ("G", U8)]
 g = np.random.default_rng(A.seed)
 n = A.W * A.H; nR = int(n * .6); n1 = n2 = int(n * .1); nE = n - nR - n1 - n2; r1, r2 = nR + n1, nR + n1 + n2; r3 = r2 + nE // 2
 pos = g.permutation(n); X, Y = pos % A.W, pos // A.W                       # 型は 一枚の上に でたらめに散らす
@@ -64,6 +67,14 @@ fs = g.permutation(nR) < A.farsend * nR                                     # �
 FQ = np.where(fs, 1. / max(1, fs.sum()), 0.)[:, None]
 Qs = near[:nR] / near[:nR].sum(0) * (1 - A.far) + A.far * FQ                  # 表現の体から：--far は どこからでも・残りは近く
 Qw = np.zeros((n + NX, n)); Qw[:nR] = Qs * A.k * 2 / 3; Qw[n:] = Qe
+OUT = np.ones((n + NX, n), bool); OUT[:n] = r2d >= (2 * A.near) ** 2         # 外からの線：耳 と 2σ より遠い体
+if A.even:                                                                  # どの体も同じ：近くから k×2/3 本・外から k/3 本（耳が届く所は耳で、届かない所は 遠くの体で埋める）
+    nq = np.where(OUT[:nR], 0, near[:nR]); fq = np.where(OUT[:nR], 1., 0.) * fs[:, None]
+    Qw[:nR] = nq / nq.sum(0) * A.k * 2 / 3 + fq / fq.sum(0) * np.maximum(A.k / 3 - Qe.sum(0), 0)
+if A.uplow >= 0:                                                            # 元を分ける対照：上の体が受ける線の この割合を 下の体から・残りは近くの上から
+    lw = ly[:nR] > 0; uq = ly == 0; a_ = np.where(lw[:, None], 1., 0.) * np.ones((1, n)); b_ = np.where(lw[:, None], 0., near[:nR]); Qu = a_ / a_.sum(0) * A.k * A.uplow + b_ / np.maximum(b_.sum(0), 1e-9) * A.k * (1 - A.uplow)
+    Qw[:nR, uq] = Qu[:, uq]
+Qw = np.minimum(Qw, .95)
 Qw *= np.exp(g.normal(-.02, .2, n))[None]; np.fill_diagonal(Qw[:n], 0)       # 相手の数は体ごとにばらす
 M = g.random(Qw.shape) < Qw
 W = np.zeros(Qw.shape); W[:nR] = A.wrec; W[n:] = A.wear
@@ -80,7 +91,7 @@ else:                                                                       # �
 Qp = np.minimum(Qp, 1 / A.kp); MP = g.random(Qp.shape) < Qp * A.kp
 z.W = ptr("W", f32(W)); z.M = ptr("M", M.astype(np.uint8)); z.T = ptr("T", np.zeros_like(K["W"]))
 z.P = ptr("P", f32(MP * g.random(Qp.shape) * .02)); z.MP = ptr("MP", MP.astype(np.uint8)); z.TP = ptr("TP", np.zeros_like(K["P"]))
-z.CW = ptr("CW", f32(np.cumsum(Qw.T, 1))); z.CP = ptr("CP", f32(np.cumsum(Qp.T, 1))); z.split = A.split; z.Fe = ptr("Fe", f32(W[n:].sum(0) / np.maximum(W[:nR].sum(0) + W[n:].sum(0), 1e-9))); Sum = np.maximum(Sum, .3 * np.median(Sum)); z.Sum = ptr("Sum", f32(Sum)); z.Sum0 = ptr("Sum0", f32(Sum))
+z.CW = ptr("CW", f32(np.cumsum(Qw.T, 1))); z.CP = ptr("CP", f32(np.cumsum(Qp.T, 1))); z.split = A.split; z.G = ptr("G", OUT.astype(np.uint8)); SR = np.r_[0:nR, n:n + NX]; Wo = (W * OUT)[SR].sum(0) if A.split == 2 else W[n:].sum(0); z.Fe = ptr("Fe", f32(Wo / np.maximum(W[SR].sum(0), 1e-9))); Sum = np.maximum(Sum, .3 * np.median(Sum)); z.Sum = ptr("Sum", f32(Sum)); z.Sum0 = ptr("Sum0", f32(Sum))
 z.rate = ptr("rate", np.full(n, 3.3, np.float32)); z.yf = ptr("yf", np.zeros(n, np.float32)); z.amean = ptr("amean", np.full(nE, .3, np.float32)); z.srate = ptr("srate", np.full(n + NX, 3.3, np.float32)); K["srate"][n:] = 15
 z.fired = ptr("fired", np.zeros(n, np.uint8)); z.q = ptr("q", np.zeros((256, nR + 1), np.int32)); z.rng = 88172645463325252 + 7919 * (A.seed + 1)
 
@@ -135,6 +146,7 @@ def test(sec=60, seed=900):
     r["言い分け"] = (sum(good) - sum(badp)) / (sum(good) + sum(badp) + 1e-9); r["続きを選ぶ誤差の体"] = int(sC.sum() + sE.sum())
     lo_ = low[r2:]; r["勝った割合"] = 1 - ((a - p)[:, lo_] ** 2).sum() / ((a - a.mean(0))[:, lo_] ** 2).sum()
     if up.any():
+        Wr = K["W"][:nR, :nR]; r["上が下から受ける割合"] = float((Wr[~up][:, up].sum(0) / np.maximum(Wr[:, up].sum(0), 1e-9)).mean())
         r["上Hz"] = rep[..., up].mean(); r["上 黙り%"] = (rep[..., up].mean((0, 1)) < .1).mean() * 100; r["上 撃ち分ける体"] = int((tell & up).sum()); q = m[:, up & alive]; r["上 選り好み"] = np.mean((1 - q.mean(0) ** 2 / (q ** 2).mean(0)) / (1 - 1 / 5)) if q.size else 0.
     z3 = S4[:, 2, :, r3:].mean(1) * 1000 / DT; k3 = r3 - r2; r["抜けの来ない 正"] = np.mean([z3[(w == 0) & om][:, sC[k3:]].mean(), z3[(w == 1) & om][:, sE[k3:]].mean()]); r["抜けの来ない 誤"] = np.mean([z3[(w == 1) & om][:, sC[k3:]].mean(), z3[(w == 0) & om][:, sE[k3:]].mean()])
     # 線の形：耳の線を 帯ごとに足した重さが 何帯ぶんに広がっているか・山の帯が 差した所の順に並ぶか

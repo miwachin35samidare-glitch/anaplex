@@ -15,7 +15,7 @@ typedef struct {
     float *CW, *CP;              // 受け手ごとの 送り手の引きやすさの積み上げ n×(n+nx)・(n-r2)×nR
     float *Sum, *Sum0;                  // 受け手ごとの 興奮の重さの総量（一定）
     float *rate, *yf, *amean, *srate; uint8_t *fired; int *q; int qn; // q: late × (nR+1)
-    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt; float *Fe; int plag; int64_t tick;
+    int64_t cyc; uint64_t rng; int64_t nrew; int teach; float *tv, *tth; uint8_t *tref; float *tdth, *tsl, *tdt; float *Fe; int plag; int64_t tick; uint8_t *G;
 } S;
 #define QN 256
 static inline uint64_t nx64(uint64_t *s){ uint64_t x=*s; x^=x<<13; x^=x>>7; x^=x<<17; *s=x; return x; }
@@ -44,7 +44,7 @@ void elem(S *z, const float *restrict inp, const float *restrict u, uint8_t *res
 }
 static int pick(const float *C,int m,float u){ int lo=0,hi=m-1; float v=u*C[m-1]; while(lo<hi){int k=(lo+hi)/2; if(C[k]>v) hi=k; else lo=k+1;} return lo; }
 static void round_(S *z){   // 40歩ごと：印を重さへ・総量を戻す・弱い線を付け替える
-    int n=z->n, ns=n+z->nx, nE=n-z->r2;
+    int n=z->n, ns=n+z->nx, nE=n-z->r2; if(n<=0||n>8192) return;
     static float *sm=0,*sx=0; static int *ct=0; if(!sm){sm=malloc(4*8192);sx=malloc(4*8192);ct=malloc(4*8192);}
     // 抑え → 表現（口1・2）
     if(z->learnI) for(int s=z->nR;s<z->r2;s++){ float *w=z->W+(size_t)s*n,*t=z->T+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
@@ -57,7 +57,13 @@ static void round_(S *z){   // 40歩ごと：印を重さへ・総量を戻す�
         for(int r=0;r<n;r++) sx[r]=z->etaW*z->Sum[r]/(ct[r]+1);     // 速さは 1本の平均の重さを単位に
         for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n,*t=z->T+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
             for(int r=0;r<n;r++){ float v=w[r]+sx[r]*t[r]; v=v<0?0:v; v=v>z->smax*z->Sum[r]?z->smax*z->Sum[r]:v; w[r]=m[r]?v:0; t[r]=0; sm[r]+=w[r]; } }
-        if(z->split){   // 耳の線と 一枚の中の線を 別々の総量で取り合わせる（耳の分は 始めの割合のまま）
+        if(z->split==2){ // 近くの体からの線と 外からの線（耳も 遠くの体も）を 別々の総量で取り合わせる。どの体にも同じ規則
+            static float *s1=0; if(!s1) s1=malloc(4*8192);
+            memset(sm,0,4*n); memset(s1,0,4*n);
+            for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; uint8_t *g=z->G+(size_t)s*n; for(int r=0;r<n;r++){ sm[r]+=g[r]?0:w[r]; s1[r]+=g[r]?w[r]:0; } }
+            for(int r=0;r<n;r++){ float a=sm[r],b=s1[r],T=z->Sum[r],f=a>0?(b>0?z->Fe[r]:0):1; sx[r]=a>0?(1-f)*T/a:1; s1[r]=b>0?f*T/b:1; }
+            for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; uint8_t *g=z->G+(size_t)s*n; for(int r=0;r<n;r++) w[r]*=g[r]?s1[r]:sx[r]; }
+        } else if(z->split){   // 耳の線と 一枚の中の線を 別々の総量で取り合わせる（耳の分は 始めの割合のまま）
             for(int g=0;g<2;g++){ int a=g?n:0,b=g?ns:z->nR; memset(sm,0,4*n);
                 for(int s=a;s<b;s++){ float *w=z->W+(size_t)s*n; for(int r=0;r<n;r++) sm[r]+=w[r]; }
                 for(int r=0;r<n;r++){ float f=g?z->Fe[r]:1-z->Fe[r]; sx[r]=sm[r]>0?f*z->Sum[r]/sm[r]:1; }
@@ -67,7 +73,7 @@ static void round_(S *z){   // 40歩ごと：印を重さへ・総量を戻す�
         for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; for(int r=0;r<n;r++) w[r]*=sx[r]; } }
         if(z->rewire) for(int s=0;s<ns;s++) if(EXC(s)){ float *w=z->W+(size_t)s*n; uint8_t *m=z->M+(size_t)s*n;
             for(int r=0;r<n;r++) if(m[r]==1 && w[r]<z->prune*z->Sum[r]/(ct[r]+1) && uf(&z->rng)<z->pprune){
-                for(int k=0;k<6;k++){ int a=pick(z->CW+(size_t)r*ns,ns,uf(&z->rng)); if(a!=r&&!z->M[(size_t)a*n+r]){ m[r]=0; w[r]=0; z->M[(size_t)a*n+r]=1; z->W[(size_t)a*n+r]=z->newW*z->Sum[r]/(ct[r]+1); z->nrew++; break; } } } }
+                for(int k=0;k<12;k++){ int a=pick(z->CW+(size_t)r*ns,ns,uf(&z->rng)); if(a!=r&&!z->M[(size_t)a*n+r]&&(z->split!=2||z->G[(size_t)a*n+r]==z->G[(size_t)s*n+r])){ m[r]=0; w[r]=0; z->M[(size_t)a*n+r]=1; z->W[(size_t)a*n+r]=z->newW*z->Sum[r]/(ct[r]+1); z->nrew++; break; } } } }
     }
     if(z->learnP&&z->hasP){
         memset(sm,0,4*nE); memset(ct,0,4*nE);
