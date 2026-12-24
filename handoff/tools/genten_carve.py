@@ -208,6 +208,9 @@ def show(t, r): print(f"{t:6.0f}秒 " + "・".join(f"{k} {v:.3g}" if not isinsta
 if __name__ == "__main__":
     t0 = time.time(); cnt = M[:nR].sum() + M[n:].sum()
     print(f"一枚 {A.W}×{A.H}＝{n}（表現 {nR}・抑え {n1}+{n2}・誤差 {nE}）・耳 {NX}・興奮の線 {cnt:,}（1体 {M[:nR, :nR].sum(0).mean() + M[n:, :nR].sum(0).mean():.0f}、うち耳 {M[n:, :nR].sum(0).mean():.0f}）／ 学ぶ {A.learn}・付け替え {A.rewire}・対照の音 {A.control}・くじ {A.seed} {A.tag}", flush=True)
+    KD = {"耳・目": slice(n, n + NX), "表現": slice(0, nR), "細胞体側の抑え": slice(nR, r1), "樹状突起側の抑え": slice(r1, r2), "誤差": slice(r2, n)}      # 組み表 §9c：決めてある線・部品のうち この網に無いものを 毎回書く
+    no = [f"{x} → {y}" for x, y in (("誤差", "表現"), ("樹状突起側の抑え", "誤差"), ("細胞体側の抑え", "誤差")) if not M[KD[x], KD[y]].any()]
+    print("⚠️ 決めてあるが この網に無い：線 " + "・".join(no) + " ／ 部品 海馬・学びの信号①〜③・覚醒・出口と写し" + ("" if A.eye else "・目") + " ／ 代わり " + ("素子は手本の式・" if A.teach else "") + "音は作りもの ⇒ この結果から「この形は効かない」と決めない", flush=True)
     rg = np.random.default_rng(100 + A.seed)
     HS = []; hy = json.loads([l for l in open(A.hfrom) if l.startswith("JSON")][0][5:])["h"] if A.hfrom else None      # --hold 3 --hfrom：前に回した形の h の平均を 同じ区切りで全部の線に
     GS = []; gy = json.loads([l for l in open(A.gfrom) if l.startswith("JSON")][0][5:])["g"] if A.gfrom else None      # --gate 3 --gfrom：前に回した --gate 1 の g の平均を 同じ区切りで使う
