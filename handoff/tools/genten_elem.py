@@ -12,7 +12,6 @@ import numpy as np
 import torch
 
 DT = 10.67 / 10
-CAP = 45.0                                                   # 素子に見せる抑えの跡の上限 ＝ 焼くときに録った所（99%点）まで。その先は焼いていないので「抑えるほど撃つ」に化ける（12-25：海馬の型で 1000倍の抑えに 手本 0Hz ／ 素子 16Hz ⇒ 上限を付けて 0Hz）
 
 
 def assign_types(kind, tau_i, is_self, err=None):
@@ -28,7 +27,7 @@ class Elements:
     def __init__(self, npz, typ, dev, seed=0, offset=None, compile=True, form="groups", layout="block", seg=512, ports=3):
         d = np.load(npz)
         NT = d["W1"].shape[0]
-        assert d["W1"].shape[1:] == (8, 32) and NT in (15, 17, 18), "15型（v4〜v7b）か 17型（v8・v9）か 18型（v10）の npz が要る"
+        assert d["W1"].shape[1:] == (8, 32) and NT in (15, 17, 18), "15型（v4〜v7b）か 17型（v8・v9）か 18型（v10・v11）の npz が要る"
         typ = np.asarray(typ)
         assert typ.max() < NT and (ports == 4 or typ.max() < 15) and (ports == 3 or form != "groups"), "誤差の体は 口 4本・block か fused で"
         self.n, self.dev = len(typ), dev
@@ -97,7 +96,7 @@ def _pre(inp3, cur, trk, offset, dq, inter, d0=None, err=None):
         cur = cur * _D5 + (inp3.view(n, 4) if inter else inp3.view(4, n).t())
         a = torch.cat([(trk[:, 0] * d0 + (1 - d0) * cur[:, 0])[:, None], trk[:, 1:3] * _D10 + (1 - _D10) * cur[:, 1:3]], 1)
         q = trk[:, 6] * dq + (1 - dq) * torch.where(err, cur[:, 3], cur[:, 0])
-    return cur, a, q, torch.cat([a[:, :1], a[:, 1:3].clamp(max=CAP), trk[:, 3:6], q[:, None], offset[:, None]], 1)
+    return cur, a, q, torch.cat([a, trk[:, 3:6], q[:, None], offset[:, None]], 1)
 
 
 def _post(lg, u, a, q, trk, dth):

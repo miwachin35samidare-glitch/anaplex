@@ -1,5 +1,5 @@
 """genten_net — 本番の網（原点の形）。組み表_本番の網_案 §1〜§4 をそのまま組む。コードは これ1本だけで、大きさ（一枚・線の数・入口・出口）は数で変える（12-25）
-  体：一枚（表現・来た・来ない・抑え2種）・海馬・信号①②③・出口。入口（感覚器）は体を持たない送り手。素子は焼いた v10（genten_elem）
+  体：一枚（表現・来た・来ない・抑え2種）・海馬・信号①②③・出口。入口（感覚器）は体を持たない送り手。素子は焼いた v11（genten_elem）
   線：§2 の束の一覧 BUNDLES から作る。手で決めるのは「どこへ差すか」と「口の向き」だけ。束ごとの本数と 動いた重さは report() が出し、0 の束があれば check() が止める
   入口はどれも同じ関数で差す（名前は 記録の見出しだけ。海馬・信号・学びは どの感覚から来たかを知らない【み】12-25 10:05「音専用になってないよね？」）
   学び（§3）：重さの変わり ＝ 速さ × 印 × 信号。印は 線が着いたときに 受け手の体の中の値から付ける。予測の線は 40周あとに 実際 − 予測
@@ -26,7 +26,7 @@ RULES = dict(E=0, P=1, I=2, O=3, H=4)                                        # �
 
 def small(**k):
     """容器で確かめる大きさ（できる・できない は言わない）"""
-    c = dict(W=64, H=64, near=5., Ke=180, Ki=60, Kp=180, hip=340, hipin=120, hiprec=80, sig=40, ears=200, eyes=400, outs=(("声", 60), ("見る点", 12)), npz=os.path.join(HERE, "../data/genten_elem_v10.npz"), seed=0, dev="cpu", learn=1, settle=SETTLE, errinh="up", ii=0)
+    c = dict(W=64, H=64, near=5., Ke=180, Ki=60, Kp=180, hip=340, hipin=120, hiprec=80, sig=40, ears=200, eyes=400, outs=(("声", 60), ("見る点", 12)), npz=os.path.join(HERE, "../data/genten_elem_v11.npz"), seed=0, dev="cpu", learn=1, settle=SETTLE, errinh="up", ii=0)
     c.update(k); return c
 
 
