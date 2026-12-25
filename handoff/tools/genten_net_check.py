@@ -9,7 +9,7 @@
 import argparse, os, sys, time; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, torch
 import genten_net as G, genten_awake as AW
-ap = argparse.ArgumentParser(); ap.add_argument("--sec", type=float, default=60); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--learn", type=int, default=1); A = ap.parse_args(); torch.set_num_threads(1)
+ap = argparse.ArgumentParser(); ap.add_argument("--sec", type=float, default=60); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--learn", type=int, default=1); ap.add_argument("--quick", type=int, default=0); A = ap.parse_args(); torch.set_num_threads(1)
 t0 = time.time(); N = G.Net(G.small(seed=A.seed, learn=A.learn)); g = np.random.default_rng(A.seed); n = N.n
 print(f"体 {n:,}（" + "・".join(f"{G.CLASS[c]} {int((N.cls == c).sum()):,}" for c in range(15)) + f"）・入口 " + "・".join(f"{k} {b - a:,}" for k, (a, b) in N.ents.items()) + f"・線 {N.E:,}（{time.time() - t0:.0f}秒）", flush=True)
 
@@ -57,6 +57,7 @@ for nm, k, mv, sw in N.report():
     print(f"  {nm}：{k:,}・{mv:.3f}・{sw:,}")
     if k == 0 or (A.learn and mv == 0): bad.append(nm)
 s_ = 10 * 1000 / G.STEP
+if A.quick: print(f"ここまで（--quick：耳だけ・目だけ・起きているか は 飛ばした） {time.time() - t0:.0f}秒"); sys.exit(0)
 for nm, a in (("耳だけ", (1, 0)), ("目だけ", (0, 1)), ("どちらも無し", (0, 0))): run(100, *a); hz, m, _ = run(int(s_), *a); line(nm, hz, m)
 for nm, a in (("音と絵あり", (1, 1)), ("何も無し", (0, 0))): run(100, *a); _, _, R = run(int(30 * 1000 / G.STEP), *a, rec=True); AW.show("起きている動きか " + nm, AW.awake(R, X, Y))
 print("⚠️ 動いていない束：" + "・".join(bad) if bad else "束は全部動いている"); print(f"{time.time() - t0:.0f}秒")
