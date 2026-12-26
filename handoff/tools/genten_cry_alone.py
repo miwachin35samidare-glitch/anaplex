@@ -21,17 +21,19 @@ def muscle():
     return M
 
 
-def run(J, sec, seed=0, K=20, nself=2, tau=3, npz=None, ext=None, we=None, kick=None, fan=None):
-    """J [G]：集まりごとの強さ ／ tau：ふつうの体の時定数の段（数か [G]）／ ext, we [G×3]：一枚から 1周に来る撃ちの平均・1発の重さ ⇒ frac, 率（1歩ごと、[T×G]）"""
-    d = np.load(npz or os.path.join(HERE, "../data/genten_elem_v11.npz")); g = np.random.default_rng(seed); J = np.asarray(J, float); G = len(J); n = G * K; f = lambda a: np.ascontiguousarray(a, np.float32)
+def run(J, sec, seed=0, K=20, nself=2, tau=3, npz=None, ext=None, we=None, kick=None, fan=None, ninh=0, Gi=0., ityp=13):
+    """J [G]：集まりごとの強さ ／ tau：ふつうの体の時定数の段（数か [G]）／ ext, we [G×3]：一枚から 1周に来る撃ちの平均・1発の重さ ／ ninh, Gi：集まりの中の抑えの体の数・1体に入る その総量（[G]。ityp 13 ＝ 一人で撃つ抑え・5 ＝ ふつうの抑え。全部の興奮の体へ 1本ずつ）。ext は その抑えだけに入る ⇒ frac, 率（1歩ごと、[T×G]）"""
+    d = np.load(npz or os.path.join(HERE, "../data/genten_elem_v11.npz")); g = np.random.default_rng(seed); J = np.asarray(J, float); G = len(J); Ke = K; K = K + ninh; n = G * K; f = lambda a: np.ascontiguousarray(a, np.float32)
     W1 = d["W1"].astype(float) / d["sd"].astype(float)[:, :, None]; B1 = d["B1"].astype(float) - np.einsum("ti,tij->tj", d["mu"].astype(float), W1)
-    typ = np.repeat(np.broadcast_to(tau, G), K).astype(np.int32); typ[np.arange(n) % K < nself] = 12
-    m = np.maximum(1, np.round((fan or K // 2) * np.exp(g.normal(-.02, .2, n)))).astype(int); r = np.repeat(np.arange(n), m); s = r // K * K + g.integers(0, K, len(r)); w = np.exp(g.normal(-.111, .47, len(r))) * (J[r // K] / m[r]); o = np.argsort(s, kind="stable")
+    typ = np.repeat(np.broadcast_to(tau, G), K).astype(np.int32); typ[np.arange(n) % K < nself] = 12; typ[np.arange(n) % K >= Ke] = ityp
+    m = np.maximum(1, np.round((fan or Ke // 2) * np.exp(g.normal(-.02, .2, n)))).astype(int); m[np.arange(n) % K >= Ke] = 0; r = np.repeat(np.arange(n), m); s = r // K * K + g.integers(0, Ke, len(r)); w = np.exp(g.normal(-.111, .47, len(r))) * (J[r // K] / m[r]); r = r * 3
+    if ninh: e_ = np.flatnonzero(np.arange(n) % K < Ke); ri = np.repeat(e_, ninh); si = ri // K * K + Ke + np.tile(np.arange(ninh), len(e_)); s = np.r_[s, si]; r = np.r_[r, ri * 3 + 1]; w = np.r_[w, np.broadcast_to(Gi, G)[ri // K] / ninh * np.exp(g.normal(-.111, .47, len(ri)))]
+    o = np.argsort(s, kind="stable")
     start = np.r_[0, np.cumsum(np.bincount(s, minlength=n))].astype(np.int64); T = int(sec * st); z = np.zeros((G, 3)); a = dict(typ=typ, off=f(g.normal(0, .08, n) + 1.1 * d["self_type"][typ]))
     A = [start, r[o].astype(np.int32), f(w[o]), typ, a["off"], f(np.exp(-DT / d["tq"])[typ]), f(np.exp(-DT / d["tth"])[typ]), f(np.exp(-DT / d["tc"])[typ]), f(W1), f(B1), f(d["W2"]), f(d["B2"]), f(z if ext is None else ext), f(z if we is None else we), g.integers(1, 2**63, 4).astype(np.uint64),
          np.zeros((n, 3), np.float32), np.zeros((n, 7), np.float32), np.zeros(n, np.uint8), np.zeros((n, 3), np.float32), np.zeros(n, np.uint8)]
     fr, ct = np.zeros((T, G), np.float32), np.zeros((T, G), np.float32); A += [fr, ct, f(np.zeros(G) if kick is None else np.broadcast_to(kick, G))]
-    lib().run(C.c_int64(G), C.c_int64(K), C.c_int64(T), *[x.ctypes.data_as(C.c_void_p) for x in A]); return fr, ct / K * st
+    lib().run(C.c_int64(G), C.c_int64(K), C.c_int64(T), *[x.ctypes.data_as(C.c_void_p) for x in A], C.c_int64(Ke if ninh else 0)); return fr, ct / Ke * st
 
 
 def bouts(fr, hi=.20, lo=.10):
