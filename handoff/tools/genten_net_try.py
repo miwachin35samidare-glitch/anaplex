@@ -2,6 +2,9 @@
   a1 驚いたら組み替える：付け替えの見込みに ② を掛ける（組み表 §4-2）
   a9 眠気を持つ体：誤差の体から線を受ける興奮の集まり（いつもは静か）。「率を目標へ戻す」いつもの総量の上下で 起きている間に入る線が育ち、撃ち始めると 細る。② が抑えて隠す（落ち着いたら表に出る）
   a7 眠気の体 → 入口の差さる所と出口の近くの抑え（ふつうの線）
+  u1 一様な一枚：「下の誤差 → 上の表現」「上の表現 → 誤差（予測）」の上下の決めを外し、一枚のどこからでも くじで引く（本数は同じ）。上下が掘られて出るかを見る
+  u2 もっと一様な一枚：u1 に加え、一枚の中の興奮の線（表現・誤差 → 表現・抑え・誤差）を「近く」「遠く」の2束だけにする。送り手は 表現と誤差を分けずに引き、付け替えで どの種類がどの種類へ送るかも変わりうる（口は 実際の口だけ。予測の口と 抑えは そのまま）
+  h1 海馬の書き方を「実際 − 予測 の差」に（genten_hip_delta と同じ考え）。撃った体は 1 へ、撃たないのに強く入る体は 0 へ。海馬の興奮の体は 総量を決めた量へ戻さない（率での上げ下げは残す）
   m1 学びの決まりをまとめる：出口 ＝ ふつうの興奮 ×（① − 1）・印の残り 2秒。決まり O を無くし、束に「掛ける信号」と「印の残り」を持たせる
  genten_net — 本番の網（原点の形）。組み表_本番の網_案 §1〜§4 をそのまま組む。コードは これ1本だけで、大きさ（一枚・線の数・入口・出口）は数で変える（12-25）
   体：一枚（表現・来た・来ない・抑え2種）・海馬・信号①②③・出口。入口（感覚器）は体を持たない送り手。素子は焼いた v11（genten_elem）
@@ -89,6 +92,7 @@ class Net:
         lowN = np.searchsorted(depth[eo], depth + 1e-6)                       # 自分と同じか 入口に近い 誤差の体の数
         upN = np.searchsorted(depth[ro], depth + near, side="right"); upN = np.minimum(upN, len(ro) - max(8, len(ro) // 20))      # 自分より入口から遠い 表現の体（一番奥の体は 奥の 1/20 から）
         below = lambda r: eo[(g.random(len(r)) * lowN[r]).astype(int)]; above = lambda r: ro[upN[r] + (g.random(len(r)) * (len(ro) - upN[r])).astype(int)]
+        if "u1" in s.on or "u2" in s.on: below = any_of(er); above = any_of(rep)
         nrep = near_of(grid(rep, X[rep], Y[rep]), near); nent = near_of(grid(n + np.arange(s.nx), ex, ey), max(2., near / 4)); nins, nind = (near_of(grid(id_(q_), X[id_(q_)], Y[id_(q_)]), near) for q_ in (INS, IND))
         rin, rout = rep[reach[rep]], rep[~reach[rep]]; iin, iall = id_(INS, IND)[reach[id_(INS, IND)]], id_(INS, IND); ein = er[reach[er]]; hx, hs = np.flatnonzero(hipx), np.flatnonzero((cls == HE) & slf); ou, he = id_(OUT), id_(HE); zi = iall[ox[iall]]
         A, Kb = c["Ke"] // 3, c["Ke"] - c["Ke"] // 3; kf, kh, kc = Kb // 10, max(1, round(len(he) * c["hipin"] / len(rep))), max(1, Kb // 20); Kn = Kb - kf - kh - kc; ki, Kp = c["Ki"], c["Kp"]; ih = lambda q_: any_of(id_(q_))
@@ -104,6 +108,12 @@ class Net:
             ("来た → 信号①", id_(S1E), any_of(id_(EP)), c["Ke"], 0, "E", 0, 0), ("来ない → 信号①の抑え", id_(S1I), any_of(id_(EM)), c["Ke"], 0, "E", 0, 0), ("信号①の抑え → 信号①", id_(S1E), ih(S1I), si, 1, "I", 0, 0),
             ("誤差 → 信号②", id_(S2E, S2I), any_of(er), c["Ke"], 0, "E", 0, 0), ("信号②の抑え → 信号②", id_(S2E), ih(S2I), si, 1, "I", 0, 0), ("表現 → 信号③", id_(S3E, S3I), any_of(rep), c["Ke"], 0, "E", 0, 0), ("信号③の抑え → 信号③", id_(S3E), ih(S3I), si, 1, "I", 0, 0),
             ("信号③ → 出口の近くの抑え", zi, ih(S3E), max(8, c["Ke"] // 8), 0, "E", 1, 0), ("表現 → 出口", ou, any_of(rep), c["Ke"], 0, "O", 0, 0), ("抑え(細) → 出口", ou, any_of(np.intersect1d(zi, id_(INS))), ki, 1, "I", 0, 0), ("抑え(樹) → 出口", ou, any_of(np.intersect1d(zi, id_(IND))), ki, 2, "I", 0, 0)]
+        s.merge = {}
+        if "u2" in s.on:
+            al = id_(REP, EP, EM); nal = near_of(grid(al, X[al], Y[al]), near); fal = al[g.random(len(al)) < .22]; nm_ = [b[0] for b in B]; k_ = nm_.index
+            for a_, R_, m_ in (("表現 → 表現（近く）", rep, Kn), ("表現 → 抑え", iall, Kb), ("表現 → 誤差（実際）", er, Kp - Kp // 3)): B[k_(a_)] = (a_, R_, nal, m_, 0, "E", 1, 1)
+            for a_, R_, m_ in (("誤差（下）→ 表現（上）", rout, A), ("表現 → 表現（遠く）", rep, kf)): B[k_(a_)] = (a_, R_, any_of(fal), m_, 0, "E", 1, 0)
+            s.merge = {k_("表現 → 抑え"): k_("表現 → 表現（近く）"), k_("表現 → 誤差（実際）"): k_("表現 → 表現（近く）"), k_("誤差（下）→ 表現（上）"): k_("表現 → 表現（遠く）")}
         if nz:
             zc = {**dict(rec=4., tgt=8., w0=1., kap=.01, mask=20., wake=28., gi=8.), **c.get("slp", {})}; s.zc = zc
             B += [("誤差 → 眠気", id_(SLP), any_of(er), c["Ke"], 0, "N", 0, 0), ("眠気どうし", id_(SLP), ih(SLP), nz // 2, 0, "N", 1, 0), ("信号② → 眠気の抑え", id_(SLI), ih(S2E), k // 2, 0, "N", 0, 0), ("眠気 → 眠気の抑え", id_(SLI), ih(SLP), nz // 2, 0, "N", 1, 0), ("眠気の抑え → 眠気", id_(SLP), ih(SLI), max(2, nzi // 2), 1, "N", 2, 0)]
@@ -119,6 +129,7 @@ class Net:
             m_ = np.maximum(1, np.round(m * jit[R])).astype(int); r = np.repeat(R, m_); x = f(r); snd.append(x); rcv.append(r); bun.append(np.full(len(r), j, np.uint8)); co = 4 if p == 3 and rule == "P" else gr if rule != "I" else p + 1; np.add.at(cnt, (r, co), 1); s.lines.append(len(r))
             w.append(np.exp(g.normal(-.111, .47, len(r))) if rule != "P" else 2 * g.random(len(r)))
         snd, rcv, bun, w = (np.concatenate(v) for v in (snd, rcv, bun, w)); s.E = E = len(snd); bp = np.array([b[4] for b in B]); br = np.array([RULES[b[5]] for b in B]); bg = np.array([b[6] for b in B]); co = np.where(br[bun] == 1, 4, np.where(br[bun] == 2, bp[bun] + 1, bg[bun]))
+        for a_, b_ in s.merge.items(): bun[bun == a_] = b_; s.lines[b_] += s.lines[a_]; s.lines[a_] = 0
         # 組が1つしか無い受け手は その組が総量を全部持つ
         for a_, b_ in ((0, 1), (1, 0)): m_ = (cnt[:, a_] == 0) & (cnt[:, b_] > 0); S0[m_, b_] += S0[m_, a_]; S0[m_, a_] = 0
         for q_, v in (c["settle"] or {}).items(): S0[cls == q_, :4] *= v         # 落ち着いた先の値（体の種類ごとの倍率）から始める
@@ -181,6 +192,20 @@ class Net:
 
     # ---- 海馬：撃った体に入る線・一枚へ出る線を いまの形へ寄せる ----
     def hippo(s):
+        if "h1" in s.on: return s.hippo_d()
+        return s.hippo_p()
+
+    def hippo_d(s):
+        """差で書く：y ＝ いま着いている形での入り具合（覚えた形そのものなら 1）。撃った体は 1、撃たないのに y が .3 を越えた体は 0 へ。戻る線も 海馬ぜんぶの予測との差で"""
+        hh = s.hids; f = s.spk[hh] > 0
+        if not bool(f.any()): return
+        ln = torch.zeros(s.n, dtype=torch.long, device=s.dev); ln[hh] = (s.hs[1:] - s.hs[:-1])[hh]; q, r = s.expand(s.hs[:-1], ln); e = s.hin[q]; co = s.bco[s.bun[e].long()]; sd = torch.searchsorted(s.start, e, right=True) - 1
+        x = torch.where(co == 1, s.old50[-1][sd], s.pre50[sd]); K = r * 2 + co; ad = lambda v: torch.zeros(s.n * 2, device=s.dev).index_add_(0, K, v); X1, X2 = ad(x), ad(x * x); y = ad(s.w[e] * x) * X1 / (s.Sum[:, :2].reshape(-1) * X2).clamp(min=1e-9); T = torch.zeros(s.n, device=s.dev); T[hh] = f.float(); T = T.repeat_interleave(2)
+        g = torch.where((T > 0) | (y > .3), (1 - (1 - s.beta) ** 1.) * s.S2 * (T - y), 0.).clamp(-1, 1) * (X1 > 1e-6); d = g[K] * s.Sum[r, co] * x / X1[K].clamp(min=1e-6); nw = (s.w[e] + d).clamp(min=0); s.moved.index_add_(0, s.bun[e].long(), (nw - s.w[e]).abs()); s.w[e] = nw
+        h = hh[f]; ln = torch.zeros(s.N, dtype=torch.long, device=s.dev); ln[h] = s.deg[h]; e, sd = s.expand(s.start[:-1], ln); r = (s.recv[e] >> 2).long(); k = s.is_rep[r]; e, r = e[k], r[k]; on = s.smax * (s.Sum[r].sum(1) - s.Sum[r, 2:].sum(1)); m = torch.zeros(s.n, device=s.dev).index_add_(0, r, s.w[e]) / torch.bincount(r, minlength=s.n).clamp(min=1)
+        nw = (s.w[e] + s.beta * s.S2 * (on * (s.yf[r] > s.rate[r].clamp(min=1.)).float() - m[r])).clamp(min=0); s.moved.index_add_(0, s.bun[e].long(), (nw - s.w[e]).abs()); s.w[e] = nw
+
+    def hippo_p(s):
         h = s.hids[s.spk[s.hids] > 0]
         if not len(h): return
         be = (1 - (1 - s.beta) ** s.spk[h]) * s.S2; be = be.clamp(max=1); L = torch.zeros(s.n, device=s.dev); L[h] = be
@@ -206,6 +231,7 @@ class Net:
             f = torch.where(s.homeo, (1 + s.kap * (1 - s.rate / s.tg)).clamp(min=.7), 1.)[:, None]
             if "a9" in s.on: z_ = (1 + s.zc["kap"] * (1 - s.rate / s.tg)).clamp(min=.7); f = torch.where(s.is_z, z_, f[:, 0])[:, None]
             o = s.Sum[:, :2].clone(); s.Sum[:, :2] = torch.minimum(torch.maximum(o * f, .25 * s.S0[:, :2]), s.sumx * s.S0[:, :2]); s.fac[:, :2] = torch.where(o > 0, s.Sum[:, :2] / o.clamp(min=1e-9), 1.)
+            if rd % s.NORM == 0 and "h1" in s.on: s.Sum[:, :2] = torch.where(s.is_h[:, None] & (s.acc[:, :2] > 0), s.acc[:, :2] * s.fac[:, :2], s.Sum[:, :2]).clamp(max=1e9); s.acc[:, :2] = torch.where(s.is_h[:, None], s.Sum[:, :2] / s.fac[:, :2].clamp(min=1e-9), s.acc[:, :2])
             if rd % s.NORM == 0: s.fac[:, :2] = torch.where(s.acc[:, :2] > 0, s.Sum[:, :2] / s.acc[:, :2].clamp(min=1e-9), 1.); s.acc.zero_()
 
     def report(s):
