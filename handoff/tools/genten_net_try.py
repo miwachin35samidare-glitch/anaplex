@@ -2,6 +2,7 @@
   a1 驚いたら組み替える：付け替えの見込みに ② を掛ける（組み表 §4-2）
   a9 眠気を持つ体：誤差の体から線を受ける興奮の集まり（いつもは静か）。「率を目標へ戻す」いつもの総量の上下で 起きている間に入る線が育ち、撃ち始めると 細る。② が抑えて隠す（落ち着いたら表に出る）
   a7 眠気の体 → 入口の差さる所と出口の近くの抑え（ふつうの線）
+  m1 学びの決まりをまとめる：出口 ＝ ふつうの興奮 ×（① − 1）・印の残り 2秒。決まり O を無くし、束に「掛ける信号」と「印の残り」を持たせる
  genten_net — 本番の網（原点の形）。組み表_本番の網_案 §1〜§4 をそのまま組む。コードは これ1本だけで、大きさ（一枚・線の数・入口・出口）は数で変える（12-25）
   体：一枚（表現・来た・来ない・抑え2種）・海馬・信号①②③・出口。入口（感覚器）は体を持たない送り手。素子は焼いた v11（genten_elem）
   線：§2 の束の一覧 BUNDLES から作る。手で決めるのは「どこへ差すか」と「口の向き」だけ。束ごとの本数と 動いた重さは report() が出し、0 の束があれば check() が止める
@@ -111,7 +112,9 @@ class Net:
         # 受け手ごとの 始めの総量（1周に 1発ぶん × 本数。小さい一枚で 止まる条件を満たした値から）。[興奮 下から・興奮 それ以外・抑え細・抑え樹]
         S0 = np.zeros((n, 4)); isE = np.isin(cls, (EP, EM)); inh = np.isin(kd, (1, 2)); S0[:, 0], S0[:, 1] = 28 / 3, 56 / 3; S0[inh, 0], S0[inh, 1] = 10, 20; S0[isE, 0], S0[isE, 1] = 6, 12; S0[:, 2] = S0[:, 3] = 180; S0[isE | inh, 2:] = 18; S0[cls == HE] = (28, 28, 60, 100); S0[np.isin(cls, (S1E, S2E, S3E)), 2:] = 30
         if nz: S0[cls == SLP] = (28 * zc["w0"], zc["rec"], zc["mask"], 0); S0[cls == SLI] = (zc["wake"], zc["gi"], 0, 0)
-        s.names = [b[0] for b in B]; snd, rcv, bun, w = [], [], [], []; cnt = np.zeros((n, 5)); jit = np.exp(g.normal(-.02, .2, n)); s.lines = []
+        
+        if "m1" in s.on: B[:] = [(*b[:5], "E", *b[6:]) if b[5] == "O" else b for b in B]
+        s.b_out = torch.as_tensor(np.array([b[0] == "表現 → 出口" for b in B]), device=dev); s.names = [b[0] for b in B]; snd, rcv, bun, w = [], [], [], []; cnt = np.zeros((n, 5)); jit = np.exp(g.normal(-.02, .2, n)); s.lines = []
         for j, (nm, R, f, m, p, rule, gr, nr) in enumerate(B):
             m_ = np.maximum(1, np.round(m * jit[R])).astype(int); r = np.repeat(R, m_); x = f(r); snd.append(x); rcv.append(r); bun.append(np.full(len(r), j, np.uint8)); co = 4 if p == 3 and rule == "P" else gr if rule != "I" else p + 1; np.add.at(cnt, (r, co), 1); s.lines.append(len(r))
             w.append(np.exp(g.normal(-.111, .47, len(r))) if rule != "P" else 2 * g.random(len(r)))
@@ -190,8 +193,9 @@ class Net:
     def sweep(s):
         k = s.nstep % s.ROUND; rd = s.nstep // s.ROUND; C = (s.E + s.ROUND - 1) // s.ROUND; e = slice(k * C, min(s.E, (k + 1) * C)); b = s.bun[e].long(); r4 = s.recv[e].long(); r = r4 >> 2; ru, co = s.br[b], s.bco[b]; w, t = s.w[e], s.tag[e]; un = s.S0[r, co] / s.cnt[r, co]
         su = s.Sum[r, 0] + s.Sum[r, 1]; dw = torch.where(ru == 0, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t, torch.where(ru == 1, s.etaP * t / s.cnt[r, 4], torch.where(ru == 2, s.etaI * t / s.cnt[r, co], torch.where(ru == 3, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t * (s.S1 - 1), 0.))))
+        if "m1" in s.on: ou = s.b_out[b]; dw = torch.where(ru == 0, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t * torch.where(ou, s.S1 - 1, 1.), dw)
         cap = torch.where(ru == 2, 1200 / s.cnt[r, co], torch.where(ru == 1, 1e9, s.smax * su)); nw = torch.minimum((w + dw).clamp(min=0), torch.maximum(cap, w * (ru >= 4))) * torch.where((ru == 0) | (ru >= 3), s.fac[r, co], 1.)
-        s.moved.index_add_(0, b, (nw - w).abs()); t = torch.where(ru == 3, t * math.exp(-s.ROUND * STEP / 2000), 0.)
+        s.moved.index_add_(0, b, (nw - w).abs()); t = torch.where((ru == 3) | (s.b_out[b] if "m1" in s.on else False), t * math.exp(-s.ROUND * STEP / 2000), 0.)
         # 付け替え：この切れの中で i と (a − i) を組にし、同じ束の弱い線どうしなら 受け手を取り替える
         m = len(b); a = int(torch.randint(0, m, (1,), generator=s.gen, device=s.dev)); j = (a - torch.arange(m, device=s.dev)) % m; weak = (nw < s.prune * un * (s.Sum[r, co] / s.S0[r, co].clamp(min=1e-9))) & (ru < 4); q = torch.rand(m, generator=s.gen, device=s.dev) < s.pprune * (s.S2 if "a1" in s.on else 1.)
         sd = torch.searchsorted(s.start, torch.arange(e.start, e.stop, device=s.dev), right=True) - 1; lim = 2.5 * s.c["near"]; nearok = ~s.bnear[b] | ((s.px[sd] - s.px[r[j]]).abs().le(lim) & (s.py[sd] - s.py[r[j]]).abs().le(lim)); ok = weak & nearok & (sd != r[j]); sw = ok & ok[j] & (b == b[j]) & (q | q[j]) & (j != torch.arange(m, device=s.dev))
