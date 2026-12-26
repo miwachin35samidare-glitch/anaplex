@@ -67,6 +67,7 @@ def cross(A, la, B, lb):
 
 def test(tag):
     N.c["learn"] = 0; g = np.random.default_rng(999); A, la = show("聞く", g); B, lb = show("見る", g); D = [(dec(A[:, z], la), dec(B[:, z], lb), cross(A[:, z], la, B[:, z], lb)) for _, z in Z]
+    if SV: keep.update({f"A{tag:.0f}": A.astype(np.uint16), f"B{tag:.0f}": B.astype(np.uint16), f"la{tag:.0f}": la, f"lb{tag:.0f}": lb})
     print(f"  {tag:>4.0f}秒 聞いて/見て/結びつき " + "　".join(f"{n_} {a:.2f}/{b:.2f}/{c:.2f}" for (n_, _), (a, b, c) in zip(Z, D)) + f"　| 表現 {A.sum(0).mean() / (60 * 72 / st):.2f}Hz", flush=True)
     if life in ("voice", "mute"):                                             # 無言で放っておき、自分の声 → 同じ声を録音で
         M = Mouth(); own = []; on = -1; O = []
@@ -76,6 +77,7 @@ def test(tag):
     N.c["learn"] = 1
 
 
-print(f"== 暮らし {life}・乱数 {sd}・形 {it}（6択のでたらめ .17）", flush=True); g = np.random.default_rng(sd + 7); mouth = Mouth() if life in ("voice", "mute") else None; test(0); run(T, g, mouth); test(T)
+print(f"== 暮らし {life}・乱数 {sd}・形 {it}（6択のでたらめ .17）", flush=True); g = np.random.default_rng(sd + 7); SV = os.environ.get("SAVE"); keep = dict(x=N.X[rep], y=N.Y[rep], depth=dp); mouth = Mouth() if life in ("voice", "mute") else None; test(0); run(T, g, mouth); test(T)
 if mouth: a = np.array(mouth.log); n = len(a) // 4; print("        学ぶ間の声（回/秒、4つに分けて）", [round(float(((a[i * n:(i + 1) * n] >= 0) & (np.r_[-1, a[i * n:(i + 1) * n - 1]] < 0)).sum() / (n / st)), 2) for i in range(4)], "音ごと", mouth.n.tolist())
 print(f"  （{time.time() - t0:.0f}秒で計算）", flush=True)
+if SV: np.savez_compressed(SV, **keep)
