@@ -9,7 +9,7 @@ typedef struct {
   L n, N, nx, E, lag_, late, round_; int learn;
   const L *start, *degp; int32_t *recv; const uint8_t *bun; const int32_t *snd;
   float *w, *tag, *I, *cur, *trk, *rate, *yf, *amean, *mark, *spk, *pre50, *srate, *pre_g; uint8_t *ring, *fired, *own;
-  const float *W1, *B1, *W2, *B2, *dq, *dth, *d0, *offset, *tg; const uint8_t *is_err, *is_out, *exc; const int32_t *typ;
+  const float *W1, *B1, *W2, *B2, *dq, *dth, *d0, *offset, *tg; const uint8_t *is_err, *is_out, *exc, *quiet; const int32_t *typ;
   const L *br, *bco; const uint8_t *bnear; float *S0, *Sum, *cnt, *fac, *acc, *moved, *nswap; const float *px, *py;
   float target, clip, etaW, etaP, etaI, smax, prune, pprune, near;
 } P;
@@ -37,7 +37,7 @@ void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pi
     for (L i = 0; i < n; i++) {
       float sp = p->own[i] ? k1 : 0, a = p->trk[7 * i]; p->rate[i] = p->rate[i] * DR + (1 - DR) * sp; p->yf[i] = p->yf[i] * D30 + (1 - D30) * sp; p->amean[i] = p->amean[i] * DR + (1 - DR) * a;
       float rel; if (p->is_err[i]) rel = fminf(a / fmaxf(p->amean[i], 1e-4f), p->clip) - 1; else rel = (fminf(p->yf[i] / fmaxf(p->rate[i], .3f), p->clip) - 1) * fminf(p->rate[i] / p->tg[i], 1.f);
-      float v = p->rate[i] / p->tg[i] - 1; if (p->is_err[i] && v < 0) v = 0; float *m = p->mark + 4 * i; m[0] = rel * (p->is_out[i] ? 1.f : S2); m[1] = m[2] = v;
+      float v = p->rate[i] / p->tg[i] - 1; if ((p->is_err[i] || p->quiet[i]) && v < 0) v = 0; float *m = p->mark + 4 * i; m[0] = rel * (p->is_out[i] ? 1.f : S2); m[1] = m[2] = v;
     }
     for (L s = 0; s < N; s++) { p->srate[s] = p->srate[s] * DR + (1 - DR) * k1 * new[s]; p->pre_g[s] = p->exc[s] ? p->target / fmaxf(p->srate[s], .5f) : 1.f; p->pre50[s] = p->pre50[s] * D50 + (1 - D50) * new[s]; }
     for (L s = 0; s < N; s++) if (oldc[s]) for (L e = p->start[s]; e < p->start[s] + p->degp[s]; e++) { L r = p->recv[e] >> 2; if (p->is_err[r]) p->tag[e] += (p->trk[7 * r] - p->trk[7 * r + 6]) * S2; }

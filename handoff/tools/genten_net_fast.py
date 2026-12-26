@@ -5,7 +5,7 @@ import ctypes as C, math, os, subprocess, sys; HERE = os.path.dirname(os.path.ab
 import numpy as np, torch
 import genten_net_try as G
 SO = os.path.join(os.environ.get("TMPDIR", "/tmp"), "genten_net_fast.so"); CS = os.path.join(HERE, "genten_net_fast.c")
-PTR = "start degp recv bun snd w tag I cur trk rate yf amean mark spk pre50 srate pre_g ring fired own W1 B1 W2 B2 dq dth d0 offset tg is_err is_out exc typ br bco bnear S0 Sum cnt fac acc moved nswap px py".split()
+PTR = "start degp recv bun snd w tag I cur trk rate yf amean mark spk pre50 srate pre_g ring fired own W1 B1 W2 B2 dq dth d0 offset tg is_err is_out exc quiet typ br bco bnear S0 Sum cnt fac acc moved nswap px py".split()
 FL = "target clip etaW etaP etaI smax prune pprune near".split()
 
 
@@ -20,7 +20,7 @@ def lib():
 
 class Fast(G.Net):
     def __init__(s, cfg):
-        super().__init__(cfg); assert s.on <= {"u1", "u2", "r0", "r1", "r2", "tg"} and cfg["dev"] == "cpu" and cfg["errinh"] == "up"; s.lib = lib(); s.keep = {}; d = np.load(cfg["npz"]); el = s.el
+        super().__init__(cfg); assert s.on <= {"u1", "u2", "r0", "r1", "r2", "tg", "e1", "e1r"} and cfg["dev"] == "cpu" and cfg["errinh"] == "up"; s.lib = lib(); s.keep = {}; d = np.load(cfg["npz"]); el = s.el
         W1 = d["W1"].astype(np.float64) / d["sd"].astype(np.float64)[:, :, None]; B1 = d["B1"].astype(np.float64) - np.einsum("ti,tij->tj", d["mu"].astype(np.float64), W1); f = lambda a: np.ascontiguousarray(a, dtype=np.float32)
         snd = np.repeat(np.arange(s.N), s.deg.numpy()).astype(np.int32); o = dict(W1=f(W1), B1=f(B1), W2=f(d["W2"]), B2=f(d["B2"]), snd=snd, typ=s.typ.astype(np.int32), cur=el.cur, trk=el.trk, dq=el.dq, dth=el.dth, d0=el.d0, offset=el.offset, I=torch.zeros(s.n * 4)); p = s.p = Par(); s.o = o
         for k in PTR:
@@ -36,7 +36,7 @@ class Fast(G.Net):
         k = s.nstep % s.ROUND; rd = s.nstep // s.ROUND; Cn = (s.E + s.ROUND - 1) // s.ROUND; a, b = k * Cn, min(s.E, (k + 1) * Cn); m = b - a; ar = int(torch.randint(0, m, (1,), generator=s.gen)); q = torch.rand(m, generator=s.gen)
         s.lib.sweep(C.byref(s.p), C.c_int64(a), C.c_int64(b), C.c_float(float(s.S1)), C.c_int64(ar), s.q(q.numpy()), int(rd % s.NORM == 0), s.q(s.t1), s.q(s.t2), s.q(s.t3))
         if k == s.ROUND - 1:
-            s.fac.fill_(1.); f = torch.where(s.homeo, (1 + s.kap * (1 - s.rate / s.tg)).clamp(min=.7), 1.)[:, None]; o = s.Sum[:, :2].clone(); s.Sum[:, :2] = torch.minimum(torch.maximum(o * f, .25 * s.S0[:, :2]), s.sumx * s.S0[:, :2]); s.fac[:, :2] = torch.where(o > 0, s.Sum[:, :2] / o.clamp(min=1e-9), 1.)
+            s.fac.fill_(1.); f = torch.where(s.homeo, (1 + s.kap * (1 - s.rate / s.tg)).clamp(min=.7), 1.)[:, None]; f = torch.where(s.quiet, (1 + s.kz * (1 - s.rate / s.tg)).clamp(min=.7), f[:, 0])[:, None]; o = s.Sum[:, :2].clone(); s.Sum[:, :2] = torch.minimum(torch.maximum(o * f, .25 * s.S0[:, :2]), s.sumx * s.S0[:, :2]); s.fac[:, :2] = torch.where(o > 0, s.Sum[:, :2] / o.clamp(min=1e-9), 1.)
             if rd % s.NORM == 0: s.fac[:, :2] = torch.where(s.acc[:, :2] > 0, s.Sum[:, :2] / s.acc[:, :2].clamp(min=1e-9), 1.); s.acc.zero_()
 
 
