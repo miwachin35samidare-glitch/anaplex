@@ -2,16 +2,17 @@
   暮らし cue：6つの名前のうち A の3つには いつも同じ絵が付く・B の3つには 絵が来ない（目は開いたまま 何も見えない）。1つ 0.77秒＋間 0.77秒
   当て方（学びを止めて。32回ずつ くじ順）：A だけ（来るはずの絵が来ない）／ B だけ（いつも通り 絵は無い）／ A＋絵（いつも通り）／ B＋絵（来ないはずの絵が来た）
     A だけ と B だけ は 音だけで 入力の量は同じ ⇒ 差は 見込みの差。どの音が A かは 乱数ごとに違う
-  使い方：python3 genten_net_try_cry.py 乱数 学ばせる秒   環境変数 FORM（既定 r0,tg）・E1（空 ＝ 集まり無し ／ e2 始めから自分で出る形 ／ e1 ／ e1r ＝ 送り手だけ でたらめ）・LIFE cue ／ half（どの名前にも 半分の割合で絵が来る ＝ 見込みに差が無い対照）
+  使い方：python3 genten_net_try_cry.py 乱数 学ばせる秒   環境変数 FORM（既定 r0,tg）・E1（空 ＝ 集まり無し ／ e2 始めから自分で出る形 ／ e1 ／ e1r ＝ 送り手だけ でたらめ）・EMJ 集まりの中の線の始めの総量・EMX 一枚からの線の始めの倍率（genten_net_try の emJ・emX）・SAVE 1歩ごとの記録の置き場所・LIFE cue ／ half（どの名前にも 半分の割合で絵が来る ＝ 見込みに差が無い対照）
 """
 import os, sys, time; H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H)
 import numpy as np, torch
 import genten_net_try as G, genten_net_fast as F
 torch.set_num_threads(1); sd, T = int(sys.argv[1]), float(sys.argv[2]); st = 1000 / G.STEP; t0 = time.time(); G.Net.kap *= 1 / 30; E1 = os.environ.get("E1", ""); it = tuple(x for x in os.environ.get("FORM", "r0,tg").split(",") + [E1] if x); LIFE = os.environ.get("LIFE", "cue")
-N = F.Fast(G.small(seed=sd, try_=it, **(dict(outs=(("声", 60), ("見る点", 64))) if E1 == "e2" else {}))); E, V = N.c["ears"], N.c["eyes"]; q_ = np.random.default_rng(sd + 50); sym = (q_.random((8, 40)) < .25).astype(float); seq = q_.integers(8, size=(6, 6)); pic = (q_.random((6, V)) < .2).astype(float)
+EMJ, EMX = float(os.environ.get("EMJ", 0)), float(os.environ.get("EMX", 1)); N = F.Fast(G.small(seed=sd, try_=it, emJ=EMJ, emX=EMX, **(dict(outs=(("声", 60), ("見る点", 64))) if E1 == "e2" else {}))); E, V = N.c["ears"], N.c["eyes"]; q_ = np.random.default_rng(sd + 50); sym = (q_.random((8, 40)) < .25).astype(float); seq = q_.integers(8, size=(6, 6)); pic = (q_.random((6, V)) < .2).astype(float)
 pin = lambda b, im: torch.tensor(np.r_[2 + 58 * np.repeat(np.clip(b, 0, 1), E // 40), 1 + 25 * im] * G.DT / 1000, dtype=torch.float32); x = np.r_[N.X / (N.c["W"] - 1), np.full(N.n - N.ns, -1.)]; Z0, V0 = np.zeros(40), np.zeros(V)
 P = {"来た": (N.cls == G.EP), "来ない": (N.cls == G.EM), "来た目": (N.cls == G.EP) & (x > .6), "来ない目": (N.cls == G.EM) & (x > .6), "表現": N.cls == G.REP}
 if E1: P.update({"泣き": N.cls == G.CRY, "笑い": N.cls == G.LAU})
+INL = torch.as_tensor(np.flatnonzero(np.isin(N.bun.numpy(), [j for j, q in enumerate(N.names) if q in ("泣きどうし", "笑いどうし")]))) if E1 == "e2" else None; LOG = [] if os.environ.get("SAVE") else None      # SAVE=ファイル：1歩ごとに 泣き・笑いの撃った割合・撃ち・表現の撃ち・集まりの中の線の いまの総量（1体あたり）
 KS = ("A だけ", "B だけ", "A＋絵", "B＋絵"); emo = np.flatnonzero(np.isin(N.cls, (18, 19))) if E1 else None
 
 
@@ -23,6 +24,7 @@ class Route:
         for _ in range(20): S = np.array([[1, 0, 0], [-w * w * h, 1 - 2 * .69 * w * h, w * w * h], [0, 0, 1.]]); S[0] = S[0] + h * S[1]; M = S @ M
         s.M, s.y, s.v, s.u, s.t, s.end, s.log = M, np.zeros(2), np.zeros(2), np.zeros(2), 0, 0, []; s.r = np.zeros(2); s.mx = np.zeros(2)
     def __call__(s, sp):
+        if LOG is not None: LOG.append([np.minimum(sp[:N.n][N.cls == k], 1).mean() for k in (18, 19)] + [sp[:N.n][N.cls == k].mean() for k in (18, 19)] + [sp[:N.n][P["表現"]].mean(), float(N.w[INL].sum()) / 40 if INL is not None else 0.])
         u, s.u = s.u, np.array([np.minimum(sp[:N.n][N.cls == k], 1).mean() for k in (18, 19)]); M = s.M; s.y, s.v = M[0, 0] * s.y + M[0, 1] * s.v + M[0, 2] * u, M[1, 0] * s.y + M[1, 1] * s.v + M[1, 2] * u; s.t += 1; s.r += [sp[:N.n][N.cls == k].mean() for k in (18, 19)]; s.mx = np.maximum(s.mx, s.y)
         if s.t >= s.end and s.y.max() >= .20: k = int(s.y.argmax()); s.log.append((s.t, k)); s.end = s.t + (50, 79)[k]      # 泣き 0.53秒・笑い 0.84秒（4つ）
         return s.y
@@ -75,4 +77,5 @@ for i in range(4):
 
 if E1 == 'e2': alone(60)
 if not QUICK: test(T)
+if LOG: np.save(os.environ["SAVE"], np.array(LOG, np.float32))
 print(f"  （{time.time() - t0:.0f}秒で計算）", flush=True)
