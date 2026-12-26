@@ -4,6 +4,10 @@
   a7 眠気の体 → 入口の差さる所と出口の近くの抑え（ふつうの線）
   u1 一様な一枚：「下の誤差 → 上の表現」「上の表現 → 誤差（予測）」の上下の決めを外し、一枚のどこからでも くじで引く（本数は同じ）。上下が掘られて出るかを見る
   u2 もっと一様な一枚：u1 に加え、一枚の中の興奮の線（表現・誤差 → 表現・抑え・誤差）を「近く」「遠く」の2束だけにする。送り手は 表現と誤差を分けずに引き、付け替えで どの種類がどの種類へ送るかも変わりうる（口は 実際の口だけ。予測の口と 抑えは そのまま）
+  r0 遠い線を増やすだけ（対照）：近くの線の一部を 遠い線に回し、表現への線の 1/3 にする。相手は でたらめ
+  r1 大まかな道・段：r0 と同じ本数で、遠い線と「下の誤差 → 上の表現」を 1段だけ入口に近い所から、上からの予測を 1段だけ遠い所から引く。段は 入口からの遠さで4つ（0 ／ 〜6 ／ 〜11.5 ／ それより奥）、離れすぎない範囲（16 まで）
+  r2 大まかな道・均等な勾配：r1 の段をやめ、どの体も 自分より ちょうど 5.5（±1.5）だけ入口に近い所から・予測は 5.5 だけ遠い所から
+  tg 時定数の勾配：表現の体の時定数 4段（10・50・300・2000ms）を、数は同じまま 入口に近いほど短く・遠いほど長く（でたらめの幅つき）
   h1 海馬の書き方を「実際 − 予測 の差」に（genten_hip_delta と同じ考え）。撃った体は 1 へ、撃たないのに強く入る体は 0 へ。海馬の興奮の体は 総量を決めた量へ戻さない（率での上げ下げは残す）
   m1 学びの決まりをまとめる：出口 ＝ ふつうの興奮 ×（① − 1）・印の残り 2秒。決まり O を無くし、束に「掛ける信号」と「印の残り」を持たせる
  genten_net — 本番の網（原点の形）。組み表_本番の網_案 §1〜§4 をそのまま組む。コードは これ1本だけで、大きさ（一枚・線の数・入口・出口）は数で変える（12-25）
@@ -72,6 +76,9 @@ class Net:
             d = np.hypot(np.maximum(np.maximum(x0 * (W - 1) - X, X - x1 * (W - 1)), 0), np.maximum(np.maximum(y0 * (H - 1) - Y, Y - y1 * (H - 1)), 0)); depth = np.minimum(depth, d); reach |= d <= .5
         N = s.N = a; s.nx = N - n; ex, ey = np.concatenate(ex), np.concatenate(ey); s.depth, s.reach = depth, reach
         clsN = np.r_[cls, [ENT] * s.nx]; s.clsN = clsN
+        if "tg" in s.on:                                                      # 時定数の勾配：遠さの順位 ＋ くじ の順に並べ、4段に同じ数ずつ
+            gt = np.random.default_rng(c["seed"] + 31); rp = np.flatnonzero((cls == REP) & ~slf); sc = np.argsort(np.argsort(depth[rp] + gt.random(len(rp)) * .01)) / len(rp) + gt.normal(0, .25, len(rp)); tau[rp[np.argsort(sc)]] = np.sort(tau[rp])
+            typ = GE.assign_types(kd, tau, slf, err); typ[hipx] = 17; s.typ, s.tau = typ, tau; s.el = GE.Elements(c["npz"], typ, dev, seed=c["seed"], compile=c["dev"] != "cpu", form="fused" if c["dev"] != "cpu" else "block", layout="inter", seg=256 if c["dev"] != "cpu" else 64, ports=4)
         ox = np.zeros(ns, bool); ox[(np.abs(X / (W - 1) - .375) < .14) & (Y / (H - 1) > .86)] = True; s.zone = ox      # 出口の近く：下の端（耳と目の間）
         # ---- 送り手の引き方（どれも乱数。範囲だけが決まっている）。ii=0：抑えの体へ入る抑えは引かない（学ばせると育ちすぎ、跳ねを止められなくなった。12-25）----
         S = np.arange(ns) if c["ii"] else np.flatnonzero(~np.isin(cls[:ns], (INS, IND))); id_ = lambda *k_: np.flatnonzero(np.isin(cls, k_)); near = c["near"]
@@ -94,11 +101,26 @@ class Net:
         below = lambda r: eo[(g.random(len(r)) * lowN[r]).astype(int)]; above = lambda r: ro[upN[r] + (g.random(len(r)) * (len(ro) - upN[r])).astype(int)]
         if "u1" in s.on or "u2" in s.on: below = any_of(er); above = any_of(rep)
         nrep = near_of(grid(rep, X[rep], Y[rep]), near); nent = near_of(grid(n + np.arange(s.nx), ex, ey), max(2., near / 4)); nins, nind = (near_of(grid(id_(q_), X[id_(q_)], Y[id_(q_)]), near) for q_ in (INS, IND))
+        if s.on & {"r1", "r2"}:                                               # 大まかな道：入口に近い側（sg −1）か 遠い側（＋1）の 1つ分から
+            lv = np.searchsorted([.5, 6, 11.5], depth)
+            def road(ids, sg, alt):
+                ids = np.asarray(ids)
+                def f(r):
+                    o = np.full(len(r), -1); todo = np.flatnonzero((sg > 0) | (depth[r] > .5)); top = depth[ids].max(); rest = np.flatnonzero((sg < 0) & (depth[r] <= .5)); o[rest] = alt(r[rest]) if len(rest) else o[rest]      # 入口そのものの体は 元の引き方
+                    for t in range(3000):
+                        if not len(todo): break
+                        R = r[todo]; p = ids[g.integers(0, len(ids), len(R))]; near_ = np.hypot(X[p] - X[R], Y[p] - Y[R]) <= 16
+                        ok = near_ & (p != R) & ((lv[p] == np.minimum(lv[R] + sg, 3)) if "r1" in s.on else (np.abs(depth[p] - np.clip(depth[R] + sg * 5.5, 0, top - 1.5)) <= 1.5)); o[todo[ok]] = p[ok]; todo = todo[~ok]
+                    if len(todo): o[todo] = alt(r[todo])
+                    s.road = getattr(s, "road", []) + [round(1 - len(todo) / len(r), 2)]; return o
+                return f
+            below, above, farf = road(er, -1, below), road(rep, 1, above), road(rep, -1, any_of(far))
+        else: farf = any_of(far)
         rin, rout = rep[reach[rep]], rep[~reach[rep]]; iin, iall = id_(INS, IND)[reach[id_(INS, IND)]], id_(INS, IND); ein = er[reach[er]]; hx, hs = np.flatnonzero(hipx), np.flatnonzero((cls == HE) & slf); ou, he = id_(OUT), id_(HE); zi = iall[ox[iall]]
-        A, Kb = c["Ke"] // 3, c["Ke"] - c["Ke"] // 3; kf, kh, kc = Kb // 10, max(1, round(len(he) * c["hipin"] / len(rep))), max(1, Kb // 20); Kn = Kb - kf - kh - kc; ki, Kp = c["Ki"], c["Kp"]; ih = lambda q_: any_of(id_(q_))
+        A, Kb = c["Ke"] // 3, c["Ke"] - c["Ke"] // 3; kf, kh, kc = Kb // 3 if s.on & {"r0", "r1", "r2"} else Kb // 10, max(1, round(len(he) * c["hipin"] / len(rep))), max(1, Kb // 20); Kn = Kb - kf - kh - kc; ki, Kp = c["Ki"], c["Kp"]; ih = lambda q_: any_of(id_(q_))
         # 束：名前・受け手・送り手の引き方・1体の本数・口・規則・組（0 下から・1 それ以外）・近くの束か
         B = s.BUNDLES = [
-            ("入口 → 表現", rin, nent, A, 0, "E", 0, 0), ("誤差（下）→ 表現（上）", rout, below, A, 0, "E", 0, 0), ("表現 → 表現（近く）", rep, nrep, Kn, 0, "E", 1, 1), ("表現 → 表現（遠く）", rep, any_of(far), kf, 0, "E", 1, 0),
+            ("入口 → 表現", rin, nent, A, 0, "E", 0, 0), ("誤差（下）→ 表現（上）", rout, below, A, 0, "E", 0, 0), ("表現 → 表現（近く）", rep, nrep, Kn, 0, "E", 1, 1), ("表現 → 表現（遠く）", rep, farf, kf, 0, "E", 1, 0),
             ("海馬 → 表現", rep, any_of(he), kh, 0, "H", 1, 0), ("出口の写し → 表現", rep, any_of(ou), kc, 0, "E", 1, 0),
             ("入口 → 抑え", iin, nent, A, 0, "E", 0, 0), ("表現 → 抑え", iall, nrep, Kb, 0, "E", 1, 1),
             ("入口 → 誤差（実際）", ein, nent, Kp // 3, 0, "E", 0, 0), ("表現 → 誤差（実際）", er, nrep, Kp - Kp // 3, 0, "E", 1, 1), ("表現（上）→ 誤差（予測）", er, above, Kp - Kp // 10, 3, "P", 1, 0), ("出口の写し → 誤差（予測）", er, any_of(ou), Kp // 10, 3, "P", 1, 0),

@@ -1,5 +1,5 @@
 """genten_net_fast — 写し genten_net_try を そのまま速く回す（CPU の試し用。1周と 40歩の1回りだけ C）。くじは元と同じ順に torch で引く ⇒ 同じ乱数なら 元と同じ答え
-  対応している項目：なし・u1・u2（ほかの項目は 元の genten_net_try で）。確かめ：python3 genten_net_fast.py
+  対応している項目：なし・u1・u2・r0・r1・r2・tg（ほかの項目は 元の genten_net_try で）。確かめ：python3 genten_net_fast.py
 """
 import ctypes as C, math, os, subprocess, sys; HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
@@ -20,7 +20,7 @@ def lib():
 
 class Fast(G.Net):
     def __init__(s, cfg):
-        super().__init__(cfg); assert s.on <= {"u1", "u2"} and cfg["dev"] == "cpu" and cfg["errinh"] == "up"; s.lib = lib(); s.keep = {}; d = np.load(cfg["npz"]); el = s.el
+        super().__init__(cfg); assert s.on <= {"u1", "u2", "r0", "r1", "r2", "tg"} and cfg["dev"] == "cpu" and cfg["errinh"] == "up"; s.lib = lib(); s.keep = {}; d = np.load(cfg["npz"]); el = s.el
         W1 = d["W1"].astype(np.float64) / d["sd"].astype(np.float64)[:, :, None]; B1 = d["B1"].astype(np.float64) - np.einsum("ti,tij->tj", d["mu"].astype(np.float64), W1); f = lambda a: np.ascontiguousarray(a, dtype=np.float32)
         snd = np.repeat(np.arange(s.N), s.deg.numpy()).astype(np.int32); o = dict(W1=f(W1), B1=f(B1), W2=f(d["W2"]), B2=f(d["B2"]), snd=snd, typ=s.typ.astype(np.int32), cur=el.cur, trk=el.trk, dq=el.dq, dth=el.dth, d0=el.d0, offset=el.offset, I=torch.zeros(s.n * 4)); p = s.p = Par(); s.o = o
         for k in PTR:
