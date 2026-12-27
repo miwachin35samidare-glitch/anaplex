@@ -11,7 +11,7 @@ typedef struct {
   float *w, *tag, *I, *cur, *trk, *rate, *yf, *amean, *mark, *spk, *pre50, *srate, *pre_g; uint8_t *ring, *fired, *own;
   const float *W1, *B1, *W2, *B2, *dq, *dth, *d0, *offset, *tg; const uint8_t *is_err, *is_out, *exc, *quiet; const int32_t *typ;
   const L *br, *bco; const uint8_t *bnear; float *S0, *Sum, *cnt, *fac, *acc, *moved, *nswap; const float *px, *py;
-  float target, clip, etaW, etaP, etaI, smax, prune, pprune, near;
+  float target, clip, etaW, etaP, etaI, smax, prune, pprune, near, S1x, pos;
 } P;
 void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pin) {
   const double DT = 1.067; const float D10 = exp(-DT / 10), D5 = exp(-DT / 5), D2 = exp(-DT / 2), DR = exp(-DT / 2000), D30 = exp(-DT / 30), D50 = exp(-DT / 50), k1 = 1000 / DT;
@@ -37,6 +37,7 @@ void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pi
     for (L i = 0; i < n; i++) {
       float sp = p->own[i] ? k1 : 0, a = p->trk[7 * i]; p->rate[i] = p->rate[i] * DR + (1 - DR) * sp; p->yf[i] = p->yf[i] * D30 + (1 - D30) * sp; p->amean[i] = p->amean[i] * DR + (1 - DR) * a;
       float rel; if (p->is_err[i]) rel = fminf(a / fmaxf(p->amean[i], 1e-4f), p->clip) - 1; else rel = (fminf(p->yf[i] / fmaxf(p->rate[i], .3f), p->clip) - 1) * fminf(p->rate[i] / p->tg[i], 1.f);
+      if (p->pos > 0 && p->is_out[i] && p->tg[i] != p->target && rel < 0) rel = 0;   /* e3 の emPos：撃っていない・ふだんより少ない間は 印を付けない */
       float v = p->rate[i] / p->tg[i] - 1; if ((p->is_err[i] || p->quiet[i]) && v < 0) v = 0; float *m = p->mark + 4 * i; m[0] = rel * (p->is_out[i] ? 1.f : S2); m[1] = m[2] = v;
     }
     for (L s = 0; s < N; s++) { p->srate[s] = p->srate[s] * DR + (1 - DR) * k1 * new[s]; p->pre_g[s] = p->exc[s] ? p->target / fmaxf(p->srate[s], .5f) : 1.f; p->pre50[s] = p->pre50[s] * D50 + (1 - D50) * new[s]; }
@@ -49,10 +50,10 @@ void sweep(P *p, L a0, L a1, float S1, L ar, const float *qr, int acc, float *nw
   L m = a1 - a0; float dec = exp(-(double)p->round_ * 10.67 / 2000), lim = 2.5f * p->near;
   for (L i = 0; i < m; i++) {
     L e = a0 + i; int b = p->bun[e], ru = p->br[b], co = p->bco[b]; L r = p->recv[e] >> 2, x = r * 5 + co; float w = p->w[e], t = p->tag[e], S = p->Sum[x], c = p->cnt[x], dw = 0;
-    if (ru == 0) dw = p->etaW * S / c * t; else if (ru == 1) dw = p->etaP * t / p->cnt[r * 5 + 4]; else if (ru == 2) dw = p->etaI * t / c; else if (ru == 3) dw = p->etaW * S / c * t * (S1 - 1);
-    float cap = ru == 2 ? 1200 / c : ru == 1 ? 1e9f : p->smax * (p->Sum[r * 5] + p->Sum[r * 5 + 1]); if (ru >= 4 && w > cap) cap = w;
-    float v = w + dw; v = v < 0 ? 0 : v; v = v > cap ? cap : v; if (ru == 0 || ru >= 3) v *= p->fac[x]; p->moved[b] += fabsf(v - w); nw[i] = v; p->tag[e] = ru == 3 ? t * dec : 0;
-    r4o[i] = p->recv[e]; ok[i] = (ru < 4 && v < p->prune * (p->S0[x] / c) * (S / fmaxf(p->S0[x], 1e-9f))) ? 1 : 0;
+    if (ru == 0) dw = p->etaW * S / c * t; else if (ru == 1) dw = p->etaP * t / p->cnt[r * 5 + 4]; else if (ru == 2) dw = p->etaI * t / c; else if (ru == 3 || ru == 6) dw = p->etaW * S / c * t * ((ru == 3 ? S1 : p->S1x) - 1);
+    float cap = ru == 2 ? 1200 / c : ru == 1 ? 1e9f : p->smax * (p->Sum[r * 5] + p->Sum[r * 5 + 1]); if ((ru == 4 || ru == 5) && w > cap) cap = w;
+    float v = w + dw; v = v < 0 ? 0 : v; v = v > cap ? cap : v; if (ru == 0 || ru >= 3) v *= p->fac[x]; p->moved[b] += fabsf(v - w); nw[i] = v; p->tag[e] = ru == 3 || ru == 6 ? t * dec : 0;
+    r4o[i] = p->recv[e]; ok[i] = ((ru < 4 || ru == 6) && v < p->prune * (p->S0[x] / c) * (S / fmaxf(p->S0[x], 1e-9f))) ? 1 : 0;
   }
   for (L i = 0; i < m; i++) if (ok[i]) {
     L j = ((ar - i) % m + m) % m, e = a0 + i, rj = r4o[j] >> 2, s = p->snd[e]; int b = p->bun[e];

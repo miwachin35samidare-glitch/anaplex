@@ -13,6 +13,10 @@
      いつもは静か：目標 0.5Hz（海馬と同じ数。新しい数は置かない）・総量の上下は その目標へ・抑えの学びは 誤差の体と同じく 強める側だけ。口へは網の外で 決まった型として読む。e1r は比べる相手（送り手を「来ない・来た」でなく 表現・誤差ぜんぶから でたらめに。本数は同じ）
   e2 e1 の直し（みわ 12-27 00:54「泣き笑いは違いを受けて泣く前から出るんじゃなかった？」）：始めから自分で出る形。集まりの 1割を 一人で撃つ体（もうある型）に・「来ない・来た」からの線をやめ、代わりに 泣きどうし・笑いどうしの線（ためて一気に出す門）。いつ泣くかは決めない。ほかは e1 と同じ
   emJ・emX（cfg の数。e2 と一緒に使う）：集まりの中の線の始めの総量・一枚からの線（興奮・抑え2つ）の始めの倍率
+  e3 泣き・笑い、補助輪無し・きっかけがある間だけ出る形（みわ 12-27 17:02「まぁやってみて」。組み表_泣き笑い §9）：声を出す体 20ずつ（全部 型12 を 一人では撃たない所 emOff まで下げる）＋ 集まりの中の抑え 4ずつ（型5）。中の線（泣き emJc・笑い emJl・中の抑え 20）は学ばない。
+     学ぶのは 一枚の表現から来る2束だけ（声を出す体へ emD から・中の抑えへ emDi から）で、決まりは出口と同じ（印 2秒 ×（① − 1））。この2束の総量は 一定に戻さない（始めの 1/4〜10倍の中で 重さの和のまま）。率を目標へ戻す力・抑えの学びは 掛けない
+     emR（学ぶ2束の決まり）：O 出口と同じ ／ N 学ばせない ／ X 対照：① だけ emLag 秒前のもの（速い版 genten_net_fast だけ）
+     emPos=1：この集まりの印を 撃った側だけに（組み表_本番の網 §4-2「行わなければ印が無い」のとおり。いまのコードは 黙っている体に 負の印が付く。速い版だけ）
   e2n／e2o（e2 と一緒に使う。どの線が効いているかを見る対照）：e2n 一枚の抑えから 泣き・笑いへの線 2束を外す ／ e2o 一枚からの線を 3束とも外す
   m1 学びの決まりをまとめる：出口 ＝ ふつうの興奮 ×（① − 1）・印の残り 2秒。決まり O を無くし、束に「掛ける信号」と「印の残り」を持たせる
  genten_net — 本番の網（原点の形）。組み表_本番の網_案 §1〜§4 をそのまま組む。コードは これ1本だけで、大きさ（一枚・線の数・入口・出口）は数で変える（12-25）
@@ -32,13 +36,13 @@ import torch
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import genten_elem as GE
 DT, CYC, STEP = 1.067, 10, 10.67
-REP, EP, EM, INS, IND, HE, HS, HD, S1E, S1I, S2E, S2I, S3E, S3I, OUT, ENT, SLP, SLI, CRY, LAU = range(20)
-CLASS = ["表現", "来た", "来ない", "抑え(細胞体側)", "抑え(樹状突起側)", "海馬", "海馬の抑え(細)", "海馬の抑え(樹)", "信号①", "信号①の抑え", "信号②", "信号②の抑え", "信号③", "信号③の抑え", "出口", "入口", "眠気", "眠気の抑え", "泣き", "笑い"]
-KIND = {INS: 1, HS: 1, S1I: 1, S2I: 1, S3I: 1, SLI: 1, IND: 2, HD: 2}                 # 送り手の口（ほかは 0 ＝ 実際）
+REP, EP, EM, INS, IND, HE, HS, HD, S1E, S1I, S2E, S2I, S3E, S3I, OUT, ENT, SLP, SLI, CRY, LAU, CRI, LAI = range(22)
+CLASS = ["表現", "来た", "来ない", "抑え(細胞体側)", "抑え(樹状突起側)", "海馬", "海馬の抑え(細)", "海馬の抑え(樹)", "信号①", "信号①の抑え", "信号②", "信号②の抑え", "信号③", "信号③の抑え", "出口", "入口", "眠気", "眠気の抑え", "泣き", "笑い", "泣きの抑え", "笑いの抑え"]
+KIND = {INS: 1, HS: 1, S1I: 1, S2I: 1, S3I: 1, SLI: 1, CRI: 1, LAI: 1, IND: 2, HD: 2}                 # 送り手の口（ほかは 0 ＝ 実際）
 # 始めの総量の倍率（興奮 下・興奮 横・抑え細・抑え樹）：小さい大きさで 150秒 学んで落ち着いた値（12-25、乱数1つ）。遠い所から始めると 落ち着く前に跳ねる
 SETTLE = {REP: (3.5, 3.5, 2., 2.05), EP: (1, 1, 1.4, 1.4), EM: (1, 1, 1.15, 1.15), INS: (.75, .8, 1, 1), IND: (.8, .8, 1, 1), HE: (.4, .4, 14, 9), HS: (1.2, 1.2, 1, 1), HD: (1.3, 1.3, 1, 1),
           S1E: (2.9, 1, 6.3, 1), S1I: (8.5, 1, 1, 1), S2E: (6.7, 1, 2.3, 1), S2I: (4.9, 1, 1, 1), S3E: (1, 1, 4.5, 1), S3I: (.8, 1, 1, 1), OUT: (1.5, 1, 1, 1.2)}
-RULES = dict(E=0, P=1, I=2, O=3, H=4, N=5)                                        # 興奮・予測・抑え・出口へ・海馬
+RULES = dict(E=0, P=1, I=2, O=3, H=4, N=5, X=6)                                        # 興奮・予測・抑え・出口へ・海馬
 
 
 def small(**k):
@@ -64,14 +68,15 @@ class Net:
         nh, k = c["hip"], c["sig"]; hi = nh // 10; si = k // 5
         ext = [HE] * (nh - 2 * hi) + [HS] * hi + [HD] * hi
         for e, i_ in ((S1E, S1I), (S2E, S2I), (S3E, S3I)): ext += [e] * (k - si) + [i_] * si
-        s.on = set(c["try_"]); nz = k if "a9" in s.on else 0; nzi = nz // 5; ext += [SLP] * nz + [SLI] * nzi; emo = bool(s.on & {"e1", "e1r", "e2"}); ext += ([CRY] * (k // 2) + [LAU] * (k // 2)) if emo else []
+        s.on = set(c["try_"]); nz = k if "a9" in s.on else 0; nzi = nz // 5; ext += [SLP] * nz + [SLI] * nzi; emo = bool(s.on & {"e1", "e1r", "e2", "e3"}); e3 = "e3" in s.on; ext += ([CRY] * (k // 2) + [LAU] * (k // 2)) if emo else []; ext += ([CRI] * 4 + [LAI] * 4) if e3 else []
         no = sum(n for _, n in c["outs"]); cls = np.r_[cls, ext, [OUT] * no].astype(int); n = s.n = len(cls); s.ns = ns
         s.outs = {}; a = n - no
         for nm, m in c["outs"]: s.outs[nm] = (a, a + m); a += m
-        kd = np.array([KIND.get(q_, 0) for q_ in range(20)])[cls]; tau = g.integers(0, 4, n); slf = (g.random(n) < .1) & ~np.isin(cls, (EP, EM, SLP, SLI, CRY, LAU)); err = np.where(cls == EP, 1, np.where(cls == EM, 2, 0))
+        kd = np.array([KIND.get(q_, 0) for q_ in range(22)])[cls]; tau = g.integers(0, 4, n); slf = (g.random(n) < .1) & ~np.isin(cls, (EP, EM, SLP, SLI, CRY, LAU, CRI, LAI)); err = np.where(cls == EP, 1, np.where(cls == EM, 2, 0))
         if "e2" in s.on:
             for q_ in (CRY, LAU): i_ = np.flatnonzero(cls == q_); slf[i_[:max(1, len(i_) // 10)]] = True
-        tau[np.isin(cls, (SLP, CRY, LAU))] = 3; tau[cls == SLI] = 1; typ = GE.assign_types(kd, tau, slf, err); hipx = (cls == HE) & ~slf; typ[hipx] = 17
+        if e3: slf[np.isin(cls, (CRY, LAU))] = True
+        tau[np.isin(cls, (SLP, CRY, LAU))] = 3; tau[np.isin(cls, (SLI, CRI, LAI))] = 1; typ = GE.assign_types(kd, tau, slf, err); hipx = (cls == HE) & ~slf; typ[hipx] = 17
         s.cls, s.typ, s.X, s.Y = cls, typ, X, Y; s.el = GE.Elements(c["npz"], typ, dev, seed=c["seed"], compile=c["dev"] != "cpu", form="fused" if c["dev"] != "cpu" else "block", layout="inter", seg=256 if c["dev"] != "cpu" else 64, ports=4)
         # ---- 入口：平面の四角へ 並びを保って差す（どの感覚も同じ形：名前・数・四角の中の場所 u,v）----
         if entrances is None:                                                 # 耳：左の端・音の高さの順（低・高の鏡写し 2枚）／ 目：右の側・見える所の並び
@@ -86,6 +91,7 @@ class Net:
         if "tg" in s.on:                                                      # 時定数の勾配：遠さの順位 ＋ くじ の順に並べ、4段に同じ数ずつ
             gt = np.random.default_rng(c["seed"] + 31); rp = np.flatnonzero((cls == REP) & ~slf); sc = np.argsort(np.argsort(depth[rp] + gt.random(len(rp)) * .01)) / len(rp) + gt.normal(0, .25, len(rp)); tau[rp[np.argsort(sc)]] = np.sort(tau[rp])
             typ = GE.assign_types(kd, tau, slf, err); typ[hipx] = 17; s.typ, s.tau = typ, tau; s.el = GE.Elements(c["npz"], typ, dev, seed=c["seed"], compile=c["dev"] != "cpu", form="fused" if c["dev"] != "cpu" else "block", layout="inter", seg=256 if c["dev"] != "cpu" else 64, ports=4)
+        if e3: s.el.offset[torch.as_tensor(np.isin(cls, (CRY, LAU)), device=dev)] += c.get("emOff", -3.5) - 1.1
         ox = np.zeros(ns, bool); ox[(np.abs(X / (W - 1) - .375) < .14) & (Y / (H - 1) > .86)] = True; s.zone = ox      # 出口の近く：下の端（耳と目の間）
         # ---- 送り手の引き方（どれも乱数。範囲だけが決まっている）。ii=0：抑えの体へ入る抑えは引かない（学ばせると育ちすぎ、跳ねを止められなくなった。12-25）----
         S = np.arange(ns) if c["ii"] else np.flatnonzero(~np.isin(cls[:ns], (INS, IND))); id_ = lambda *k_: np.flatnonzero(np.isin(cls, k_)); near = c["near"]
@@ -138,7 +144,11 @@ class Net:
             ("誤差 → 信号②", id_(S2E, S2I), any_of(er), c["Ke"], 0, "E", 0, 0), ("信号②の抑え → 信号②", id_(S2E), ih(S2I), si, 1, "I", 0, 0), ("表現 → 信号③", id_(S3E, S3I), any_of(rep), c["Ke"], 0, "E", 0, 0), ("信号③の抑え → 信号③", id_(S3E), ih(S3I), si, 1, "I", 0, 0),
             ("信号③ → 出口の近くの抑え", zi, ih(S3E), max(8, c["Ke"] // 8), 0, "E", 1, 0), ("表現 → 出口", ou, any_of(rep), c["Ke"], 0, "O", 0, 0), ("抑え(細) → 出口", ou, any_of(np.intersect1d(zi, id_(INS))), ki, 1, "I", 0, 0), ("抑え(樹) → 出口", ou, any_of(np.intersect1d(zi, id_(IND))), ki, 2, "I", 0, 0)]
         s.merge = {}
-        if emo:
+        if e3:
+            eR = c.get("emR", "O"); cr, la, ci, li = (id_(q_) for q_ in (CRY, LAU, CRI, LAI))
+            B += [("泣きどうし", cr, any_of(cr), len(cr) // 2, 0, "N", 0, 0), ("笑いどうし", la, any_of(la), len(la) // 2, 0, "N", 0, 0), ("中の抑え → 泣き", cr, any_of(ci), 4, 1, "N", 2, 0), ("中の抑え → 笑い", la, any_of(li), 4, 1, "N", 2, 0),
+                  ("表現 → 泣き・笑い", id_(CRY, LAU), any_of(rep), Kb, 0, eR, 1, 0), ("表現 → 泣き・笑いの抑え", id_(CRI, LAI), any_of(rep), Kb, 0, eR, 1, 0)]
+        elif emo:
             cr, la = id_(CRY), id_(LAU); al = id_(REP, EP, EM); fr = lambda q_: any_of(al if "e1r" in s.on else id_(q_))
             B += [("泣きどうし", cr, any_of(cr), len(cr) // 2, 0, "E", 0, 0), ("笑いどうし", la, any_of(la), len(la) // 2, 0, "E", 0, 0)] if "e2" in s.on else [("来ない → 泣き", cr, fr(EM), c["Ke"], 0, "E", 0, 0), ("来た → 笑い", la, fr(EP), c["Ke"], 0, "E", 0, 0)]
             B += [("表現 → 泣き・笑い", id_(CRY, LAU), any_of(rep), Kb, 0, "E", 1, 0), ("抑え(細) → 泣き・笑い", id_(CRY, LAU), ih(INS), ki, 1, "I", 0, 0), ("抑え(樹) → 泣き・笑い", id_(CRY, LAU), ih(IND), ki, 2, "I", 0, 0)]
@@ -155,7 +165,7 @@ class Net:
             if "a7" in s.on: B += [("眠気 → 入口の所の抑え", np.union1d(iin, zi), ih(SLP), nz // 2, 0, "N", 1, 0)]
         # 受け手ごとの 始めの総量（1周に 1発ぶん × 本数。小さい一枚で 止まる条件を満たした値から）。[興奮 下から・興奮 それ以外・抑え細・抑え樹]
         S0 = np.zeros((n, 4)); isE = np.isin(cls, (EP, EM)); inh = np.isin(kd, (1, 2)); S0[:, 0], S0[:, 1] = 28 / 3, 56 / 3; S0[inh, 0], S0[inh, 1] = 10, 20; S0[isE, 0], S0[isE, 1] = 6, 12; S0[:, 2] = S0[:, 3] = 180; S0[isE | inh, 2:] = 18; S0[cls == HE] = (28, 28, 60, 100); S0[np.isin(cls, (S1E, S2E, S3E)), 2:] = 30
-        if emo and "e2" not in s.on: S0[cls == CRY, 0] = 28 * s.target / c.get("em0", .2); S0[cls == LAU, 0] = 28 * s.target / c.get("ep0", 1.2)      # 始めの総量：ふだんの入りが 表現の体と同じになる量（送り手の ふだんの率で割る。【測】12-26 23時）
+        if emo and not s.on & {"e2", "e3"}: S0[cls == CRY, 0] = 28 * s.target / c.get("em0", .2); S0[cls == LAU, 0] = 28 * s.target / c.get("ep0", 1.2)      # 始めの総量：ふだんの入りが 表現の体と同じになる量（送り手の ふだんの率で割る。【測】12-26 23時）
         if nz: S0[cls == SLP] = (28 * zc["w0"], zc["rec"], zc["mask"], 0); S0[cls == SLI] = (zc["wake"], zc["gi"], 0, 0)
         
         if "m1" in s.on: B[:] = [(*b[:5], "E", *b[6:]) if b[5] == "O" else b for b in B]
@@ -168,7 +178,9 @@ class Net:
         # 組が1つしか無い受け手は その組が総量を全部持つ
         for a_, b_ in ((0, 1), (1, 0)): m_ = (cnt[:, a_] == 0) & (cnt[:, b_] > 0); S0[m_, b_] += S0[m_, a_]; S0[m_, a_] = 0
         for q_, v in (c["settle"] or {}).items(): S0[cls == q_, :4] *= v         # 落ち着いた先の値（体の種類ごとの倍率）から始める
-        if emo and c.get("emJ"): m_ = np.isin(cls, (CRY, LAU)); S0[m_, 0] = c["emJ"]; S0[m_, 1:4] *= c.get("emX", 1.)      # 泣き・笑い：集まりの中の線の総量 emJ（いまは 9.3）・一枚からの線の倍率 emX（12-27。始めの値だけ。束も式も足さない）
+        if emo and not e3 and c.get("emJ"): m_ = np.isin(cls, (CRY, LAU)); S0[m_, 0] = c["emJ"]; S0[m_, 1:4] *= c.get("emX", 1.)      # 泣き・笑い：集まりの中の線の総量 emJ（いまは 9.3）・一枚からの線の倍率 emX（12-27。始めの値だけ。束も式も足さない）
+        if e3:
+            for q_, v in ((CRY, (c.get("emJc", 20.), c["emD"], 20., 0)), (LAU, (c.get("emJl", 12.), c.get("emDl", c["emD"]), 20., 0)), (CRI, (0, c["emDi"], 0, 0)), (LAI, (0, c["emDi"], 0, 0))): S0[cls == q_] = v
         S0 = np.c_[S0, np.full(n, .01 * 200)]; unit = np.where(cnt > 0, S0 / np.maximum(cnt, 1), 0); w = w * unit[rcv, co]
         od = np.lexsort((g.random(E), bp[bun] != 3, snd)); snd, rcv, bun, w = snd[od], rcv[od], bun[od], w[od]; p3 = bp[bun] == 3
         s.start = s.i(np.r_[0, np.cumsum(np.bincount(snd, minlength=N))]); s.deg = s.start[1:] - s.start[:-1]; s.degp = s.i(np.bincount(snd[p3], minlength=N))
@@ -176,9 +188,9 @@ class Net:
         s.br, s.bco, s.bnear = s.i(br), s.i(np.where(br == 1, 4, np.where(br == 2, bp + 1, bg))), torch.as_tensor(np.array([bool(b[7]) for b in B]), device=dev)
         s.S0, s.Sum, s.cnt = s.f(S0), s.f(S0), s.f(np.maximum(cnt, 1)); s.fac = torch.ones(n, 5, device=dev); s.acc = torch.zeros(n, 5, device=dev); s.moved = torch.zeros(len(B), device=dev); s.nswap = torch.zeros(len(B), device=dev)
         hin = np.flatnonzero((br[bun] == 4) & (cls[rcv] == HE)); o_ = np.argsort(rcv[hin], kind="stable"); s.hin = s.i(hin[o_]); s.hs = s.i(np.searchsorted(rcv[hin][o_], np.arange(n + 1)))      # 海馬の体ごとの 入る線の番号
-        s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(cls == OUT, device=dev); s.is_err = torch.as_tensor(isE, device=dev)
-        s.quiet = torch.as_tensor(np.isin(cls, (CRY, LAU)), device=dev); s.kz = s.kap; s.tg = s.f(np.where(np.isin(cls, (CRY, LAU)), s.targetH, np.where(cls == SLP, s.zc['tgt'] if nz else 1., np.where(cls == HE, s.targetH, np.where(inh, s.targetI, s.target))))); s.px, s.py = s.f(np.r_[X, np.full(N - ns, 0.)]), s.f(np.r_[Y, np.full(N - ns, 0.)])
-        s.homeo = torch.as_tensor(~isE & (cls != SLI), device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
+        s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(np.isin(cls, (OUT, CRY, LAU, CRI, LAI)) if e3 else cls == OUT, device=dev); s.is_err = torch.as_tensor(isE, device=dev)
+        s.quiet = torch.as_tensor(np.isin(cls, (CRY, LAU)) & (not e3), device=dev); s.free = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3, device=dev); s.kz = s.kap; s.tg = s.f(np.where(np.isin(cls, (CRY, LAU)), s.targetH, np.where(cls == SLP, s.zc['tgt'] if nz else 1., np.where(cls == HE, s.targetH, np.where(inh, s.targetI, s.target))))); s.px, s.py = s.f(np.r_[X, np.full(N - ns, 0.)]), s.f(np.r_[Y, np.full(N - ns, 0.)])
+        s.homeo = torch.as_tensor(~isE & (cls != SLI) & ~(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3), device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
         # ---- 状態 ----
         z = lambda *k_: torch.zeros(*k_, device=dev); s.I = z(n * 4); s.fired = torch.zeros(N, dtype=torch.bool, device=dev); s.ring = torch.zeros(64, N, dtype=torch.bool, device=dev); s.t = 0; s.srate = z(N) + s.target; s.srate[n:] = 15.
         s.rate = s.tg.clone(); s.yf = z(n); s.amean = z(n) + .3; s.mark = z(n * 4); s.own = torch.zeros(n, dtype=torch.bool, device=dev); s.spk = z(N); s.pre50 = z(N); s.old50 = z(5, N); s.sf, s.ss = z(3) + s.target, z(3) + s.target
@@ -269,7 +281,12 @@ class Net:
             if s.on & {"e1", "e1r", "e2"}: f = torch.where(s.quiet, (1 + s.kz * (1 - s.rate / s.tg)).clamp(min=.7), f[:, 0])[:, None]
             o = s.Sum[:, :2].clone(); s.Sum[:, :2] = torch.minimum(torch.maximum(o * f, .25 * s.S0[:, :2]), s.sumx * s.S0[:, :2]); s.fac[:, :2] = torch.where(o > 0, s.Sum[:, :2] / o.clamp(min=1e-9), 1.)
             if rd % s.NORM == 0 and "h1" in s.on: s.Sum[:, :2] = torch.where(s.is_h[:, None] & (s.acc[:, :2] > 0), s.acc[:, :2] * s.fac[:, :2], s.Sum[:, :2]).clamp(max=1e9); s.acc[:, :2] = torch.where(s.is_h[:, None], s.Sum[:, :2] / s.fac[:, :2].clamp(min=1e-9), s.acc[:, :2])
+            s.free_sum(rd)
             if rd % s.NORM == 0: s.fac[:, :2] = torch.where(s.acc[:, :2] > 0, s.Sum[:, :2] / s.acc[:, :2].clamp(min=1e-9), 1.); s.acc.zero_()
+
+    def free_sum(s, rd):
+        """e3 の学ぶ2束：総量 ＝ いまの重さの和（始めの 1/4〜10倍の中）"""
+        if rd % s.NORM == 0 and "e3" in s.on: f = s.free; s.Sum[f, 1] = torch.where(s.acc[f, 1] > 0, torch.minimum(torch.maximum(s.acc[f, 1], .25 * s.S0[f, 1]), s.sumx * s.S0[f, 1]), s.Sum[f, 1])
 
     def report(s):
         """束ごとの 線の本数・動いた重さ（始めの重さの和に対して）・付け替えた本数"""

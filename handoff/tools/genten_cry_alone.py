@@ -21,8 +21,8 @@ def muscle():
     return M
 
 
-def run(J, sec, seed=0, K=20, nself=2, tau=3, npz=None, ext=None, we=None, kick=None, fan=None, ninh=0, Gi=0., ityp=13, selfoff=1.1, win=None):
-    """J [G]：集まりごとの強さ ／ tau：ふつうの体の時定数の段（数か [G]）／ ext, we [G×3]：一枚から 1周に来る撃ちの平均・1発の重さ ／ ninh, Gi：集まりの中の抑えの体の数・1体に入る その総量（[G]。ityp 13 ＝ 一人で撃つ抑え・5 ＝ ふつうの抑え。全部の興奮の体へ 1本ずつ）。ext は その抑えだけに入る ／ selfoff：一人で撃つ型への押し（1.1 ＝ 網と同じ・0 ＝ 押さない）／ win（秒の組）：ext が来ている間だけ ⇒ frac, 率（1歩ごと、[T×G]）"""
+def run(J, sec, seed=0, K=20, nself=2, tau=3, npz=None, ext=None, we=None, kick=None, fan=None, ninh=0, Gi=0., ityp=13, selfoff=1.1, win=None, drv=None):
+    """J [G]：集まりごとの強さ ／ tau：ふつうの体の時定数の段（数か [G]）／ ext, we [G×3]：一枚から 1周に来る撃ちの平均・1発の重さ ／ ninh, Gi：集まりの中の抑えの体の数・1体に入る その総量（[G]。ityp 13 ＝ 一人で撃つ抑え・5 ＝ ふつうの抑え。全部の興奮の体へ 1本ずつ）。ext は その抑えだけに入る ／ selfoff：一人で撃つ型への押し（1.1 ＝ 網と同じ・0 ＝ 押さない）／ win（秒の組）：ext が来ている間だけ ／ drv [周 × 体]：網から録った入り ⇒ frac, 率（1歩ごと、[T×G]）"""
     d = np.load(npz or os.path.join(HERE, "../data/genten_elem_v11.npz")); g = np.random.default_rng(seed); J = np.asarray(J, float); G = len(J); Ke = K; K = K + ninh; n = G * K; f = lambda a: np.ascontiguousarray(a, np.float32)
     W1 = d["W1"].astype(float) / d["sd"].astype(float)[:, :, None]; B1 = d["B1"].astype(float) - np.einsum("ti,tij->tj", d["mu"].astype(float), W1)
     typ = np.repeat(np.broadcast_to(tau, G), K).astype(np.int32); typ[np.arange(n) % K < nself] = 12; typ[np.arange(n) % K >= Ke] = ityp
@@ -34,6 +34,7 @@ def run(J, sec, seed=0, K=20, nself=2, tau=3, npz=None, ext=None, we=None, kick=
          np.zeros((n, 3), np.float32), np.zeros((n, 7), np.float32), np.zeros(n, np.uint8), np.zeros((n, 3), np.float32), np.zeros(n, np.uint8)]
     fr, ct = np.zeros((T, G), np.float32), np.zeros((T, G), np.float32); A += [fr, ct, f(np.zeros(G) if kick is None else np.broadcast_to(kick, G))]
     L = lib(); L.window(C.c_int64(int(win[0] * st) if win else 0), C.c_int64(int(win[1] * st) if win else -1))
+    dv = None if drv is None else f(drv); L.drive(None if dv is None else dv.ctypes.data_as(C.c_void_p))
     L.run(C.c_int64(G), C.c_int64(K), C.c_int64(T), *[x.ctypes.data_as(C.c_void_p) for x in A], C.c_int64(Ke if ninh else 0)); return fr, ct / Ke * st
 
 
