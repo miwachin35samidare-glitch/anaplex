@@ -17,6 +17,7 @@
      学ぶのは 一枚の表現から来る2束だけ（声を出す体へ emD から・中の抑えへ emDi から）で、決まりは出口と同じ（印 2秒 ×（① − 1））。この2束の総量は 一定に戻さない（始めの 1/4〜10倍の中で 重さの和のまま）。率を目標へ戻す力・抑えの学びは 掛けない
      emR（学ぶ2束の決まり）：O 出口と同じ ／ N 学ばせない ／ X 対照：① だけ emLag 秒前のもの（速い版 genten_net_fast だけ）
      emPos=1：この集まりの印を 撃った側だけに（組み表_本番の網 §4-2「行わなければ印が無い」のとおり。いまのコードは 黙っている体に 負の印が付く。速い版だけ）
+  e4（e3 と一緒に使う）泣き・笑い ＝ 声の出し方を学ぶ補助輪（みわ 12-27 19:36。組み表_泣き笑い §13）：集まり → 声の体（出口）へ 決まった線（学ばない。cfg の emPat ＝ 泣き・笑いの型 [2 × 声の体の数]、1体への総量 emOut）。声の体の写しは もうある「出口の写し」2束が 一枚へ運ぶ。emCopy=0 ＝ その写しだけを切る対照（線は残し 重さ 0・学ばない）
   e2n／e2o（e2 と一緒に使う。どの線が効いているかを見る対照）：e2n 一枚の抑えから 泣き・笑いへの線 2束を外す ／ e2o 一枚からの線を 3束とも外す
   m1 学びの決まりをまとめる：出口 ＝ ふつうの興奮 ×（① − 1）・印の残り 2秒。決まり O を無くし、束に「掛ける信号」と「印の残り」を持たせる
  genten_net — 本番の網（原点の形）。組み表_本番の網_案 §1〜§4 をそのまま組む。コードは これ1本だけで、大きさ（一枚・線の数・入口・出口）は数で変える（12-25）
@@ -148,6 +149,8 @@ class Net:
             eR = c.get("emR", "O"); cr, la, ci, li = (id_(q_) for q_ in (CRY, LAU, CRI, LAI))
             B += [("泣きどうし", cr, any_of(cr), len(cr) // 2, 0, "N", 0, 0), ("笑いどうし", la, any_of(la), len(la) // 2, 0, "N", 0, 0), ("中の抑え → 泣き", cr, any_of(ci), 4, 1, "N", 2, 0), ("中の抑え → 笑い", la, any_of(li), 4, 1, "N", 2, 0),
                   ("表現 → 泣き・笑い", id_(CRY, LAU), any_of(rep), Kb, 0, eR, 1, 0), ("表現 → 泣き・笑いの抑え", id_(CRI, LAI), any_of(rep), Kb, 0, eR, 1, 0)]
+            if "e4" in s.on:
+                va_ = s.outs["声"][0]; B += [(nm_, va_ + np.flatnonzero(c["emPat"][j_]), any_of(q_), len(cr) // 2, 0, "N", 1, 0) for j_, (nm_, q_) in enumerate((("泣き → 声の体", cr), ("笑い → 声の体", la)))]
         elif emo:
             cr, la = id_(CRY), id_(LAU); al = id_(REP, EP, EM); fr = lambda q_: any_of(al if "e1r" in s.on else id_(q_))
             B += [("泣きどうし", cr, any_of(cr), len(cr) // 2, 0, "E", 0, 0), ("笑いどうし", la, any_of(la), len(la) // 2, 0, "E", 0, 0)] if "e2" in s.on else [("来ない → 泣き", cr, fr(EM), c["Ke"], 0, "E", 0, 0), ("来た → 笑い", la, fr(EP), c["Ke"], 0, "E", 0, 0)]
@@ -181,12 +184,14 @@ class Net:
         if emo and not e3 and c.get("emJ"): m_ = np.isin(cls, (CRY, LAU)); S0[m_, 0] = c["emJ"]; S0[m_, 1:4] *= c.get("emX", 1.)      # 泣き・笑い：集まりの中の線の総量 emJ（いまは 9.3）・一枚からの線の倍率 emX（12-27。始めの値だけ。束も式も足さない）
         if e3:
             for q_, v in ((CRY, (c.get("emJc", 20.), c["emD"], 20., 0)), (LAU, (c.get("emJl", 12.), c.get("emDl", c["emD"]), 20., 0)), (CRI, (0, c["emDi"], 0, 0)), (LAI, (0, c["emDi"], 0, 0))): S0[cls == q_] = v
+            if "e4" in s.on: S0[cls == OUT, 1] = np.where(cnt[cls == OUT, 1] > 0, c.get("emOut", 30.), 0)
         S0 = np.c_[S0, np.full(n, .01 * 200)]; unit = np.where(cnt > 0, S0 / np.maximum(cnt, 1), 0); w = w * unit[rcv, co]
         od = np.lexsort((g.random(E), bp[bun] != 3, snd)); snd, rcv, bun, w = snd[od], rcv[od], bun[od], w[od]; p3 = bp[bun] == 3
         s.start = s.i(np.r_[0, np.cumsum(np.bincount(snd, minlength=N))]); s.deg = s.start[1:] - s.start[:-1]; s.degp = s.i(np.bincount(snd[p3], minlength=N))
         s.recv = torch.as_tensor((rcv * 4 + bp[bun]).astype(np.int32), device=dev); s.w = s.f(w); s.bun = torch.as_tensor(bun, device=dev); s.tag = torch.zeros(E, device=dev); s.w0 = s.w.clone() if E < 5e6 else None
         s.br, s.bco, s.bnear = s.i(br), s.i(np.where(br == 1, 4, np.where(br == 2, bp + 1, bg))), torch.as_tensor(np.array([bool(b[7]) for b in B]), device=dev)
         s.S0, s.Sum, s.cnt = s.f(S0), s.f(S0), s.f(np.maximum(cnt, 1)); s.fac = torch.ones(n, 5, device=dev); s.acc = torch.zeros(n, 5, device=dev); s.moved = torch.zeros(len(B), device=dev); s.nswap = torch.zeros(len(B), device=dev)
+        if not c.get("emCopy", 1): cp = [j for j, b_ in enumerate(B) if b_[0].startswith("出口の写し")]; s.br[cp] = 5; s.w[torch.as_tensor(np.isin(bun, cp), device=dev)] = 0.
         hin = np.flatnonzero((br[bun] == 4) & (cls[rcv] == HE)); o_ = np.argsort(rcv[hin], kind="stable"); s.hin = s.i(hin[o_]); s.hs = s.i(np.searchsorted(rcv[hin][o_], np.arange(n + 1)))      # 海馬の体ごとの 入る線の番号
         s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(np.isin(cls, (OUT, CRY, LAU, CRI, LAI)) if e3 else cls == OUT, device=dev); s.is_err = torch.as_tensor(isE, device=dev)
         s.quiet = torch.as_tensor(np.isin(cls, (CRY, LAU)) & (not e3), device=dev); s.free = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3, device=dev); s.kz = s.kap; s.tg = s.f(np.where(np.isin(cls, (CRY, LAU)), s.targetH, np.where(cls == SLP, s.zc['tgt'] if nz else 1., np.where(cls == HE, s.targetH, np.where(inh, s.targetI, s.target))))); s.px, s.py = s.f(np.r_[X, np.full(N - ns, 0.)]), s.f(np.r_[Y, np.full(N - ns, 0.)])
@@ -285,7 +290,8 @@ class Net:
             if rd % s.NORM == 0: s.fac[:, :2] = torch.where(s.acc[:, :2] > 0, s.Sum[:, :2] / s.acc[:, :2].clamp(min=1e-9), 1.); s.acc.zero_()
 
     def free_sum(s, rd):
-        """e3 の学ぶ2束：総量 ＝ いまの重さの和（始めの 1/4〜10倍の中）"""
+        """e3 の学ぶ2束：総量 ＝ いまの重さの和（始めの 1/4〜10倍の中）。e4 の 集まり → 声の体 は 始めのまま"""
+        if "e4" in s.on: f = s.is_out & ~s.free; s.Sum[f, 1] = s.S0[f, 1]; s.fac[f, 1] = 1.; s.acc[f, 1] = s.S0[f, 1]
         if rd % s.NORM == 0 and "e3" in s.on: f = s.free; s.Sum[f, 1] = torch.where(s.acc[f, 1] > 0, torch.minimum(torch.maximum(s.acc[f, 1], .25 * s.S0[f, 1]), s.sumx * s.S0[f, 1]), s.Sum[f, 1])
 
     def report(s):
