@@ -19,6 +19,8 @@
      emPos=1：この集まりの印を 撃った側だけに（組み表_本番の網 §4-2「行わなければ印が無い」のとおり。いまのコードは 黙っている体に 負の印が付く。速い版だけ）
   e4（e3 と一緒に使う）泣き・笑い ＝ 声の出し方を学ぶ補助輪（みわ 12-27 19:36。組み表_泣き笑い §13）：集まり → 声の体（出口）へ 決まった線（学ばない。cfg の emPat ＝ 泣き・笑いの型 [2 × 声の体の数]、1体への総量 emOut）。声の体の写しは もうある「出口の写し」2束が 一枚へ運ぶ。emCopy=0 ＝ その写しだけを切る対照（線は残し 重さ 0・学ばない）
   outE=1（cfg）：「表現 → 出口」を 出口だけの決まり（①−1）でなく ほかの興奮の線と同じ決まり（印 × ②）に戻す（みわ 12-27 20:53「線を戻すのは試していい」。組み表_泣き笑い §15）
+  outH=0（cfg）：出口（声の体・見る点）から 率を目標へ戻す力（総量の上下）を外す。抑えの学びは そのまま（みわ 12-27 21:30「試していいよ」。組み表_泣き笑い §16）
+  outI=0（cfg）：出口へ入る抑え2束を 学ばせない（始めの強さのまま）。⚠️ 12-27 22時まで e4 は 泣き・笑いの型の体だけ「表現 → 出口」の総量が 1/3 になっていた（組が2つになり まとめる所を通らなかった誤り）。直した
   e2n／e2o（e2 と一緒に使う。どの線が効いているかを見る対照）：e2n 一枚の抑えから 泣き・笑いへの線 2束を外す ／ e2o 一枚からの線を 3束とも外す
   m1 学びの決まりをまとめる：出口 ＝ ふつうの興奮 ×（① − 1）・印の残り 2秒。決まり O を無くし、束に「掛ける信号」と「印の残り」を持たせる
  genten_net — 本番の網（原点の形）。組み表_本番の網_案 §1〜§4 をそのまま組む。コードは これ1本だけで、大きさ（一枚・線の数・入口・出口）は数で変える（12-25）
@@ -173,6 +175,7 @@ class Net:
         if nz: S0[cls == SLP] = (28 * zc["w0"], zc["rec"], zc["mask"], 0); S0[cls == SLI] = (zc["wake"], zc["gi"], 0, 0)
         
         if c.get("outE"): B[:] = [(*b[:5], "E", *b[6:]) if b[0] == "表現 → 出口" else b for b in B]
+        if not c.get("outI", 1): B[:] = [(*b[:5], "N", b[4] + 1, b[7]) if b[0] in ("抑え(細) → 出口", "抑え(樹) → 出口") else b for b in B]
         if "m1" in s.on: B[:] = [(*b[:5], "E", *b[6:]) if b[5] == "O" else b for b in B]
         s.b_out = torch.as_tensor(np.array([b[0] == "表現 → 出口" for b in B]), device=dev); s.names = [b[0] for b in B]; snd, rcv, bun, w = [], [], [], []; cnt = np.zeros((n, 5)); jit = np.exp(g.normal(-.02, .2, n)); s.lines = []
         for j, (nm, R, f, m, p, rule, gr, nr) in enumerate(B):
@@ -186,7 +189,7 @@ class Net:
         if emo and not e3 and c.get("emJ"): m_ = np.isin(cls, (CRY, LAU)); S0[m_, 0] = c["emJ"]; S0[m_, 1:4] *= c.get("emX", 1.)      # 泣き・笑い：集まりの中の線の総量 emJ（いまは 9.3）・一枚からの線の倍率 emX（12-27。始めの値だけ。束も式も足さない）
         if e3:
             for q_, v in ((CRY, (c.get("emJc", 20.), c["emD"], 20., 0)), (LAU, (c.get("emJl", 12.), c.get("emDl", c["emD"]), 20., 0)), (CRI, (0, c["emDi"], 0, 0)), (LAI, (0, c["emDi"], 0, 0))): S0[cls == q_] = v
-            if "e4" in s.on: S0[cls == OUT, 1] = np.where(cnt[cls == OUT, 1] > 0, c.get("emOut", 30.), 0)
+            if "e4" in s.on: S0[cls == OUT, 0] = S0[cls == OUT, 0].max(); S0[cls == OUT, 1] = np.where(cnt[cls == OUT, 1] > 0, c.get("emOut", 30.), 0)
         S0 = np.c_[S0, np.full(n, .01 * 200)]; unit = np.where(cnt > 0, S0 / np.maximum(cnt, 1), 0); w = w * unit[rcv, co]
         od = np.lexsort((g.random(E), bp[bun] != 3, snd)); snd, rcv, bun, w = snd[od], rcv[od], bun[od], w[od]; p3 = bp[bun] == 3
         s.start = s.i(np.r_[0, np.cumsum(np.bincount(snd, minlength=N))]); s.deg = s.start[1:] - s.start[:-1]; s.degp = s.i(np.bincount(snd[p3], minlength=N))
@@ -197,7 +200,7 @@ class Net:
         hin = np.flatnonzero((br[bun] == 4) & (cls[rcv] == HE)); o_ = np.argsort(rcv[hin], kind="stable"); s.hin = s.i(hin[o_]); s.hs = s.i(np.searchsorted(rcv[hin][o_], np.arange(n + 1)))      # 海馬の体ごとの 入る線の番号
         s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI) if c.get("outE") else (OUT, CRY, LAU, CRI, LAI)) if e3 else (cls == OUT) & (not c.get("outE")), device=dev); s.is_err = torch.as_tensor(isE, device=dev)
         s.isO = torch.as_tensor(cls == OUT, device=dev); s.quiet = torch.as_tensor(np.isin(cls, (CRY, LAU)) & (not e3), device=dev); s.free = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3, device=dev); s.kz = s.kap; s.tg = s.f(np.where(np.isin(cls, (CRY, LAU)), s.targetH, np.where(cls == SLP, s.zc['tgt'] if nz else 1., np.where(cls == HE, s.targetH, np.where(inh, s.targetI, s.target))))); s.px, s.py = s.f(np.r_[X, np.full(N - ns, 0.)]), s.f(np.r_[Y, np.full(N - ns, 0.)])
-        s.homeo = torch.as_tensor(~isE & (cls != SLI) & ~(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3), device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
+        s.homeo = torch.as_tensor(~isE & (cls != SLI) & ~((cls == OUT) & (not c.get("outH", 1))) & ~(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3), device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
         # ---- 状態 ----
         z = lambda *k_: torch.zeros(*k_, device=dev); s.I = z(n * 4); s.fired = torch.zeros(N, dtype=torch.bool, device=dev); s.ring = torch.zeros(64, N, dtype=torch.bool, device=dev); s.t = 0; s.srate = z(N) + s.target; s.srate[n:] = 15.
         s.rate = s.tg.clone(); s.yf = z(n); s.amean = z(n) + .3; s.mark = z(n * 4); s.own = torch.zeros(n, dtype=torch.bool, device=dev); s.spk = z(N); s.pre50 = z(N); s.old50 = z(5, N); s.sf, s.ss = z(3) + s.target, z(3) + s.target
