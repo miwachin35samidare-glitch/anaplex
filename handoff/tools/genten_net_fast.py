@@ -18,6 +18,21 @@ def lib():
     return C.CDLL(SO)
 
 
+def state(N):
+    """網の姿（変わりうる物ぜんぶ）。同じ設定で作り直した網へ load で書き戻す"""
+    f = lambda o: {k: v.clone() for k, v in vars(o).items() if torch.is_tensor(v)}
+    return dict(net=f(N), el=f(N.el), gen=N.gen.get_state(), t=N.t, nstep=N.nstep)
+
+
+def load(N, d):
+    for o, q in ((N, d["net"]), (N.el, d["el"])):
+        for k, v in q.items():
+            t = getattr(o, k)
+            if t.dim() == 0 or t.shape != v.shape: setattr(o, k, v.clone())
+            else: t.copy_(v)
+    N.gen.set_state(d["gen"]); N.t, N.nstep = d["t"], d["nstep"]
+
+
 class Fast(G.Net):
     def __init__(s, cfg):
         super().__init__(cfg); assert s.on <= {"u1", "u2", "r0", "r1", "r2", "tg", "e1", "e1r", "e2", "e2n", "e2o", "e3", "e4"} and cfg["dev"] == "cpu" and cfg["errinh"] == "up"; s.lib = lib(); s.keep = {}; d = np.load(cfg["npz"]); el = s.el

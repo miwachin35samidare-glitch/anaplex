@@ -5,6 +5,7 @@
   使い方：COPY=1 EMR=N python3 genten_net_try_wheel.py 乱数 秒 書き先.npz   COPY=0 写しを切る／EMR N・O 集まりへの線を 学ばせない・学ばせる／OUTE=1 一枚 → 声の体 を ほかの線と同じ決まりに／OUTH=0 声の体から 率を目標へ戻す力を外す／OUTI=0 声の体への抑えを 学ばせない／PROBE 秒：暮らしの終わりに その秒だけ 集まりを休ませて 一枚だけで どの声が出るかを見る（測るときだけ）／OUTW 集まり → 声の体の総量
   つまみの試し（みわ 12-27 23:02「声を出さない〜小声〜普通の声〜大声ってその抑制で調節してるんじゃないの？」。組み表_泣き笑い §19）：DIAL 秒：PROBE のあと（集まりは休ませたまま）声の体へ入る 抑え／興奮（表現から）の太さを 測るときだけ 何倍かにして その秒ずつ回す。区切りごとに 元の太さへ戻す。DIALS の順
     書き先の G：1歩ごとの 声の体への入り（太さ × 送り手のその歩の撃ち。使うと減る分・遅れは入れていない）[興奮：泣き型・笑い型・ほか・大きさの16体・840体の平均、抑え：同じ5つ、撃った声の体の数、大きさの16体のうち 口が「撃った」と読んだ数]。said に 大きさを足した
+  SNAP 60,180,599：その秒の網の姿を 書き先_s秒.pt に残す（genten_net_try_heard.py で あとから調べる）
   録るもの（1歩ごと）：泣き・笑いの集まり on、来た・来ない（耳のそば）、来た・来ない（ぜんぶ）、表現（耳のそば）、①、泣きの型・笑いの型・ほかの声の体の率、鳴っている音の種類（0 無し 1 泣き 2 笑い 3 ほかの自分の声 4 録音の泣き 5 録音の笑い 6 返事）
 """
 import os, sys, time; H = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [os.path.join(H, "../tree"), H]
@@ -20,9 +21,11 @@ pin = lambda b: torch.tensor(np.r_[2 + 58 * np.repeat(np.clip(b, 0, 1), E // 40)
 va, vb = N.outs["声"]; x = np.r_[N.X / (N.c["W"] - 1), np.full(N.n - N.ns, 9.)]; ear = x < .25; cl = [np.flatnonzero(N.cls == k) for k in (G.CRY, G.LAU)]; both = pat[0] * pat[1] > 0
 I = [np.flatnonzero((N.cls == G.EP) & ear), np.flatnonzero((N.cls == G.EM) & ear), np.flatnonzero(N.cls == G.EP), np.flatnonzero(N.cls == G.EM), np.flatnonzero((N.cls == G.REP) & ear)]; J = [np.flatnonzero((pat[0] > 0) & ~both), np.flatnonzero((pat[1] > 0) & ~both), np.flatnonzero(pat.sum(0) == 0)]
 M = np.array(mus.a); y, v, u = np.zeros(2), np.zeros(2), np.zeros(2); on = np.zeros(2, bool); last = np.full(2, -999); play, LOG, said_, end = [], [], [], 0; GI = []; recs = [[enc(vo.sound(*t))] for t in TYPE]; n = int(sec * st); n0 = n; n += int(float(ev("PROBE", 0)) * st); DIALS = [("I", .5), ("I", 2.), ("I", .25), ("I", 4.), ("E", .7), ("E", 1.4), ("I", 1.)]; dl = int(float(ev("DIAL", 0)) * st); n1 = n; n += dl * len(DIALS); keep = None; drv = []; blk = int(120 * st); due = []
+snap = {int(float(q_) * st): q_ for q_ in ev("SNAP", "").split(",") if q_}
 ol = torch.as_tensor(np.flatnonzero(np.isin(N.bun.numpy(), [N.names.index(q_) for q_ in ("表現 → 出口", "抑え(細) → 出口", "抑え(樹) → 出口")]) & ((N.recv.numpy() >> 2) >= va) & ((N.recv.numpy() >> 2) < vb))); oe = torch.as_tensor(N.bun.numpy()[ol] == N.names.index("表現 → 出口")); ob = (N.recv.numpy()[ol] >> 2) - va + 840 * (~oe.numpy()); GR = J + [np.arange(824, 840), np.arange(840)]
 for k in range(n):
     if k == n0: N.el.offset[torch.as_tensor(np.concatenate(cl))] -= 30.
+    if k in snap: torch.save(F.state(N), out[:-4] + f"_s{snap[k]}.pt")
     if dl and k >= n1 and (k - n1) % dl == 0:
         if keep is not None: N.w[ol] = keep
         d_ = DIALS[(k - n1) // dl]; keep = N.w[ol].clone(); N.w[ol] = torch.where(oe == (d_[0] == "E"), keep * d_[1], keep)
@@ -34,7 +37,7 @@ for k in range(n):
     play = [p for p in play if k - p[0] < len(p[1])]; now = [p for p in play if p[0] <= k]; b = np.zeros(40); kind = 0
     for p in now:
         b = np.maximum(b, p[1][k - p[0]]); kind = p[2] if kind in (0, 6) else kind if p[2] == 6 else min(kind, p[2])
-    sp = N.step(pin(b)).numpy(); c = np.minimum(sp[va:vb], 1); f = mus.step(torch.as_tensor(c)).numpy(); z_ = np.bincount(ob, N.w.numpy()[ol] * sp[N.p_snd[ol]], 1680); GI.append([z_[j].mean() for j in GR] + [z_[840 + j].mean() for j in GR] + [c.sum(), (f[824:] >= MO.READ_TH).sum()])
+    sp = N.step(pin(b)).numpy(); c = np.minimum(sp[va:vb], 1); f = mus.step(torch.as_tensor(c)).numpy(); z_ = np.bincount(ob, N.w.numpy()[ol] * sp[N.p_snd[ol]], 1680) if dl else np.zeros(1680); GI.append([z_[j].mean() for j in GR] + [z_[840 + j].mean() for j in GR] + [c.sum(), (f[824:] >= MO.READ_TH).sum()])
     y, v = M[0] * y + M[1] * v + M[2] * u, M[3] * y + M[4] * v + M[5] * u; u = np.array([np.minimum(sp[i], 1).mean() for i in cl]); on = np.where(on, y >= .10, y >= .20); last = np.where(on, k, last)
     if k >= end and (f[:512] >= MO.READ_TH).any():
         sa, vol = mo.decode((f >= MO.READ_TH).astype(np.float32)[None])
