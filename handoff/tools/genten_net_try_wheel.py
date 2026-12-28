@@ -12,6 +12,7 @@
 """
 import os, sys, time; H = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [os.path.join(H, "../tree"), H]
 import numpy as np, torch
+if os.environ.get("NOGPU"): torch.cuda.is_available = lambda: False      # GPU のある機械でも 触らずに CPU だけで回す（life.py などが 読み込むだけで GPU を取るのを止める）
 import life as LF, mouth as MO, babble; sys.path.remove(os.path.join(H, "../tree"))
 import genten_net_try as G, genten_net_fast as F
 torch.set_num_threads(1); sd, sec, out = int(sys.argv[1]), float(sys.argv[2]), sys.argv[3]; ev = os.environ.get; st = 1000 / G.STEP; t0 = time.time(); G.Net.kap *= 1 / 30

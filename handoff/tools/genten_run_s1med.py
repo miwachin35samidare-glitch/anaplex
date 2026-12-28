@@ -4,7 +4,7 @@
 import os, sys, time, subprocess, numpy as np
 H = os.path.dirname(os.path.abspath(__file__)); MIN = float(sys.argv[1]) if len(sys.argv) > 1 else 30; NP = int(sys.argv[2]) if len(sys.argv) > 2 else 6
 O = os.path.join(os.path.expanduser("~"), "genten_out", f"s1med_{MIN:g}min"); os.makedirs(O, exist_ok=True); st = 1000 / 10.67; JOB = [(s, p) for s in (0, 1, 2) for p in "01"]; F = lambda s, p: f"{O}/pm_{s}_{p}.npz"
-ENV = dict(os.environ, OUTH="0", OUTE="0", OUTI="1", ENTI="0", OUTS="1", OUTPOS="1", S1MED="1", DEC="1", PROBE="60", SNAP=str(int(MIN * 60 - 1)), OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", CUDA_VISIBLE_DEVICES="-1", HIP_VISIBLE_DEVICES="-1")
+ENV = dict(os.environ, OUTH="0", OUTE="0", OUTI="1", ENTI="0", OUTS="1", OUTPOS="1", S1MED="1", DEC="1", PROBE="60", SNAP=str(int(MIN * 60 - 1)), OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", NOGPU="1")
 
 
 def run():
