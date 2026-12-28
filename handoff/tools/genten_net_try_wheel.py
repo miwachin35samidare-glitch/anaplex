@@ -2,7 +2,7 @@
   流れ：集まり → 声の体 840 → 前の枝の口（tree/mouth.py・筋）→ 作り物の声（life.FakeVoice）→ 自分の耳。写し ＝ 声の体 → 一枚（もうある線）
   暮らし：ふだんは音も絵も無い。どの声にも 返し手が 36%・声の終わりから 0〜5秒（前の枝の REPLY_CUM）で 言葉3つのどれかを返す（音だけ）
   録音の試し：2分ごとに 自分が前に出した泣き・笑いの声を そのまま 10回（間 約2秒）。学びは止めない。まだ出ていなければ その型の声
-  使い方：COPY=1 EMR=N python3 genten_net_try_wheel.py 乱数 秒 書き先.npz   COPY=0 写しを切る／EMR N・O 集まりへの線を 学ばせない・学ばせる／OUTE=1 一枚 → 声の体 を ほかの線と同じ決まりに（①は掛からない）・2 それに ①を掛け戻す／OUTH=0 声の体から 率を目標へ戻す力を外す／OUTI=0 声の体への抑えを 学ばせない／OUTPOS=1 声の体が 撃っていない間は 印を付けない／OUTS=0 声の体が表現から受ける総量を 一定に戻さない・2 それに 付け替えで重さを足さない（書き先の ES：1分ごとの 声の体 1体ずつの その総量、SW：その束の 付け替えの累計）／PROBE 秒：暮らしの終わりに その秒だけ 集まりを休ませて 一枚だけで どの声が出るかを見る（測るときだけ）／OUTW 集まり → 声の体の総量
+  使い方：COPY=1 EMR=N python3 genten_net_try_wheel.py 乱数 秒 書き先.npz   COPY=0 写しを切る／EMR N・O 集まりへの線を 学ばせない・学ばせる／OUTE=1 一枚 → 声の体 を ほかの線と同じ決まりに（①は掛からない）・2 それに ①を掛け戻す／OUTH=0 声の体から 率を目標へ戻す力を外す／OUTI=0 声の体への抑えを 学ばせない／S1MED=1 ①の普段を 真ん中の値に（書き先の RS：1歩ごとの 信号①の体の率と 普段）／OUTPOS=1 声の体が 撃っていない間は 印を付けない／OUTS=0 声の体が表現から受ける総量を 一定に戻さない・2 それに 付け替えで重さを足さない（書き先の ES：1分ごとの 声の体 1体ずつの その総量、SW：その束の 付け替えの累計）／PROBE 秒：暮らしの終わりに その秒だけ 集まりを休ませて 一枚だけで どの声が出るかを見る（測るときだけ）／OUTW 集まり → 声の体の総量
   つまみの試し（みわ 12-27 23:02「声を出さない〜小声〜普通の声〜大声ってその抑制で調節してるんじゃないの？」。組み表_泣き笑い §19）：DIAL 秒：PROBE のあと（集まりは休ませたまま）声の体へ入る 抑え／興奮（表現から）の太さを 測るときだけ 何倍かにして その秒ずつ回す。区切りごとに 元の太さへ戻す。DIALS の順
     書き先の G：1歩ごとの 声の体への入り（太さ × 送り手のその歩の撃ち。使うと減る分・遅れは入れていない）[興奮：泣き型・笑い型・ほか・大きさの16体・840体の平均、抑え：同じ5つ、撃った声の体の数、大きさの16体のうち 口が「撃った」と読んだ数]。said に 大きさを足した
   ENTI=0：入口 → 抑え の線を 細胞体側だけ 生まれたときから無しにする（組み表_泣き笑い §21・22）／PICK 0・1：返し手が モーラの番号が 偶数・奇数 の声にだけ返す（返事で声が選べるか。0 と 1 を比べる）
@@ -17,7 +17,7 @@ import genten_net_try as G, genten_net_fast as F
 torch.set_num_threads(1); sd, sec, out = int(sys.argv[1]), float(sys.argv[2]), sys.argv[3]; ev = os.environ.get; st = 1000 / G.STEP; t0 = time.time(); G.Net.kap *= 1 / 30
 mo, vo, mus = MO.Mouth(), LF.FakeVoice(0), LF.Muscle(840, "cpu"); TYPE = [([(0, .001, .35, float(np.log(450)))], 2.0), ([(1, .02, .08, float(np.log(320)))], 1.0)]      # 泣き：長く高く大きい母音の型・笑い：短い型（【C】。モーラの番号は 作り物の声の中の番号）
 pat = np.stack([mo.encode(*t)[0] for t in TYPE])
-N = F.Fast(G.small(seed=sd, try_=("r0", "tg", "e3", "e4"), outs=(("声", 840), ("見る点", 64)), emR=ev("EMR", "N"), emD=float(ev("EMD", 30)), emDl=float(ev("EMDL", 45)), emDi=1., emPat=pat, emOut=float(ev("OUTW", 30)), emCopy=int(ev("COPY", 1)), outE=int(ev("OUTE", 0)), outH=int(ev("OUTH", 1)), outI=int(ev("OUTI", 1)), entI=int(ev("ENTI", 1)), outS=int(ev("OUTS", 1)), outPos=int(ev("OUTPOS", 0))))
+N = F.Fast(G.small(seed=sd, try_=("r0", "tg", "e3", "e4"), outs=(("声", 840), ("見る点", 64)), emR=ev("EMR", "N"), emD=float(ev("EMD", 30)), emDl=float(ev("EMDL", 45)), emDi=1., emPat=pat, emOut=float(ev("OUTW", 30)), emCopy=int(ev("COPY", 1)), outE=int(ev("OUTE", 0)), outH=int(ev("OUTH", 1)), outI=int(ev("OUTI", 1)), entI=int(ev("ENTI", 1)), outS=int(ev("OUTS", 1)), outPos=int(ev("OUTPOS", 0)), s1med=int(ev("S1MED", 0))))
 E, V = N.c["ears"], N.c["eyes"]; q = np.random.default_rng(sd + 50); sym = (q.random((8, 40)) < .25).astype(float); seq = q.integers(8, size=(3, 6)); g = np.random.default_rng(sd + 90); V0 = np.zeros(V); CUM = (.24, .30, .33, .35, .36)
 pin = lambda b: torch.tensor(np.r_[2 + 58 * np.repeat(np.clip(b, 0, 1), E // 40), 1 + 25 * V0] * G.DT / 1000, dtype=torch.float32); enc = lambda m: vo.encode(m).reshape(len(m), 40, 10).mean(2)
 va, vb = N.outs["声"]; x = np.r_[N.X / (N.c["W"] - 1), np.full(N.n - N.ns, 9.)]; ear = x < .25; cl = [np.flatnonzero(N.cls == k) for k in (G.CRY, G.LAU)]; both = pat[0] * pat[1] > 0
@@ -26,7 +26,7 @@ M = np.array(mus.a); y, v, u = np.zeros(2), np.zeros(2), np.zeros(2); on = np.ze
 snap = {int(float(q_) * st): q_ for q_ in ev("SNAP", "").split(",") if q_}
 rp_ = np.flatnonzero(N.cls == G.REP)
 ol = torch.as_tensor(np.flatnonzero(np.isin(N.bun.numpy(), [N.names.index(q_) for q_ in ("表現 → 出口", "抑え(細) → 出口", "抑え(樹) → 出口")]) & ((N.recv.numpy() >> 2) >= va) & ((N.recv.numpy() >> 2) < vb))); oe = torch.as_tensor(N.bun.numpy()[ol] == N.names.index("表現 → 出口")); ob = (N.recv.numpy()[ol] >> 2) - va + 840 * (~oe.numpy()); GR = J + [np.arange(824, 840), np.arange(840)]
-DC = []
+DC = []; RS = []
 if ev("DEC"):                                                             # 声の線の増えた分・減った分を 1分ごとに分ける（学びは変えない）：[増やす・減らす（決まりが求めた量）・0 より細くできず減らしきれなかった量・上限で増やせなかった量・それ以外（総量を戻す・付け替え）で変わった量]、声の体 1体あたり。DS：1歩ごとの [増やす・減らす・印の平均]
     jb = N.names.index("表現 → 出口"); Cn = (N.E + N.ROUND - 1) // N.ROUND; el_ = [torch.as_tensor(np.flatnonzero(N.bun.numpy()[a_:a_ + Cn] == jb) + a_) for a_ in range(0, N.E, Cn)]; f_ = N.sweep; ac = np.zeros(5); DS = []
     def sw_():
@@ -50,6 +50,7 @@ for k in range(n):
     for p in now:
         b = np.maximum(b, p[1][k - p[0]]); kind = p[2] if kind in (0, 6) else kind if p[2] == 6 else min(kind, p[2])
     sp = N.step(pin(b)).numpy(); c = np.minimum(sp[va:vb], 1); f = mus.step(torch.as_tensor(c)).numpy(); z_ = np.bincount(ob, N.w.numpy()[ol] * sp[N.p_snd[ol]], 1680) if dl else np.zeros(1680); GI.append([z_[j].mean() for j in GR] + [z_[840 + j].mean() for j in GR] + [c.sum(), (f[824:] >= MO.READ_TH).sum()])
+    RS.append((float(N.sf[0]), float(N.sm)))
     y, v = M[0] * y + M[1] * v + M[2] * u, M[3] * y + M[4] * v + M[5] * u; u = np.array([np.minimum(sp[i], 1).mean() for i in cl]); on = np.where(on, y >= .10, y >= .20); last = np.where(on, k, last)
     if k >= end and (f[:512] >= MO.READ_TH).any():
         sa, vol = mo.decode((f >= MO.READ_TH).astype(np.float32)[None])
@@ -59,4 +60,4 @@ for k in range(n):
             r = g.random()
             if r < CUM[-1] and (not ev("PICK") or sa[0][0] % 2 == int(ev("PICK"))): w = int(g.integers(3)); a = np.concatenate([np.repeat(sym[j][None], 9, 0) for j in seq[w]]); play.append([end + int((next(i for i, z in enumerate(CUM) if r < z) + g.random()) * st), a, 6]); 
     LOG.append([*on, *[sp[i].mean() * st for i in I], float(N.S1), *[sp[va:vb][j].mean() * st for j in J], kind, sp[rp_].mean() * st])
-np.savez(out, L=np.array(LOG, np.float32), said=np.array(said_), n0=n0, n1=n1, dl=dl, G=np.array(GI, np.float32), drv=np.array(drv), ES=np.array(ES, np.float32), SW=np.array(SW), DC=np.array(DC), DS=np.array(DS if ev("DEC") else [], np.float32)); print(f"{sd} {ev('COPY', 1)} {ev('EMR', 'N')} {sec:.0f}秒ぶん・計算 {time.time() - t0:.0f}秒・声 {len(said_)}", flush=True)
+np.savez(out, L=np.array(LOG, np.float32), said=np.array(said_), n0=n0, n1=n1, dl=dl, G=np.array(GI, np.float32), drv=np.array(drv), ES=np.array(ES, np.float32), SW=np.array(SW), DC=np.array(DC), RS=np.array(RS, np.float32), DS=np.array(DS if ev("DEC") else [], np.float32)); print(f"{sd} {ev('COPY', 1)} {ev('EMR', 'N')} {sec:.0f}秒ぶん・計算 {time.time() - t0:.0f}秒・声 {len(said_)}", flush=True)

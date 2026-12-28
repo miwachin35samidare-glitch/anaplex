@@ -22,6 +22,7 @@
   outE=1（cfg）：「表現 → 出口」を 出口だけの決まり（①−1）でなく ほかの興奮の線と同じ決まり（印 × ②）に戻す（みわ 12-27 20:53「線を戻すのは試していい」。組み表_泣き笑い §15）
   outH=0（cfg）：出口（声の体・見る点）から 率を目標へ戻す力（総量の上下）を外す。抑えの学びは そのまま（みわ 12-27 21:30「試していいよ」。組み表_泣き笑い §16）
   outS=0（cfg）：声の体（見る点は入れない）が「表現 → 出口」で受ける総量を 一定に戻さない（総量 ＝ いまの重さの和。泣き・笑いの集まりと同じ扱い・始めの 1/4〜10倍の中。みわ 12-28 19:30「試していいよ」。組み表_泣き笑い §25）
+  s1med=1（cfg）：①の「普段」を 2秒の平均でなく 真ん中の値（60秒で追う。いまが上なら少し上げ、下なら少し下げる）にする ＝ 静かな時の高さが 0点。音が固まって来ても 普段は動かない（みわ 12-28 21:16「試していい」。組み表_泣き笑い §27）
   outPos=1（cfg、速い版だけ）：声の体が 撃っていない・ふだんより少ない間は 印を付けない（組み表_本番の網 §4-2「行わなければ印が無い」のとおり。emPos を 声の体にも。12-28 20時。組み表_泣き笑い §25）
   outS=2（cfg、速い版だけ）：outS=0 に加えて、声の体の「表現 → 出口」で付け替えた線を 平均の半分からでなく 元の細さのままにする（付け替えが 重さを足さない。12-28 20時。組み表_泣き笑い §25）
   outI=0（cfg）：出口へ入る抑え2束を 学ばせない（始めの強さのまま）。⚠️ 12-27 22時まで e4 は 泣き・笑いの型の体だけ「表現 → 出口」の総量が 1/3 になっていた（組が2つになり まとめる所を通らなかった誤り）。直した
@@ -209,7 +210,7 @@ class Net:
         # ---- 状態 ----
         z = lambda *k_: torch.zeros(*k_, device=dev); s.I = z(n * 4); s.fired = torch.zeros(N, dtype=torch.bool, device=dev); s.ring = torch.zeros(64, N, dtype=torch.bool, device=dev); s.t = 0; s.srate = z(N) + s.target; s.srate[n:] = 15.
         s.rate = s.tg.clone(); s.yf = z(n); s.amean = z(n) + .3; s.mark = z(n * 4); s.own = torch.zeros(n, dtype=torch.bool, device=dev); s.spk = z(N); s.pre50 = z(N); s.old50 = z(5, N); s.sf, s.ss = z(3) + s.target, z(3) + s.target
-        s.sigid = [s.i(id_(q_)) for q_ in (S1E, S2E, S3E)]; s.S1 = s.S2 = torch.ones((), device=dev); s.nstep = 0; s.gen = torch.Generator(device=dev); s.gen.manual_seed(c["seed"] + 1); s.pre_g = z(N) + 1.; s.exc = torch.as_tensor(np.r_[~inh, np.ones(s.nx, bool)], device=dev)
+        s.sigid = [s.i(id_(q_)) for q_ in (S1E, S2E, S3E)]; s.S1 = s.S2 = torch.ones((), device=dev); s.sm = s.sf[0].clone(); s.nstep = 0; s.gen = torch.Generator(device=dev); s.gen.manual_seed(c["seed"] + 1); s.pre_g = z(N) + 1.; s.exc = torch.as_tensor(np.r_[~inh, np.ones(s.nx, bool)], device=dev)
 
     # ---- 1周：線を届ける（撃った線だけに触れる）＋ 着いた線に印 ----
     def deliver(s):
@@ -250,6 +251,7 @@ class Net:
         for j, q in enumerate(s.sigid):                                       # 信号 ＝ 体の撃ちの率。いま ÷ 普段（2秒）
             r = s.spk[q].mean() * 1000 / STEP; tf = 427. if j == 0 else 100.; s.sf[j] += (1 - math.exp(-STEP / tf)) * (r - s.sf[j]); s.ss[j] += (1 - math.exp(-STEP / 2000)) * (r - s.ss[j])
         v = (s.sf / s.ss.clamp(min=.3)).clamp(max=s.clip); s.S1, s.S2 = v[0].clone(), v[1].clone()
+        if s.c.get("s1med"): s.sm = s.sm * torch.exp(STEP / 60000 * torch.sign(s.sf[0] - s.sm)); s.S1 = (s.sf[0] / s.sm.clamp(min=.3)).clamp(max=s.clip)
         if s.c["learn"]: s.hippo(); s.sweep()
         s.old50 = torch.cat([s.pre50[None], s.old50[:-1]]); s.nstep += 1; return s.spk
 
