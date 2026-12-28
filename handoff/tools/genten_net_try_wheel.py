@@ -41,7 +41,7 @@ for k in range(n):
     if dl and k >= n1 and (k - n1) % dl == 0:
         if keep is not None: N.w[ol] = keep
         d_ = DIALS[(k - n1) // dl]; keep = N.w[ol].clone(); N.w[ol] = torch.where(oe == (d_[0] == "E"), keep * d_[1], keep)
-    if k % int(60 * st) == 0: w_ = N.w.numpy(); m_ = np.flatnonzero(N.bun.numpy() == N.names.index("表現 → 出口")); a_ = np.bincount(N.recv.numpy()[m_] >> 2, w_[m_] * N.srate.numpy()[N.p_snd[m_]], N.n)[va:vb]; ih_ = np.flatnonzero(np.isin(N.bun.numpy(), [N.names.index("抑え(細) → 出口"), N.names.index("抑え(樹) → 出口")])); i_ = np.bincount(N.recv.numpy()[ih_] >> 2, w_[ih_] * N.srate.numpy()[N.p_snd[ih_]], N.n)[va:vb]; e_ = np.bincount(N.recv.numpy()[m_] >> 2, w_[m_], N.n)[va:vb]; drv.append([a_[j].mean() for j in J] + [i_[j].mean() for j in J] + [e_[j].mean() for j in J]); ES.append(e_.copy()); SW.append(float(N.nswap[N.names.index("表現 → 出口")]))
+    if k % int(60 * st) == 0: w_ = N.w.numpy(); m_ = np.flatnonzero(N.bun.numpy() == N.names.index("表現 → 出口")); a_ = np.bincount(N.recv.numpy()[m_] >> 2, w_[m_] * N.srate.numpy()[N.p_snd[m_]], N.n)[va:vb]; ih_ = np.flatnonzero(np.isin(N.bun.numpy(), [N.names.index("抑え(細) → 出口"), N.names.index("抑え(樹) → 出口")])); i_ = np.bincount(N.recv.numpy()[ih_] >> 2, w_[ih_] * N.srate.numpy()[N.p_snd[ih_]], N.n)[va:vb]; e_ = np.bincount(N.recv.numpy()[m_] >> 2, w_[m_], N.n)[va:vb]; drv.append([a_[j].mean() for j in J] + [i_[j].mean() for j in J] + [e_[j].mean() for j in J]); ES.append(e_.copy()); SW.append(float(N.nswap[N.names.index("表現 → 出口")])); ev("PROG") and open(ev("PROG"), "w").write(str(round(k / st / 60)))
     if k % blk == int(20 * st) and k < n0: due = [(k + int(i * 2.2 * st), i % 2) for i in range(10)]
     for d in [d for d in due if d[0] <= k]:
         due.remove(d)
