@@ -21,6 +21,9 @@
   outE=2（cfg、速い版だけ）：outE=1 の決まりに ①を掛け戻す（印 × ② × ①。印は 2秒残り、①が 1 のままなら ふつうの興奮の線と同じ量を学ぶ。12-28。組み表_泣き笑い §22）
   outE=1（cfg）：「表現 → 出口」を 出口だけの決まり（①−1）でなく ほかの興奮の線と同じ決まり（印 × ②）に戻す（みわ 12-27 20:53「線を戻すのは試していい」。組み表_泣き笑い §15）
   outH=0（cfg）：出口（声の体・見る点）から 率を目標へ戻す力（総量の上下）を外す。抑えの学びは そのまま（みわ 12-27 21:30「試していいよ」。組み表_泣き笑い §16）
+  outS=0（cfg）：声の体（見る点は入れない）が「表現 → 出口」で受ける総量を 一定に戻さない（総量 ＝ いまの重さの和。泣き・笑いの集まりと同じ扱い・始めの 1/4〜10倍の中。みわ 12-28 19:30「試していいよ」。組み表_泣き笑い §25）
+  outPos=1（cfg、速い版だけ）：声の体が 撃っていない・ふだんより少ない間は 印を付けない（組み表_本番の網 §4-2「行わなければ印が無い」のとおり。emPos を 声の体にも。12-28 20時。組み表_泣き笑い §25）
+  outS=2（cfg、速い版だけ）：outS=0 に加えて、声の体の「表現 → 出口」で付け替えた線を 平均の半分からでなく 元の細さのままにする（付け替えが 重さを足さない。12-28 20時。組み表_泣き笑い §25）
   outI=0（cfg）：出口へ入る抑え2束を 学ばせない（始めの強さのまま）。⚠️ 12-27 22時まで e4 は 泣き・笑いの型の体だけ「表現 → 出口」の総量が 1/3 になっていた（組が2つになり まとめる所を通らなかった誤り）。直した
   e2n／e2o（e2 と一緒に使う。どの線が効いているかを見る対照）：e2n 一枚の抑えから 泣き・笑いへの線 2束を外す ／ e2o 一枚からの線を 3束とも外す
   m1 学びの決まりをまとめる：出口 ＝ ふつうの興奮 ×（① − 1）・印の残り 2秒。決まり O を無くし、束に「掛ける信号」と「印の残り」を持たせる
@@ -200,6 +203,7 @@ class Net:
         if not c.get("emCopy", 1): cp = [j for j, b_ in enumerate(B) if b_[0].startswith("出口の写し")]; s.br[cp] = 5; s.w[torch.as_tensor(np.isin(bun, cp), device=dev)] = 0.
         hin = np.flatnonzero((br[bun] == 4) & (cls[rcv] == HE)); o_ = np.argsort(rcv[hin], kind="stable"); s.hin = s.i(hin[o_]); s.hs = s.i(np.searchsorted(rcv[hin][o_], np.arange(n + 1)))      # 海馬の体ごとの 入る線の番号
         s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI) if c.get("outE") else (OUT, CRY, LAU, CRI, LAI)) if e3 else (cls == OUT) & (not c.get("outE")), device=dev); s.is_err = torch.as_tensor(isE, device=dev)
+        s.isV = torch.zeros(n, dtype=torch.bool, device=dev); s.isV[slice(*s.outs.get("声", (0, 0)))] = True
         s.isO = torch.as_tensor(cls == OUT, device=dev); s.quiet = torch.as_tensor(np.isin(cls, (CRY, LAU)) & (not e3), device=dev); s.free = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3, device=dev); s.kz = s.kap; s.tg = s.f(np.where(np.isin(cls, (CRY, LAU)), s.targetH, np.where(cls == SLP, s.zc['tgt'] if nz else 1., np.where(cls == HE, s.targetH, np.where(inh, s.targetI, s.target))))); s.px, s.py = s.f(np.r_[X, np.full(N - ns, 0.)]), s.f(np.r_[Y, np.full(N - ns, 0.)])
         s.homeo = torch.as_tensor(~isE & (cls != SLI) & ~((cls == OUT) & (not c.get("outH", 1))) & ~(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3), device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
         # ---- 状態 ----
@@ -298,6 +302,7 @@ class Net:
     def free_sum(s, rd):
         """e3 の学ぶ2束：総量 ＝ いまの重さの和（始めの 1/4〜10倍の中）。e4 の 集まり → 声の体 は 始めのまま"""
         if "e4" in s.on: f = s.isO; s.Sum[f, 1] = s.S0[f, 1]; s.fac[f, 1] = 1.; s.acc[f, 1] = s.S0[f, 1]
+        if rd % s.NORM == 0 and s.c.get("outS", 1) in (0, 2): f = s.isV; s.Sum[f, 0] = torch.where(s.acc[f, 0] > 0, torch.minimum(torch.maximum(s.acc[f, 0], .25 * s.S0[f, 0]), s.sumx * s.S0[f, 0]), s.Sum[f, 0])
         if rd % s.NORM == 0 and "e3" in s.on: f = s.free; s.Sum[f, 1] = torch.where(s.acc[f, 1] > 0, torch.minimum(torch.maximum(s.acc[f, 1], .25 * s.S0[f, 1]), s.sumx * s.S0[f, 1]), s.Sum[f, 1])
 
     def report(s):

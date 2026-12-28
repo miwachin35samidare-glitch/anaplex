@@ -6,7 +6,7 @@
 #include <immintrin.h>
 typedef int64_t L;
 typedef struct {
-  L n, N, nx, E, lag_, late, round_; int learn;
+  L n, N, nx, E, lag_, late, round_, va, vb, pa, pb; int learn;
   const L *start, *degp; int32_t *recv; const uint8_t *bun; const int32_t *snd;
   float *w, *tag, *I, *cur, *trk, *rate, *yf, *amean, *mark, *spk, *pre50, *srate, *pre_g; uint8_t *ring, *fired, *own;
   const float *W1, *B1, *W2, *B2, *dq, *dth, *d0, *offset, *tg; const uint8_t *is_err, *is_out, *exc, *quiet; const int32_t *typ;
@@ -37,6 +37,7 @@ void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pi
     for (L i = 0; i < n; i++) {
       float sp = p->own[i] ? k1 : 0, a = p->trk[7 * i]; p->rate[i] = p->rate[i] * DR + (1 - DR) * sp; p->yf[i] = p->yf[i] * D30 + (1 - D30) * sp; p->amean[i] = p->amean[i] * DR + (1 - DR) * a;
       float rel; if (p->is_err[i]) rel = fminf(a / fmaxf(p->amean[i], 1e-4f), p->clip) - 1; else rel = (fminf(p->yf[i] / fmaxf(p->rate[i], .3f), p->clip) - 1) * fminf(p->rate[i] / p->tg[i], 1.f);
+      if (i >= p->pa && i < p->pb && rel < 0) rel = 0;   /* outPos（声の体）：同じこと */
       if (p->pos > 0 && p->is_out[i] && p->tg[i] != p->target && rel < 0) rel = 0;   /* e3 の emPos：撃っていない・ふだんより少ない間は 印を付けない */
       float v = p->rate[i] / p->tg[i] - 1; if ((p->is_err[i] || p->quiet[i]) && v < 0) v = 0; float *m = p->mark + 4 * i; m[0] = rel * (p->is_out[i] ? 1.f : S2); m[1] = m[2] = v;
     }
@@ -61,7 +62,8 @@ void sweep(P *p, L a0, L a1, float S1, L ar, const float *qr, int acc, float *nw
   }
   for (L i = 0; i < m; i++) {
     L e = a0 + i, j = ((ar - i) % m + m) % m; int b = p->bun[e], co = p->bco[b]; float v = nw[i];
-    if (ok[i] == 1 && ok[j] == 1 && b == p->bun[a0 + j] && i != j && (qr[i] < p->pprune || qr[j] < p->pprune)) { p->recv[e] = r4o[j]; L x = (r4o[j] >> 2) * 5 + co; v = (p->br[b] == 1 ? .25f : .5f) * p->Sum[x] / p->cnt[x]; p->tag[e] = 0; p->nswap[b] += 1; }
+    if (ok[i] == 1 && ok[j] == 1 && b == p->bun[a0 + j] && i != j && (qr[i] < p->pprune || qr[j] < p->pprune)) { p->recv[e] = r4o[j]; L x = (r4o[j] >> 2) * 5 + co; L r_ = r4o[j] >> 2; if (!(p->br[b] == 3 && r_ >= p->va && r_ < p->vb)) v = (p->br[b] == 1 ? .25f : .5f) * p->Sum[x] / p->cnt[x];      /* va〜vb（outS=2 の声の体）：付け替えた線は 元の細さのまま（重さを足さない） */
+      p->tag[e] = 0; p->nswap[b] += 1; }
     p->w[e] = v; if (acc) p->acc[(L)(p->recv[e] >> 2) * 5 + co] += v;
   }
 }
