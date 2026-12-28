@@ -2,7 +2,7 @@
   流れ：集まり → 声の体 840 → 前の枝の口（tree/mouth.py・筋）→ 作り物の声（life.FakeVoice）→ 自分の耳。写し ＝ 声の体 → 一枚（もうある線）
   暮らし：ふだんは音も絵も無い。どの声にも 返し手が 36%・声の終わりから 0〜5秒（前の枝の REPLY_CUM）で 言葉3つのどれかを返す（音だけ）
   録音の試し：2分ごとに 自分が前に出した泣き・笑いの声を そのまま 10回（間 約2秒）。学びは止めない。まだ出ていなければ その型の声
-  使い方：COPY=1 EMR=N python3 genten_net_try_wheel.py 乱数 秒 書き先.npz   COPY=0 写しを切る／EMR N・O 集まりへの線を 学ばせない・学ばせる／OUTE=1 一枚 → 声の体 を ほかの線と同じ決まりに（①は掛からない）・2 それに ①を掛け戻す／OUTH=0 声の体から 率を目標へ戻す力を外す／OUTI=0 声の体への抑えを 学ばせない／OUTETA 声の線の学びの速さの倍／TRCW 太さを残す間（秒、元は 30）／S1MED=1 ①の普段を 真ん中の値に（書き先の RS：1歩ごとの 信号①の体の率と 普段）／OUTPOS=1 声の体が 撃っていない間は 印を付けない／OUTS=0 声の体が表現から受ける総量を 一定に戻さない・2 それに 付け替えで重さを足さない（書き先の ES：1分ごとの 声の体 1体ずつの その総量、SW：その束の 付け替えの累計）／TRC=1 ほめられた線が残るかを追う（書き先_trc.npz）／PROBE 秒：暮らしの終わりに その秒だけ 集まりを休ませて 一枚だけで どの声が出るかを見る（測るときだけ）／OUTW 集まり → 声の体の総量
+  使い方：COPY=1 EMR=N python3 genten_net_try_wheel.py 乱数 秒 書き先.npz   COPY=0 写しを切る／EMR N・O 集まりへの線を 学ばせない・学ばせる／OUTE=1 一枚 → 声の体 を ほかの線と同じ決まりに（①は掛からない）・2 それに ①を掛け戻す／OUTH=0 声の体から 率を目標へ戻す力を外す／OUTI=0 声の体への抑えを 学ばせない／OUTETA 声の線の学びの速さの倍／TRCW 太さを残す間（秒、元は 30）／S1MED=1 ①の普段を 真ん中の値に（書き先の RS：1歩ごとの 信号①の体の率と 普段）／OUTPOS=1 声の体が 撃っていない間は 印を付けない／OUTS=0 声の体が表現から受ける総量を 一定に戻さない・2 それに 付け替えで重さを足さない（書き先の ES：1分ごとの 声の体 1体ずつの その総量、SW：その束の 付け替えの累計）／WHO=1 どの声が出るかを 線が選んでいるかを残す（書き先_who.npz）／TRC=1 ほめられた線が残るかを追う（書き先_trc.npz）／PROBE 秒：暮らしの終わりに その秒だけ 集まりを休ませて 一枚だけで どの声が出るかを見る（測るときだけ）／OUTW 集まり → 声の体の総量
   つまみの試し（みわ 12-27 23:02「声を出さない〜小声〜普通の声〜大声ってその抑制で調節してるんじゃないの？」。組み表_泣き笑い §19）：DIAL 秒：PROBE のあと（集まりは休ませたまま）声の体へ入る 抑え／興奮（表現から）の太さを 測るときだけ 何倍かにして その秒ずつ回す。区切りごとに 元の太さへ戻す。DIALS の順
     書き先の G：1歩ごとの 声の体への入り（太さ × 送り手のその歩の撃ち。使うと減る分・遅れは入れていない）[興奮：泣き型・笑い型・ほか・大きさの16体・840体の平均、抑え：同じ5つ、撃った声の体の数、大きさの16体のうち 口が「撃った」と読んだ数]。said に 大きさを足した
   ENTI=0：入口 → 抑え の線を 細胞体側だけ 生まれたときから無しにする（組み表_泣き笑い §21・22）／PICK 0・1：返し手が モーラの番号が 偶数・奇数 の声にだけ返す（返事で声が選べるか。0 と 1 を比べる）
@@ -61,6 +61,14 @@ for k in range(n):
             r = g.random()
             if r < CUM[-1] and (not ev("PICK") or sa[0][0] % 2 == int(ev("PICK"))): w = int(g.integers(3)); a = np.concatenate([np.repeat(sym[j][None], 9, 0) for j in seq[w]]); play.append([end + int((next(i for i, z in enumerate(CUM) if r < z) + g.random()) * st), a, 6]); 
     LOG.append([*on, *[sp[i].mean() * st for i in I], float(N.S1), *[sp[va:vb][j].mean() * st for j in J], kind, sp[rp_].mean() * st])
+    if ev("WHO"):                                                         # 声を選んでいるのは誰か：声が出た時、直前 0.1秒の 一枚の撃ちと 線の太さから 声の体 840 への 興奮・抑えの入りを出して残す。比べる相手 ＝ 1つ前の声の時の撃ちを いまの線に通したもの
+        if k == 0: RG = np.zeros((10, len(sp)), np.uint8); WH, nw, xo, HX = [], 0, None, []; W1 = N.names.index("表現 → 出口"); lE = np.flatnonzero(N.bun.numpy() == W1); lI = np.flatnonzero(np.isin(N.bun.numpy(), [N.names.index(q_) for q_ in ("抑え(細) → 出口", "抑え(樹) → 出口")])); XS = []
+        if len(said_) > nw:
+            nw = len(said_); x_ = RG.sum(0).astype(np.float32); W_ = N.w.numpy(); Rv = N.recv.numpy() >> 2; D_ = lambda l, x: np.bincount(Rv[l], W_[l] * x[N.p_snd[l]], N.n)[va:vb]; m_ = said_[-1][3]; sl = int(np.argmax([(f[128 * i:128 * i + 128] >= MO.READ_TH)[mo.code[m_] > 0].sum() for i in range(4)]))
+            WH.append(np.r_[k, m_, sl, D_(lE, x_), D_(lI, x_), D_(lE, xo) if xo is not None else np.full(840, np.nan), f[:840] if len(f) >= 840 else np.r_[f, np.zeros(840 - len(f))]].astype(np.float32)); xo = x_; XS.append(x_[rp_].astype(np.uint8))
+        RG[k % 10] = np.minimum(sp, 255)
+        for p_ in play:                                                      # 比べる相手：返事の言葉・録音の声が 始まって 0.2〜0.3秒の 一枚の撃ち（同じ音を聞いた時に 同じ様子になるか）
+            if p_[2] in (4, 5, 6) and k == p_[0] + 28 and not any(q_[2] < 4 and q_[0] <= k for q_ in play): HX.append(np.r_[p_[2], round(float(p_[1][:28].sum() * 1000)) % 65521, RG.sum(0)[rp_]].astype(np.float32))
     if ev("TRC"):                                                         # ほめられた線が どれだけ残るか：声を出した 0.2秒後に 印のいちばん強い 400本を選び、その後の太さ（全部の平均で割る。受け手が替わった線は抜く）を追う。30秒ごとに 声の線ぜんぶの太さも
         if k == 0: LX = torch.as_tensor(np.flatnonzero(N.bun.numpy() == N.names.index("表現 → 出口"))); TR, act, nv, WS, WR = [], [], 0, [], []; TT = [0, 1, 3, 5, 10, 20, 40, 80, 160]
         if len(said_) > nv: nv = len(said_); act.append([k + int(.2 * st), None, None, [np.nan] * len(TT), [np.nan] * len(TT), 0, nv - 1])
@@ -69,5 +77,6 @@ for k in range(n):
             if a_[1] is not None and a_[5] < len(TT) and k == a_[0] + int(TT[a_[5]] * st): sm_ = N.recv[a_[1]] == a_[2]; a_[3][a_[5]] = float(N.w[a_[1]][sm_].mean() / N.w[LX].mean()); a_[4][a_[5]] = float(sm_.float().mean()); a_[5] += 1
         TR += [(a_[6], *a_[3], *a_[4]) for a_ in act if a_[5] == len(TT)]; act = [a_ for a_ in act if a_[5] < len(TT)]
         if k and k % int(float(ev("TRCW", 30)) * st) == 0: WS.append(N.w[LX].numpy().astype(np.float16)); WR.append((N.recv[LX] >> 2).numpy().astype(np.int16))
+if ev("WHO"): np.savez(out[:-4] + "_who.npz", WH=np.array(WH), XS=np.array(XS), HX=np.array(HX), code=np.array(mo.code))
 if ev("TRC"): TR += [(a_[6], *a_[3], *a_[4]) for a_ in act if a_[1] is not None]; np.savez(out[:-4] + "_trc.npz", TR=np.array(TR, np.float32), TT=TT, WS=np.array(WS), WR=np.array(WR), va=va, vb=vb)
 np.savez(out, L=np.array(LOG, np.float32), said=np.array(said_), n0=n0, n1=n1, dl=dl, G=np.array(GI, np.float32), drv=np.array(drv), ES=np.array(ES, np.float32), SW=np.array(SW), DC=np.array(DC), RS=np.array(RS, np.float32), DS=np.array(DS if ev("DEC") else [], np.float32)); print(f"{sd} {ev('COPY', 1)} {ev('EMR', 'N')} {sec:.0f}秒ぶん・計算 {time.time() - t0:.0f}秒・声 {len(said_)}", flush=True)
