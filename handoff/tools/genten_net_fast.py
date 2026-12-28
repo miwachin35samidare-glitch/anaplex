@@ -50,7 +50,7 @@ class Fast(G.Net):
     def sweep(s):
         if s.c.get("emR") == "X": s.old1 = getattr(s, "old1", []) + [float(s.S1)]; s.p.S1x = s.old1.pop(0) if len(s.old1) > int(s.c.get("emLag", 20) * 1000 / G.STEP) else 1.
         k = s.nstep % s.ROUND; rd = s.nstep // s.ROUND; Cn = (s.E + s.ROUND - 1) // s.ROUND; a, b = k * Cn, min(s.E, (k + 1) * Cn); m = b - a; ar = int(torch.randint(0, m, (1,), generator=s.gen)); q = torch.rand(m, generator=s.gen)
-        s.lib.sweep(C.byref(s.p), C.c_int64(a), C.c_int64(b), C.c_float(float(s.S1)), C.c_int64(ar), s.q(q.numpy()), int(rd % s.NORM == 0), s.q(s.t1), s.q(s.t2), s.q(s.t3))
+        s.lib.sweep(C.byref(s.p), C.c_int64(a), C.c_int64(b), C.c_float(1 + (float(s.S1) - 1) * float(s.c.get("outEta", 1))), C.c_int64(ar), s.q(q.numpy()), int(rd % s.NORM == 0), s.q(s.t1), s.q(s.t2), s.q(s.t3))
         if k == s.ROUND - 1:
             s.fac.fill_(1.); f = torch.where(s.homeo, (1 + s.kap * (1 - s.rate / s.tg)).clamp(min=.7), 1.)[:, None]; f = torch.where(s.quiet, (1 + s.kz * (1 - s.rate / s.tg)).clamp(min=.7), f[:, 0])[:, None]; o = s.Sum[:, :2].clone(); s.Sum[:, :2] = torch.minimum(torch.maximum(o * f, .25 * s.S0[:, :2]), s.sumx * s.S0[:, :2]); s.fac[:, :2] = torch.where(o > 0, s.Sum[:, :2] / o.clamp(min=1e-9), 1.)
             s.free_sum(rd)
