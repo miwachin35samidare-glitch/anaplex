@@ -50,10 +50,10 @@ void sweep(P *p, L a0, L a1, float S1, L ar, const float *qr, int acc, float *nw
   L m = a1 - a0; float dec = exp(-(double)p->round_ * 10.67 / 2000), lim = 2.5f * p->near;
   for (L i = 0; i < m; i++) {
     L e = a0 + i; int b = p->bun[e], ru = p->br[b], co = p->bco[b]; L r = p->recv[e] >> 2, x = r * 5 + co; float w = p->w[e], t = p->tag[e], S = p->Sum[x], c = p->cnt[x], dw = 0;
-    if (ru == 0) dw = p->etaW * S / c * t; else if (ru == 1) dw = p->etaP * t / p->cnt[r * 5 + 4]; else if (ru == 2) dw = p->etaI * t / c; else if (ru == 3 || ru == 6) dw = p->etaW * S / c * t * ((ru == 3 ? S1 : p->S1x) - 1);
+    if (ru == 0) dw = p->etaW * S / c * t; else if (ru == 1) dw = p->etaP * t / p->cnt[r * 5 + 4]; else if (ru == 2) dw = p->etaI * t / c; else if (ru == 3 || ru == 6) dw = p->etaW * S / c * t * ((ru == 3 ? S1 : p->S1x) - 1); else if (ru == 7) dw = p->etaW * S / c * t * S1 * (1 - dec);      /* 7：ふつうの興奮の決まり × ①。印は 2秒残り、①が 1 のままなら 足し合わせて ふつうの学びと同じ量 */
     float cap = ru == 2 ? 1200 / c : ru == 1 ? 1e9f : p->smax * (p->Sum[r * 5] + p->Sum[r * 5 + 1]); if ((ru == 4 || ru == 5) && w > cap) cap = w;
-    float v = w + dw; v = v < 0 ? 0 : v; v = v > cap ? cap : v; if (ru == 0 || ru >= 3) v *= p->fac[x]; p->moved[b] += fabsf(v - w); nw[i] = v; p->tag[e] = ru == 3 || ru == 6 ? t * dec : 0;
-    r4o[i] = p->recv[e]; ok[i] = ((ru < 4 || ru == 6) && v < p->prune * (p->S0[x] / c) * (S / fmaxf(p->S0[x], 1e-9f))) ? 1 : 0;
+    float v = w + dw; v = v < 0 ? 0 : v; v = v > cap ? cap : v; if (ru == 0 || ru >= 3) v *= p->fac[x]; p->moved[b] += fabsf(v - w); nw[i] = v; p->tag[e] = ru == 3 || ru >= 6 ? t * dec : 0;
+    r4o[i] = p->recv[e]; ok[i] = ((ru < 4 || ru >= 6) && v < p->prune * (p->S0[x] / c) * (S / fmaxf(p->S0[x], 1e-9f))) ? 1 : 0;
   }
   for (L i = 0; i < m; i++) if (ok[i]) {
     L j = ((ar - i) % m + m) % m, e = a0 + i, rj = r4o[j] >> 2, s = p->snd[e]; int b = p->bun[e];

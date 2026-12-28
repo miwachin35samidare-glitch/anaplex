@@ -13,7 +13,7 @@ ev = os.environ.get; torch.set_num_threads(1); st = 1000 / G.STEP
 
 def make(sd):
     mo = MO.Mouth(); TYPE = [([(0, .001, .35, float(np.log(450)))], 2.0), ([(1, .02, .08, float(np.log(320)))], 1.0)]; pat = np.stack([mo.encode(*t)[0] for t in TYPE])
-    return F.Fast(G.small(seed=sd, try_=("r0", "tg", "e3", "e4"), outs=(("声", 840), ("見る点", 64)), emR=ev("EMR", "N"), emD=float(ev("EMD", 30)), emDl=float(ev("EMDL", 45)), emDi=1., emPat=pat, emOut=float(ev("OUTW", 30)), emCopy=int(ev("COPY", 1)), outE=int(ev("OUTE", 0)), outH=int(ev("OUTH", 1)), outI=int(ev("OUTI", 1)), **(eval(ev("CFG", "{}")))))
+    return F.Fast(G.small(seed=sd, try_=("r0", "tg", "e3", "e4"), outs=(("声", 840), ("見る点", 64)), emR=ev("EMR", "N"), emD=float(ev("EMD", 30)), emDl=float(ev("EMDL", 45)), emDi=1., emPat=pat, emOut=float(ev("OUTW", 30)), emCopy=int(ev("COPY", 1)), outE=int(ev("OUTE", 0)), outH=int(ev("OUTH", 1)), outI=int(ev("OUTI", 1)), entI=int(ev("ENTI", 1)), **(eval(ev("CFG", "{}")))))
 
 
 def words(sd):
