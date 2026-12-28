@@ -10,6 +10,7 @@ ENV = dict(os.environ, OUTH="0", OUTE="0", OUTI="1", ENTI="0", OUTS="1", OUTPOS=
 
 def run():
     todo = [j for j in JOB if not os.path.exists(F(*j)[:-4] + "_trc.npz")]; live = {}; t0 = time.time(); bad = 0; sys.path.insert(0, H); import genten_net_fast as Q; Q.lib()
+    subprocess.Popen([sys.executable, os.path.join(H, "genten_duty.py"), os.environ.get("DUTY", "0.9"), "-q"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)      # コア1つごとの使用率を 90% までに（DUTY で変える。【み】12-29 00:42）
     try:
         while todo or live:
             while todo and len(live) < NP:
