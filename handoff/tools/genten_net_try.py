@@ -24,7 +24,7 @@
   outS=0（cfg）：声の体（見る点は入れない）が「表現 → 出口」で受ける総量を 一定に戻さない（総量 ＝ いまの重さの和。泣き・笑いの集まりと同じ扱い・始めの 1/4〜10倍の中。みわ 12-28 19:30「試していいよ」。組み表_泣き笑い §25）
   outEta（cfg、速い版だけ。元は 1）：「表現 → 出口」の学びの速さの倍（①−1 に掛ける。声の体と見る点の両方）。12-29。組み表_泣き笑い §28
   s1med=1（cfg）：①の「普段」を 2秒の平均でなく 真ん中の値（60秒で追う。いまが上なら少し上げ、下なら少し下げる）にする ＝ 静かな時の高さが 0点。音が固まって来ても 普段は動かない（みわ 12-28 21:16「試していい」。組み表_泣き笑い §27）
-  nearP=1（cfg）：一枚どうしの線（近く・遠く）の印を「自分の撃ち ÷ ふだん − 一枚からの入り ÷ ふだん」に（予測の線と同じ向き：見込めた分は太らない。37 の 12-29 夜の 案1）／inhB=1：表現の体への抑えの印を「興奮の入り − 抑えの入り」に（それぞれ 始めの総量 × 目標の率 で割る。12-29：5分で抑えが 4割減り 撃ちすぎる ⇒ 使わない）・inhB=2：同じ印を「いまの撃ち（30ms）÷ 目標 − 1」に（いまは 2秒の率。目標は そのままで 見る時間だけ短く。案2）
+  nearP=1（cfg）：一枚どうしの線（近く・遠く）の印を「自分の撃ち ÷ ふだん − 一枚からの入り ÷ ふだん」に（予測の線と同じ向き：見込めた分は太らない。37 の 12-29 夜の 案1）・2 先生を 自分の撃ちでなく 下からの入りに（下からの入り ÷ ふだん − 1）・3 下からの入り ÷ ふだん − 一枚からの入り ÷ ふだん（37 の 12-30）／nearF=1：一枚どうしの線を「受け手ごとの総量を戻す」決まりから外す（37 の 12-30。率を目標へ戻す上下は 残す）・2 それに 付け替えた線へ 重さを足さない（1 では 付け替えのたびに 平均の半分が足されて 総量が戻る【測】）／inhB=1：表現の体への抑えの印を「興奮の入り − 抑えの入り」に（それぞれ 始めの総量 × 目標の率 で割る。12-29：5分で抑えが 4割減り 撃ちすぎる ⇒ 使わない）・inhB=2：同じ印を「いまの撃ち（30ms）÷ 目標 − 1」に（いまは 2秒の率。目標は そのままで 見る時間だけ短く。案2）
   outPos=1（cfg、速い版だけ）：声の体が 撃っていない・ふだんより少ない間は 印を付けない（組み表_本番の網 §4-2「行わなければ印が無い」のとおり。emPos を 声の体にも。12-28 20時。組み表_泣き笑い §25）
   outS=2（cfg、速い版だけ）：outS=0 に加えて、声の体の「表現 → 出口」で付け替えた線を 平均の半分からでなく 元の細さのままにする（付け替えが 重さを足さない。12-28 20時。組み表_泣き笑い §25）
   outI=0（cfg）：出口へ入る抑え2束を 学ばせない（始めの強さのまま）。⚠️ 12-27 22時まで e4 は 泣き・笑いの型の体だけ「表現 → 出口」の総量が 1/3 になっていた（組が2つになり まとめる所を通らなかった誤り）。直した
@@ -198,10 +198,13 @@ class Net:
             for q_, v in ((CRY, (c.get("emJc", 20.), c["emD"], 20., 0)), (LAU, (c.get("emJl", 12.), c.get("emDl", c["emD"]), 20., 0)), (CRI, (0, c["emDi"], 0, 0)), (LAI, (0, c["emDi"], 0, 0))): S0[cls == q_] = v
             if "e4" in s.on: S0[cls == OUT, 0] = S0[cls == OUT, 0].max(); S0[cls == OUT, 1] = np.where(cnt[cls == OUT, 1] > 0, c.get("emOut", 30.), 0)
         S0 = np.c_[S0, np.full(n, .01 * 200)]; unit = np.where(cnt > 0, S0 / np.maximum(cnt, 1), 0); w = w * unit[rcv, co]
+        if c.get("nearF"):                                                # 一枚どうしの線（近く・遠く）を 別の組（列4。表現の体は 使っていない）へ分ける：始めの重さは同じまま
+            nf = np.array([b[0] in ("表現 → 表現（近く）", "表現 → 表現（遠く）") for b in B]); q_ = np.bincount(rcv[nf[bun]], minlength=n).astype(float); R_ = np.flatnonzero(cls == REP); assert (cnt[R_, 4] == 0).all(); S0[R_, 4] = (unit[:, 1] * q_)[R_]; S0[R_, 1] -= S0[R_, 4]; cnt[R_, 4] = q_[R_]; cnt[R_, 1] -= q_[R_]
         od = np.lexsort((g.random(E), bp[bun] != 3, snd)); snd, rcv, bun, w = snd[od], rcv[od], bun[od], w[od]; p3 = bp[bun] == 3
         s.start = s.i(np.r_[0, np.cumsum(np.bincount(snd, minlength=N))]); s.deg = s.start[1:] - s.start[:-1]; s.degp = s.i(np.bincount(snd[p3], minlength=N))
         s.recv = torch.as_tensor((rcv * 4 + bp[bun]).astype(np.int32), device=dev); s.w = s.f(w); s.bun = torch.as_tensor(bun, device=dev); s.tag = torch.zeros(E, device=dev); s.w0 = s.w.clone() if E < 5e6 else None
         s.br, s.bco, s.bnear = s.i(br), s.i(np.where(br == 1, 4, np.where(br == 2, bp + 1, bg))), torch.as_tensor(np.array([bool(b[7]) for b in B]), device=dev)
+        if c.get("nearF"): s.bco[s.i(np.flatnonzero(nf))] = 4
         s.S0, s.Sum, s.cnt = s.f(S0), s.f(S0), s.f(np.maximum(cnt, 1)); s.fac = torch.ones(n, 5, device=dev); s.acc = torch.zeros(n, 5, device=dev); s.moved = torch.zeros(len(B), device=dev); s.nswap = torch.zeros(len(B), device=dev)
         if not c.get("emCopy", 1): cp = [j for j, b_ in enumerate(B) if b_[0].startswith("出口の写し")]; s.br[cp] = 5; s.w[torch.as_tensor(np.isin(bun, cp), device=dev)] = 0.
         hin = np.flatnonzero((br[bun] == 4) & (cls[rcv] == HE)); o_ = np.argsort(rcv[hin], kind="stable"); s.hin = s.i(hin[o_]); s.hs = s.i(np.searchsorted(rcv[hin][o_], np.arange(n + 1)))      # 海馬の体ごとの 入る線の番号
@@ -213,8 +216,15 @@ class Net:
         z = lambda *k_: torch.zeros(*k_, device=dev); s.I = z(n * 4); s.fired = torch.zeros(N, dtype=torch.bool, device=dev); s.ring = torch.zeros(64, N, dtype=torch.bool, device=dev); s.t = 0; s.srate = z(N) + s.target; s.srate[n:] = 15.
         s.rate = s.tg.clone(); s.yf = z(n); s.amean = z(n) + .3; s.mark = z(n * 4); s.own = torch.zeros(n, dtype=torch.bool, device=dev); s.spk = z(N); s.pre50 = z(N); s.old50 = z(5, N); s.sf, s.ss = z(3) + s.target, z(3) + s.target
         s.sigid = [s.i(id_(q_)) for q_ in (S1E, S2E, S3E)]; s.S1 = s.S2 = torch.ones((), device=dev); s.sm = s.sf[0].clone(); s.nstep = 0; s.gen = torch.Generator(device=dev); s.gen.manual_seed(c["seed"] + 1); s.pre_g = z(N) + 1.; s.exc = torch.as_tensor(np.r_[~inh, np.ones(s.nx, bool)], device=dev)
-        q_ = [{"表現 → 表現（近く）": 3, "表現 → 表現（遠く）": 3, "海馬 → 表現": 1, "出口の写し → 表現": 1}.get(b[0], 0) for b in B]; s.isp = torch.as_tensor(np.array(q_, np.uint8), device=dev); pr_ = (s.isp[s.bun.long()] & 1) > 0      # nearP：1 見込みに数える束・2 その見込みとの差で学ぶ束
-        s.pv, s.pvf, s.mkp, s.ef, s.jf = z(n), z(n), z(n), z(n), z(n * 2); s.pvm = z(n).index_add_(0, (s.recv[pr_] >> 2).long(), s.w[pr_]) * s.target * DT / 1000; s.eref = ((s.S0[:, 0] + s.S0[:, 1]) * s.target * DT / 1000).clamp(min=1e-6); s.iref = (s.S0[:, 2:4] * s.targetI * DT / 1000).clamp(min=1e-6).reshape(-1).contiguous()
+        q_ = [{"表現 → 表現（近く）": 3, "表現 → 表現（遠く）": 3, "海馬 → 表現": 1, "出口の写し → 表現": 1, **({"入口 → 表現": 4, "誤差（下）→ 表現（上）": 4} if c.get("nearP", 0) >= 2 else {})}.get(b[0], 0) for b in B]; assert not (c.get("nearP", 0) >= 2 and c.get("inhB") == 1); s.isp = torch.as_tensor(np.array(q_, np.uint8), device=dev); pr_ = (s.isp[s.bun.long()] & 1) > 0      # nearP：1 見込みに数える束・2 その見込みとの差で学ぶ束
+        s.pv, s.pvf, s.mkp, s.ef, s.jf = z(n), z(n), z(n), z(n), z(n * 2); s.pvm = z(n).index_add_(0, (s.recv[pr_] >> 2).long(), s.w[pr_]) * s.target * DT / 1000; s.eref = (s.exs(s.S0) * s.target * DT / 1000).clamp(min=1e-6); s.iref = (s.S0[:, 2:4] * s.targetI * DT / 1000).clamp(min=1e-6).reshape(-1).contiguous()
+        if c.get("nearP", 0) >= 2: pl_ = (s.isp[s.bun.long()] & 4) > 0; s.jf[n:] = z(n).index_add_(0, (s.recv[pl_] >> 2).long(), s.w[pl_]) * s.target * DT / 1000
+
+    def pvs(s): return (s.pvf / s.pvm.clamp(min=1e-6)).clamp(max=s.clip)      # 一枚からの入り ÷ ふだん
+
+    def lo_(s): n = s.n; return (s.ef / s.jf[n:].clamp(min=1e-6)).clamp(max=s.clip)      # 下からの入り ÷ ふだん（nearP 2・3。ef ＝ 30ms の跡、jf の前半 ＝ この周の入り・後半 ＝ ふだん 2秒）
+
+    def exs(s, S): return S[:, 0] + S[:, 1] + (torch.where(s.is_rep, S[:, 4], 0.) if s.c.get("nearF") else 0.)      # 受け手の 興奮の総量
 
     # ---- 1周：線を届ける（撃った線だけに触れる）＋ 着いた線に印 ----
     def deliver(s):
@@ -222,6 +232,7 @@ class Net:
         e, sn = s.expand(st, lens); ix = s.recv[e].long(); I = torch.zeros(s.n * 4, device=s.dev).index_add_(0, ix, s.w[e])
         if s.c["learn"]: s.tag[e] += s.pre_g[sn % s.N] * (torch.where((s.isp[s.bun[e].long()] & 2) > 0, s.mkp[ix >> 2], s.mark[ix]) if s.c.get("nearP") else s.mark[ix])
         if s.c.get("nearP"): k = (s.isp[s.bun[e].long()] & 1) > 0; s.pv.zero_().index_add_(0, ix[k] >> 2, s.w[e][k])
+        if s.c.get("nearP", 0) >= 2: k = (s.isp[s.bun[e].long()] & 4) > 0; s.jf[:s.n].zero_().index_add_(0, ix[k] >> 2, s.w[e][k])
         return I
 
     def expand(s, st, lens):
@@ -234,6 +245,7 @@ class Net:
             rel = torch.where(s.is_err, (a / s.amean.clamp(min=1e-4)).clamp(max=s.clip) - 1, ((s.yf / s.rate.clamp(min=.3)).clamp(max=s.clip) - 1) * (s.rate / s.tg).clamp(max=1)); m = s.mark.view(n, 4)
             m[:, 0] = rel * torch.where(s.is_out, 1., s.S2); m[:, 1] = m[:, 2] = s.inh_mark()
             if s.c.get("nearP"): s.pvf.mul_(D30).add_(s.pv, alpha=1 - D30); s.pvm.mul_(DR).add_(s.pv, alpha=1 - DR); s.mkp.copy_(((s.yf / s.rate.clamp(min=.3)).clamp(max=s.clip) - (s.pvf / s.pvm.clamp(min=1e-6)).clamp(max=s.clip)) * (s.rate / s.tg).clamp(max=1) * s.S2 * s.is_rep)      # 一枚どうしの線の印：自分の撃ち − 一枚からの見込み（どちらも ふだんで割る）
+            if s.c.get("nearP", 0) >= 2: n_ = s.n; s.ef.mul_(D30).add_(s.jf[:n_], alpha=1 - D30); s.jf[n_:].mul_(DR).add_(s.jf[:n_], alpha=1 - DR); s.mkp.copy_((s.lo_() - (s.pvs() if s.c["nearP"] == 3 else 1.)) * (s.rate / s.tg).clamp(max=1) * s.S2 * s.is_rep)
             if s.c.get("inhB") == 2: m[:, 1:3] = torch.where(s.is_rep, s.yf / s.tg - 1, m[:, 1])[:, None]      # 表現の体への抑えの印：いまの撃ち（30ms）÷ 目標 − 1。率の目標は そのまま
             if s.c.get("inhB") == 1: J = I.view(n, 4); s.ef.mul_(D30).add_(J[:, 0], alpha=1 - D30); s.jf.mul_(D30).add_(J[:, 1:3].reshape(-1), alpha=1 - D30); m[:, 1:3] = torch.where(s.is_rep[:, None], (s.ef / s.eref).clamp(max=s.clip)[:, None] - (s.jf / s.iref).clamp(max=s.clip).view(n, 2), m[:, 1:3])      # 表現の体への抑えの印：興奮 − 抑え
             s.srate.mul_(DR).add_(new.float(), alpha=(1 - DR) * 1000 / DT); s.pre_g = torch.where(s.exc, s.target / s.srate.clamp(min=.5), 1.)
@@ -275,7 +287,7 @@ class Net:
         ln = torch.zeros(s.n, dtype=torch.long, device=s.dev); ln[hh] = (s.hs[1:] - s.hs[:-1])[hh]; q, r = s.expand(s.hs[:-1], ln); e = s.hin[q]; co = s.bco[s.bun[e].long()]; sd = torch.searchsorted(s.start, e, right=True) - 1
         x = torch.where(co == 1, s.old50[-1][sd], s.pre50[sd]); K = r * 2 + co; ad = lambda v: torch.zeros(s.n * 2, device=s.dev).index_add_(0, K, v); X1, X2 = ad(x), ad(x * x); y = ad(s.w[e] * x) * X1 / (s.Sum[:, :2].reshape(-1) * X2).clamp(min=1e-9); T = torch.zeros(s.n, device=s.dev); T[hh] = f.float(); T = T.repeat_interleave(2)
         g = torch.where((T > 0) | (y > .3), (1 - (1 - s.beta) ** 1.) * s.S2 * (T - y), 0.).clamp(-1, 1) * (X1 > 1e-6); d = g[K] * s.Sum[r, co] * x / X1[K].clamp(min=1e-6); nw = (s.w[e] + d).clamp(min=0); s.moved.index_add_(0, s.bun[e].long(), (nw - s.w[e]).abs()); s.w[e] = nw
-        h = hh[f]; ln = torch.zeros(s.N, dtype=torch.long, device=s.dev); ln[h] = s.deg[h]; e, sd = s.expand(s.start[:-1], ln); r = (s.recv[e] >> 2).long(); k = s.is_rep[r]; e, r = e[k], r[k]; on = s.smax * (s.Sum[r].sum(1) - s.Sum[r, 2:].sum(1)); m = torch.zeros(s.n, device=s.dev).index_add_(0, r, s.w[e]) / torch.bincount(r, minlength=s.n).clamp(min=1)
+        h = hh[f]; ln = torch.zeros(s.N, dtype=torch.long, device=s.dev); ln[h] = s.deg[h]; e, sd = s.expand(s.start[:-1], ln); r = (s.recv[e] >> 2).long(); k = s.is_rep[r]; e, r = e[k], r[k]; on = s.smax * (s.exs(s.Sum)[r] if s.c.get("nearF") else s.Sum[r].sum(1) - s.Sum[r, 2:].sum(1)); m = torch.zeros(s.n, device=s.dev).index_add_(0, r, s.w[e]) / torch.bincount(r, minlength=s.n).clamp(min=1)
         nw = (s.w[e] + s.beta * s.S2 * (on * (s.yf[r] > s.rate[r].clamp(min=1.)).float() - m[r])).clamp(min=0); s.moved.index_add_(0, s.bun[e].long(), (nw - s.w[e]).abs()); s.w[e] = nw
 
     def hippo_p(s):
@@ -284,20 +296,20 @@ class Net:
         be = (1 - (1 - s.beta) ** s.spk[h]) * s.S2; be = be.clamp(max=1); L = torch.zeros(s.n, device=s.dev); L[h] = be
         ln = torch.zeros(s.n, dtype=torch.long, device=s.dev); ln[h] = (s.hs[1:] - s.hs[:-1])[h]; q, r = s.expand(s.hs[:-1], ln); e = s.hin[q]; co = s.bco[s.bun[e].long()]; sd = torch.searchsorted(s.start, e, right=True) - 1
         x = torch.where(co == 1, s.old50[-1][sd], s.pre50[sd]); t = torch.zeros(s.n * 2, device=s.dev).index_add_(0, r * 2 + co, x); ok = t[r * 2 + co] > 1e-6; new = x / t[r * 2 + co].clamp(min=1e-6) * s.Sum[r, co]; d = torch.where(ok, L[r] * (new - s.w[e]), 0.); s.w[e] += d; s.moved.index_add_(0, s.bun[e].long(), d.abs())
-        ln = torch.zeros(s.N, dtype=torch.long, device=s.dev); ln[h] = s.deg[h]; e, sd = s.expand(s.start[:-1], ln); r = (s.recv[e] >> 2).long(); k = s.is_rep[r]; e, sd, r = e[k], sd[k], r[k]; on = s.smax * s.Sum[r].sum(1) - s.Sum[r, 2:].sum(1) * s.smax
+        ln = torch.zeros(s.N, dtype=torch.long, device=s.dev); ln[h] = s.deg[h]; e, sd = s.expand(s.start[:-1], ln); r = (s.recv[e] >> 2).long(); k = s.is_rep[r]; e, sd, r = e[k], sd[k], r[k]; on = s.smax * s.exs(s.Sum)[r] if s.c.get("nearF") else s.smax * s.Sum[r].sum(1) - s.Sum[r, 2:].sum(1) * s.smax
         d = L[sd] * (on * (s.yf[r] > s.rate[r].clamp(min=1.)).float() - s.w[e]); s.w[e] += d; s.moved.index_add_(0, s.bun[e].long(), d.abs())
 
     # ---- 40歩で全部の線を1回り：印を重さへ・総量を戻す・弱い線を付け替える ----
     def sweep(s):
         k = s.nstep % s.ROUND; rd = s.nstep // s.ROUND; C = (s.E + s.ROUND - 1) // s.ROUND; e = slice(k * C, min(s.E, (k + 1) * C)); b = s.bun[e].long(); r4 = s.recv[e].long(); r = r4 >> 2; ru, co = s.br[b], s.bco[b]; w, t = s.w[e], s.tag[e]; un = s.S0[r, co] / s.cnt[r, co]
-        su = s.Sum[r, 0] + s.Sum[r, 1]; dw = torch.where(ru == 0, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t, torch.where(ru == 1, s.etaP * t / s.cnt[r, 4], torch.where(ru == 2, s.etaI * t / s.cnt[r, co], torch.where(ru == 3, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t * (s.S1 - 1), 0.))))
+        su = s.exs(s.Sum)[r]; dw = torch.where(ru == 0, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t, torch.where(ru == 1, s.etaP * t / s.cnt[r, 4], torch.where(ru == 2, s.etaI * t / s.cnt[r, co], torch.where(ru == 3, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t * (s.S1 - 1), 0.))))
         if "m1" in s.on: ou = s.b_out[b]; dw = torch.where(ru == 0, s.etaW * s.Sum[r, co] / s.cnt[r, co] * t * torch.where(ou, s.S1 - 1, 1.), dw)
         cap = torch.where(ru == 2, 1200 / s.cnt[r, co], torch.where(ru == 1, 1e9, s.smax * su)); nw = torch.minimum((w + dw).clamp(min=0), torch.maximum(cap, w * (ru >= 4))) * torch.where((ru == 0) | (ru >= 3), s.fac[r, co], 1.)
         s.moved.index_add_(0, b, (nw - w).abs()); t = torch.where((ru == 3) | (s.b_out[b] if "m1" in s.on else False), t * math.exp(-s.ROUND * STEP / 2000), 0.)
         # 付け替え：この切れの中で i と (a − i) を組にし、同じ束の弱い線どうしなら 受け手を取り替える
         m = len(b); a = int(torch.randint(0, m, (1,), generator=s.gen, device=s.dev)); j = (a - torch.arange(m, device=s.dev)) % m; weak = (nw < s.prune * un * (s.Sum[r, co] / s.S0[r, co].clamp(min=1e-9))) & (ru < 4); q = torch.rand(m, generator=s.gen, device=s.dev) < s.pprune * (s.S2 if "a1" in s.on else 1.)
         sd = torch.searchsorted(s.start, torch.arange(e.start, e.stop, device=s.dev), right=True) - 1; lim = 2.5 * s.c["near"]; nearok = ~s.bnear[b] | ((s.px[sd] - s.px[r[j]]).abs().le(lim) & (s.py[sd] - s.py[r[j]]).abs().le(lim)); ok = weak & nearok & (sd != r[j]); sw = ok & ok[j] & (b == b[j]) & (q | q[j]) & (j != torch.arange(m, device=s.dev))
-        r4n = torch.where(sw, r4[j], r4); rn = r4n >> 2; s.recv[e] = r4n.to(torch.int32); nw = torch.where(sw, torch.where(ru == 1, .25, .5) * s.Sum[rn, co] / s.cnt[rn, co], nw); t = torch.where(sw, 0., t); s.nswap.index_add_(0, b, sw.float()); s.w[e], s.tag[e] = nw, t
+        r4n = torch.where(sw, r4[j], r4); rn = r4n >> 2; s.recv[e] = r4n.to(torch.int32); nw = torch.where(sw & ~((s.isp[b] & 2) > 0) if s.c.get("nearF") == 2 else sw, torch.where(ru == 1, .25, .5) * s.Sum[rn, co] / s.cnt[rn, co], nw); t = torch.where(sw, 0., t); s.nswap.index_add_(0, b, sw.float()); s.w[e], s.tag[e] = nw, t
         if rd % s.NORM == 0: s.acc.index_put_((rn, co), nw, accumulate=True)
         if k == s.ROUND - 1:
             s.fac.fill_(1.)
@@ -311,6 +323,8 @@ class Net:
 
     def free_sum(s, rd):
         """e3 の学ぶ2束：総量 ＝ いまの重さの和（始めの 1/4〜10倍の中）。e4 の 集まり → 声の体 は 始めのまま"""
+        if s.c.get("nearF"):                                              # 一枚どうしの線：総量 ＝ いまの重さの和（始めの 1/4〜10倍の中）。学びで減った分・増えた分を 戻さない。率を目標へ戻す上下は 掛ける
+            f = s.is_rep; o = s.Sum[f, 4]; a = s.acc[f, 4]; o = torch.where(a > 0, a, o) if rd % s.NORM == 0 else o; h = (1 + s.kap * (1 - s.rate[f] / s.tg[f])).clamp(min=.7); q = torch.minimum(torch.maximum(o * h, .25 * s.S0[f, 4]), s.sumx * s.S0[f, 4]); s.Sum[f, 4] = q; s.fac[f, 4] = torch.where(o > 0, q / o.clamp(min=1e-9), 1.)
         if "e4" in s.on: f = s.isO; s.Sum[f, 1] = s.S0[f, 1]; s.fac[f, 1] = 1.; s.acc[f, 1] = s.S0[f, 1]
         if rd % s.NORM == 0 and s.c.get("outS", 1) in (0, 2): f = s.isV; s.Sum[f, 0] = torch.where(s.acc[f, 0] > 0, torch.minimum(torch.maximum(s.acc[f, 0], .25 * s.S0[f, 0]), s.sumx * s.S0[f, 0]), s.Sum[f, 0])
         if rd % s.NORM == 0 and "e3" in s.on: f = s.free; s.Sum[f, 1] = torch.where(s.acc[f, 1] > 0, torch.minimum(torch.maximum(s.acc[f, 1], .25 * s.S0[f, 1]), s.sumx * s.S0[f, 1]), s.Sum[f, 1])

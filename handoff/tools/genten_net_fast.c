@@ -6,7 +6,7 @@
 #include <immintrin.h>
 typedef int64_t L;
 typedef struct {
-  L n, N, nx, E, lag_, late, round_, va, vb, pa, pb, fp, fi; int learn;
+  L n, N, nx, E, lag_, late, round_, va, vb, pa, pb, fp, fi, fn; int learn;
   const L *start, *degp; int32_t *recv; const uint8_t *bun; const int32_t *snd;
   float *w, *tag, *I, *cur, *trk, *rate, *yf, *amean, *mark, *spk, *pre50, *srate, *pre_g; uint8_t *ring, *fired, *own;
   const float *W1, *B1, *W2, *B2, *dq, *dth, *d0, *offset, *tg; const uint8_t *is_err, *is_out, *exc, *quiet; const int32_t *typ;
@@ -16,12 +16,12 @@ typedef struct {
 void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pin) {
   const double DT = 1.067; const float D10 = exp(-DT / 10), D5 = exp(-DT / 5), D2 = exp(-DT / 2), DR = exp(-DT / 2000), D30 = exp(-DT / 30), D50 = exp(-DT / 50), k1 = 1000 / DT;
   _mm_setcsr(_mm_getcsr() | 0x8040);      /* とても小さい数を 0 に（遅くなるのを防ぐ） */
-  L n = p->n, N = p->N; float *I = p->I; memset(I, 0, n * 4 * sizeof(float)); if (p->fp) memset(p->pv, 0, n * sizeof(float)); uint8_t *lag = p->ring + ((t - p->lag_) & 63) * N;
+  L n = p->n, N = p->N; float *I = p->I; memset(I, 0, n * 4 * sizeof(float)); if (p->fp) memset(p->pv, 0, n * sizeof(float)); if (p->fp >= 2) memset(p->jf, 0, n * sizeof(float)); uint8_t *lag = p->ring + ((t - p->lag_) & 63) * N;
   for (int ph = 0; ph < 2; ph++) for (L s = 0; s < N; s++) {
     if (!(ph ? lag[s] : p->fired[s])) continue;
     L a = ph ? p->start[s] : p->start[s] + p->degp[s], b = ph ? p->start[s] + p->degp[s] : p->start[s + 1]; float g = p->pre_g[s];
     if (p->fp) for (L e = a; e < b; e++) {                       /* nearP：isp 1 ＝ 一枚からの見込みに数える束・2 ＝ その見込みとの差で学ぶ束 */
-      int32_t r = p->recv[e]; uint8_t q = p->isp[p->bun[e]]; I[r] += p->w[e]; if (q & 1) p->pv[r >> 2] += p->w[e]; if (p->learn) p->tag[e] += g * (q & 2 ? p->mkp[r >> 2] : p->mark[r]);
+      int32_t r = p->recv[e]; uint8_t q = p->isp[p->bun[e]]; I[r] += p->w[e]; if (q & 1) p->pv[r >> 2] += p->w[e]; if (q & 4) p->jf[r >> 2] += p->w[e]; if (p->learn) p->tag[e] += g * (q & 2 ? p->mkp[r >> 2] : p->mark[r]);
     } else
     for (L e = a; e < b; e++) { int32_t r = p->recv[e]; I[r] += p->w[e]; if (p->learn) p->tag[e] += g * p->mark[r]; }
   }
@@ -45,6 +45,7 @@ void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pi
       float v = p->rate[i] / p->tg[i] - 1; if ((p->is_err[i] || p->quiet[i]) && v < 0) v = 0; float *m = p->mark + 4 * i; m[0] = rel * (p->is_out[i] ? 1.f : S2); m[1] = m[2] = v;
       if (p->is_rep[i]) {
         if (p->fp) { p->pvf[i] = p->pvf[i] * D30 + (1 - D30) * p->pv[i]; p->pvm[i] = p->pvm[i] * DR + (1 - DR) * p->pv[i]; p->mkp[i] = (fminf(p->yf[i] / fmaxf(p->rate[i], .3f), p->clip) - fminf(p->pvf[i] / fmaxf(p->pvm[i], 1e-6f), p->clip)) * fminf(p->rate[i] / p->tg[i], 1.f) * S2; }
+        if (p->fp >= 2) { p->ef[i] = p->ef[i] * D30 + (1 - D30) * p->jf[i]; p->jf[n + i] = p->jf[n + i] * DR + (1 - DR) * p->jf[i]; p->mkp[i] = (fminf(p->ef[i] / fmaxf(p->jf[n + i], 1e-6f), p->clip) - (p->fp == 3 ? fminf(p->pvf[i] / fmaxf(p->pvm[i], 1e-6f), p->clip) : 1.f)) * fminf(p->rate[i] / p->tg[i], 1.f) * S2; }      /* nearP 2・3：先生は 下からの入り（ef ＝ 30ms の跡、jf の前半 ＝ この周・後半 ＝ ふだん） */
         if (p->fi == 2) m[1] = m[2] = p->yf[i] / p->tg[i] - 1;
         if (p->fi == 1) { p->ef[i] = p->ef[i] * D30 + (1 - D30) * I[4 * i]; for (int j = 0; j < 2; j++) { float *q = p->jf + 2 * i + j; *q = *q * D30 + (1 - D30) * I[4 * i + 1 + j]; m[1 + j] = fminf(p->ef[i] / p->eref[i], p->clip) - fminf(*q / p->iref[2 * i + j], p->clip); } }
       }
@@ -60,7 +61,7 @@ void sweep(P *p, L a0, L a1, float S1, L ar, const float *qr, int acc, float *nw
   for (L i = 0; i < m; i++) {
     L e = a0 + i; int b = p->bun[e], ru = p->br[b], co = p->bco[b]; L r = p->recv[e] >> 2, x = r * 5 + co; float w = p->w[e], t = p->tag[e], S = p->Sum[x], c = p->cnt[x], dw = 0;
     if (ru == 0) dw = p->etaW * S / c * t; else if (ru == 1) dw = p->etaP * t / p->cnt[r * 5 + 4]; else if (ru == 2) dw = p->etaI * t / c; else if (ru == 3 || ru == 6) dw = p->etaW * S / c * t * ((ru == 3 ? S1 : p->S1x) - 1); else if (ru == 7) dw = p->etaW * S / c * t * S1 * (1 - dec);      /* 7：ふつうの興奮の決まり × ①。印は 2秒残り、①が 1 のままなら 足し合わせて ふつうの学びと同じ量 */
-    float cap = ru == 2 ? 1200 / c : ru == 1 ? 1e9f : p->smax * (p->Sum[r * 5] + p->Sum[r * 5 + 1]); if ((ru == 4 || ru == 5) && w > cap) cap = w;
+    float cap = ru == 2 ? 1200 / c : ru == 1 ? 1e9f : p->smax * (p->Sum[r * 5] + p->Sum[r * 5 + 1] + (p->fn && p->is_rep[r] ? p->Sum[r * 5 + 4] : 0)); if ((ru == 4 || ru == 5) && w > cap) cap = w;
     float v = w + dw; v = v < 0 ? 0 : v; v = v > cap ? cap : v; if (ru == 0 || ru >= 3) v *= p->fac[x]; p->moved[b] += fabsf(v - w); nw[i] = v; p->tag[e] = ru == 3 || ru >= 6 ? t * dec : 0;
     r4o[i] = p->recv[e]; ok[i] = ((ru < 4 || ru >= 6) && v < p->prune * (p->S0[x] / c) * (S / fmaxf(p->S0[x], 1e-9f))) ? 1 : 0;
   }
@@ -70,7 +71,7 @@ void sweep(P *p, L a0, L a1, float S1, L ar, const float *qr, int acc, float *nw
   }
   for (L i = 0; i < m; i++) {
     L e = a0 + i, j = ((ar - i) % m + m) % m; int b = p->bun[e], co = p->bco[b]; float v = nw[i];
-    if (ok[i] == 1 && ok[j] == 1 && b == p->bun[a0 + j] && i != j && (qr[i] < p->pprune || qr[j] < p->pprune)) { p->recv[e] = r4o[j]; L x = (r4o[j] >> 2) * 5 + co; L r_ = r4o[j] >> 2; if (!(p->br[b] == 3 && r_ >= p->va && r_ < p->vb)) v = (p->br[b] == 1 ? .25f : .5f) * p->Sum[x] / p->cnt[x];      /* va〜vb（outS=2 の声の体）：付け替えた線は 元の細さのまま（重さを足さない） */
+    if (ok[i] == 1 && ok[j] == 1 && b == p->bun[a0 + j] && i != j && (qr[i] < p->pprune || qr[j] < p->pprune)) { p->recv[e] = r4o[j]; L x = (r4o[j] >> 2) * 5 + co; L r_ = r4o[j] >> 2; if (!(p->br[b] == 3 && r_ >= p->va && r_ < p->vb) && !(p->fn == 2 && (p->isp[b] & 2))) v = (p->br[b] == 1 ? .25f : .5f) * p->Sum[x] / p->cnt[x];      /* va〜vb（outS=2 の声の体）：付け替えた線は 元の細さのまま（重さを足さない） */
       p->tag[e] = 0; p->nswap[b] += 1; }
     p->w[e] = v; if (acc) p->acc[(L)(p->recv[e] >> 2) * 5 + co] += v;
   }
