@@ -1,5 +1,6 @@
 """genten_net_try_same — 同じ音を聞いたら 一枚が同じ様子になるか・見込みが中身を運ぶかを、残しておいた網の姿で所ごとに測る（37 の順の2つ目。写しだけ・学びは止めて測る）
   使い方：（姿を残したときと同じ環境変数で）python3 genten_net_try_same.py 乱数 姿.pt|0 書き先.npz（0 ＝ 学ぶ前）
+  NEARX 倍：測るときだけ 近くの一枚どうしの線を その倍の太さにする
   聞かせる物（0.58秒・間 0.64秒・REPN 12回ずつ でたらめな順）：0〜2 暮らしで聞いた言葉／3〜5 初めての言葉／6〜8 聞いた言葉の 前半と 別の聞いた言葉の 後半を つないだ物（後半の音は 0〜2 と同じ・前からの続きだけ違う）
   所：入口からの遠さ（耳 ≤.5・下 ≤6・中 ≤11.5・上）。出すもの 所ごとに：
     似かた ＝ 同じ言葉どうし − 違う言葉どうし（撃ちの数、平均を引いた相関）／半分 ＝ 半分ずつの平均の様子が合うか／当て ＝ 3択（でたらめ .33。1回を抜いて 平均の様子と比べる）／後 ＝ 音が終わって 0.1〜0.5秒の 当て（覚えているか）
@@ -9,6 +10,7 @@ import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, torch, genten_net_try_heard as H, genten_net_try as G, genten_net_fast as F
 sd, src, out = int(sys.argv[1]), sys.argv[2], sys.argv[3]; G.Net.kap *= 1 / 30; N = H.make(sd)
 if src != "0": F.load(N, torch.load(src))
+if os.environ.get("NEARX"): N.w[torch.as_tensor(N.bun.numpy() == N.names.index("表現 → 表現（近く）"))] *= float(os.environ["NEARX"])      # 測るときだけ：近くの一枚どうしの線の太さの倍（0 で切る）
 N.c["learn"] = 0; E, V = N.c["ears"], N.c["eyes"]; W = H.words(sd); W += [np.concatenate([W[j][:27], W[(j + 1) % 3][27:]]) for j in range(3)]; g = np.random.default_rng(5); od = np.concatenate([g.permutation(9) for _ in range(int(os.environ.get("REPN", 12)))])
 pin = lambda b: torch.tensor(np.r_[2 + 58 * np.repeat(b, E // 40), np.ones(V)] * G.DT / 1000, dtype=torch.float32); X = N.X / (N.c["W"] - 1); dp = N.depth[:N.ns]; L_ = X[:N.ns] < .375
 Z = [("耳", L_ & (dp <= .5)), ("下", L_ & (dp > .5) & (dp <= 6)), ("中", L_ & (dp > 6) & (dp <= 11.5)), ("上", dp > 11.5)]; cl = N.cls[:N.ns]; S = []
