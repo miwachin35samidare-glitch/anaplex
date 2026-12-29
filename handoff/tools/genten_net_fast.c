@@ -6,20 +6,23 @@
 #include <immintrin.h>
 typedef int64_t L;
 typedef struct {
-  L n, N, nx, E, lag_, late, round_, va, vb, pa, pb; int learn;
+  L n, N, nx, E, lag_, late, round_, va, vb, pa, pb, fp, fi; int learn;
   const L *start, *degp; int32_t *recv; const uint8_t *bun; const int32_t *snd;
   float *w, *tag, *I, *cur, *trk, *rate, *yf, *amean, *mark, *spk, *pre50, *srate, *pre_g; uint8_t *ring, *fired, *own;
   const float *W1, *B1, *W2, *B2, *dq, *dth, *d0, *offset, *tg; const uint8_t *is_err, *is_out, *exc, *quiet; const int32_t *typ;
-  const L *br, *bco; const uint8_t *bnear; float *S0, *Sum, *cnt, *fac, *acc, *moved, *nswap; const float *px, *py;
+  const L *br, *bco; const uint8_t *bnear; float *S0, *Sum, *cnt, *fac, *acc, *moved, *nswap; const float *px, *py; const uint8_t *isp, *is_rep; float *pv, *pvf, *pvm, *mkp, *ef, *jf; const float *eref, *iref;
   float target, clip, etaW, etaP, etaI, smax, prune, pprune, near, S1x, pos;
 } P;
 void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pin) {
   const double DT = 1.067; const float D10 = exp(-DT / 10), D5 = exp(-DT / 5), D2 = exp(-DT / 2), DR = exp(-DT / 2000), D30 = exp(-DT / 30), D50 = exp(-DT / 50), k1 = 1000 / DT;
   _mm_setcsr(_mm_getcsr() | 0x8040);      /* とても小さい数を 0 に（遅くなるのを防ぐ） */
-  L n = p->n, N = p->N; float *I = p->I; memset(I, 0, n * 4 * sizeof(float)); uint8_t *lag = p->ring + ((t - p->lag_) & 63) * N;
+  L n = p->n, N = p->N; float *I = p->I; memset(I, 0, n * 4 * sizeof(float)); if (p->fp) memset(p->pv, 0, n * sizeof(float)); uint8_t *lag = p->ring + ((t - p->lag_) & 63) * N;
   for (int ph = 0; ph < 2; ph++) for (L s = 0; s < N; s++) {
     if (!(ph ? lag[s] : p->fired[s])) continue;
     L a = ph ? p->start[s] : p->start[s] + p->degp[s], b = ph ? p->start[s] + p->degp[s] : p->start[s + 1]; float g = p->pre_g[s];
+    if (p->fp) for (L e = a; e < b; e++) {                       /* nearP：isp 1 ＝ 一枚からの見込みに数える束・2 ＝ その見込みとの差で学ぶ束 */
+      int32_t r = p->recv[e]; uint8_t q = p->isp[p->bun[e]]; I[r] += p->w[e]; if (q & 1) p->pv[r >> 2] += p->w[e]; if (p->learn) p->tag[e] += g * (q & 2 ? p->mkp[r >> 2] : p->mark[r]);
+    } else
     for (L e = a; e < b; e++) { int32_t r = p->recv[e]; I[r] += p->w[e]; if (p->learn) p->tag[e] += g * p->mark[r]; }
   }
   for (L i = 0; i < n; i++) {
@@ -40,6 +43,11 @@ void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pi
       if (i >= p->pa && i < p->pb && rel < 0) rel = 0;   /* outPos（声の体）：同じこと */
       if (p->pos > 0 && p->is_out[i] && p->tg[i] != p->target && rel < 0) rel = 0;   /* e3 の emPos：撃っていない・ふだんより少ない間は 印を付けない */
       float v = p->rate[i] / p->tg[i] - 1; if ((p->is_err[i] || p->quiet[i]) && v < 0) v = 0; float *m = p->mark + 4 * i; m[0] = rel * (p->is_out[i] ? 1.f : S2); m[1] = m[2] = v;
+      if (p->is_rep[i]) {
+        if (p->fp) { p->pvf[i] = p->pvf[i] * D30 + (1 - D30) * p->pv[i]; p->pvm[i] = p->pvm[i] * DR + (1 - DR) * p->pv[i]; p->mkp[i] = (fminf(p->yf[i] / fmaxf(p->rate[i], .3f), p->clip) - fminf(p->pvf[i] / fmaxf(p->pvm[i], 1e-6f), p->clip)) * fminf(p->rate[i] / p->tg[i], 1.f) * S2; }
+        if (p->fi == 2) m[1] = m[2] = p->yf[i] / p->tg[i] - 1;
+        if (p->fi == 1) { p->ef[i] = p->ef[i] * D30 + (1 - D30) * I[4 * i]; for (int j = 0; j < 2; j++) { float *q = p->jf + 2 * i + j; *q = *q * D30 + (1 - D30) * I[4 * i + 1 + j]; m[1 + j] = fminf(p->ef[i] / p->eref[i], p->clip) - fminf(*q / p->iref[2 * i + j], p->clip); } }
+      }
     }
     for (L s = 0; s < N; s++) { p->srate[s] = p->srate[s] * DR + (1 - DR) * k1 * new[s]; p->pre_g[s] = p->exc[s] ? p->target / fmaxf(p->srate[s], .5f) : 1.f; p->pre50[s] = p->pre50[s] * D50 + (1 - D50) * new[s]; }
     for (L s = 0; s < N; s++) if (oldc[s]) for (L e = p->start[s]; e < p->start[s] + p->degp[s]; e++) { L r = p->recv[e] >> 2; if (p->is_err[r]) p->tag[e] += (p->trk[7 * r] - p->trk[7 * r + 6]) * S2; }

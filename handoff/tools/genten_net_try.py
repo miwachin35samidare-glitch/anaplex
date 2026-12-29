@@ -24,6 +24,7 @@
   outS=0（cfg）：声の体（見る点は入れない）が「表現 → 出口」で受ける総量を 一定に戻さない（総量 ＝ いまの重さの和。泣き・笑いの集まりと同じ扱い・始めの 1/4〜10倍の中。みわ 12-28 19:30「試していいよ」。組み表_泣き笑い §25）
   outEta（cfg、速い版だけ。元は 1）：「表現 → 出口」の学びの速さの倍（①−1 に掛ける。声の体と見る点の両方）。12-29。組み表_泣き笑い §28
   s1med=1（cfg）：①の「普段」を 2秒の平均でなく 真ん中の値（60秒で追う。いまが上なら少し上げ、下なら少し下げる）にする ＝ 静かな時の高さが 0点。音が固まって来ても 普段は動かない（みわ 12-28 21:16「試していい」。組み表_泣き笑い §27）
+  nearP=1（cfg）：一枚どうしの線（近く・遠く）の印を「自分の撃ち ÷ ふだん − 一枚からの入り ÷ ふだん」に（予測の線と同じ向き：見込めた分は太らない。37 の 12-29 夜の 案1）／inhB=1：表現の体への抑えの印を「興奮の入り − 抑えの入り」に（それぞれ 始めの総量 × 目標の率 で割る。12-29：5分で抑えが 4割減り 撃ちすぎる ⇒ 使わない）・inhB=2：同じ印を「いまの撃ち（30ms）÷ 目標 − 1」に（いまは 2秒の率。目標は そのままで 見る時間だけ短く。案2）
   outPos=1（cfg、速い版だけ）：声の体が 撃っていない・ふだんより少ない間は 印を付けない（組み表_本番の網 §4-2「行わなければ印が無い」のとおり。emPos を 声の体にも。12-28 20時。組み表_泣き笑い §25）
   outS=2（cfg、速い版だけ）：outS=0 に加えて、声の体の「表現 → 出口」で付け替えた線を 平均の半分からでなく 元の細さのままにする（付け替えが 重さを足さない。12-28 20時。組み表_泣き笑い §25）
   outI=0（cfg）：出口へ入る抑え2束を 学ばせない（始めの強さのまま）。⚠️ 12-27 22時まで e4 は 泣き・笑いの型の体だけ「表現 → 出口」の総量が 1/3 になっていた（組が2つになり まとめる所を通らなかった誤り）。直した
@@ -212,12 +213,15 @@ class Net:
         z = lambda *k_: torch.zeros(*k_, device=dev); s.I = z(n * 4); s.fired = torch.zeros(N, dtype=torch.bool, device=dev); s.ring = torch.zeros(64, N, dtype=torch.bool, device=dev); s.t = 0; s.srate = z(N) + s.target; s.srate[n:] = 15.
         s.rate = s.tg.clone(); s.yf = z(n); s.amean = z(n) + .3; s.mark = z(n * 4); s.own = torch.zeros(n, dtype=torch.bool, device=dev); s.spk = z(N); s.pre50 = z(N); s.old50 = z(5, N); s.sf, s.ss = z(3) + s.target, z(3) + s.target
         s.sigid = [s.i(id_(q_)) for q_ in (S1E, S2E, S3E)]; s.S1 = s.S2 = torch.ones((), device=dev); s.sm = s.sf[0].clone(); s.nstep = 0; s.gen = torch.Generator(device=dev); s.gen.manual_seed(c["seed"] + 1); s.pre_g = z(N) + 1.; s.exc = torch.as_tensor(np.r_[~inh, np.ones(s.nx, bool)], device=dev)
+        q_ = [{"表現 → 表現（近く）": 3, "表現 → 表現（遠く）": 3, "海馬 → 表現": 1, "出口の写し → 表現": 1}.get(b[0], 0) for b in B]; s.isp = torch.as_tensor(np.array(q_, np.uint8), device=dev); pr_ = (s.isp[s.bun.long()] & 1) > 0      # nearP：1 見込みに数える束・2 その見込みとの差で学ぶ束
+        s.pv, s.pvf, s.mkp, s.ef, s.jf = z(n), z(n), z(n), z(n), z(n * 2); s.pvm = z(n).index_add_(0, (s.recv[pr_] >> 2).long(), s.w[pr_]) * s.target * DT / 1000; s.eref = ((s.S0[:, 0] + s.S0[:, 1]) * s.target * DT / 1000).clamp(min=1e-6); s.iref = (s.S0[:, 2:4] * s.targetI * DT / 1000).clamp(min=1e-6).reshape(-1).contiguous()
 
     # ---- 1周：線を届ける（撃った線だけに触れる）＋ 着いた線に印 ----
     def deliver(s):
         lag = s.ring[(s.t - s.LAG) % 64]; lens = torch.cat([torch.where(s.fired, s.deg - s.degp, 0), torch.where(lag, s.degp, 0)]); st = torch.cat([s.start[:-1] + s.degp, s.start[:-1]])
         e, sn = s.expand(st, lens); ix = s.recv[e].long(); I = torch.zeros(s.n * 4, device=s.dev).index_add_(0, ix, s.w[e])
-        if s.c["learn"]: s.tag[e] += s.pre_g[sn % s.N] * s.mark[ix]
+        if s.c["learn"]: s.tag[e] += s.pre_g[sn % s.N] * (torch.where((s.isp[s.bun[e].long()] & 2) > 0, s.mkp[ix >> 2], s.mark[ix]) if s.c.get("nearP") else s.mark[ix])
+        if s.c.get("nearP"): k = (s.isp[s.bun[e].long()] & 1) > 0; s.pv.zero_().index_add_(0, ix[k] >> 2, s.w[e][k])
         return I
 
     def expand(s, st, lens):
@@ -229,6 +233,9 @@ class Net:
             sp = s.own.float() * 1000 / DT; DR, D30 = math.exp(-DT / 2000), math.exp(-DT / 30); s.rate.mul_(DR).add_(sp, alpha=1 - DR); s.yf.mul_(D30).add_(sp, alpha=1 - D30); a = s.el.trk[:, 0]; s.amean.mul_(DR).add_(a, alpha=1 - DR)
             rel = torch.where(s.is_err, (a / s.amean.clamp(min=1e-4)).clamp(max=s.clip) - 1, ((s.yf / s.rate.clamp(min=.3)).clamp(max=s.clip) - 1) * (s.rate / s.tg).clamp(max=1)); m = s.mark.view(n, 4)
             m[:, 0] = rel * torch.where(s.is_out, 1., s.S2); m[:, 1] = m[:, 2] = s.inh_mark()
+            if s.c.get("nearP"): s.pvf.mul_(D30).add_(s.pv, alpha=1 - D30); s.pvm.mul_(DR).add_(s.pv, alpha=1 - DR); s.mkp.copy_(((s.yf / s.rate.clamp(min=.3)).clamp(max=s.clip) - (s.pvf / s.pvm.clamp(min=1e-6)).clamp(max=s.clip)) * (s.rate / s.tg).clamp(max=1) * s.S2 * s.is_rep)      # 一枚どうしの線の印：自分の撃ち − 一枚からの見込み（どちらも ふだんで割る）
+            if s.c.get("inhB") == 2: m[:, 1:3] = torch.where(s.is_rep, s.yf / s.tg - 1, m[:, 1])[:, None]      # 表現の体への抑えの印：いまの撃ち（30ms）÷ 目標 − 1。率の目標は そのまま
+            if s.c.get("inhB") == 1: J = I.view(n, 4); s.ef.mul_(D30).add_(J[:, 0], alpha=1 - D30); s.jf.mul_(D30).add_(J[:, 1:3].reshape(-1), alpha=1 - D30); m[:, 1:3] = torch.where(s.is_rep[:, None], (s.ef / s.eref).clamp(max=s.clip)[:, None] - (s.jf / s.iref).clamp(max=s.clip).view(n, 2), m[:, 1:3])      # 表現の体への抑えの印：興奮 − 抑え
             s.srate.mul_(DR).add_(new.float(), alpha=(1 - DR) * 1000 / DT); s.pre_g = torch.where(s.exc, s.target / s.srate.clamp(min=.5), 1.)
             old = s.ring[(s.t - s.LATE) % 64]; e, _ = s.expand(s.start[:-1], torch.where(old, s.degp, 0)); d = torch.where(s.is_err, s.el.trk[:, 0] - s.el.trk[:, 6], 0.) * s.S2; s.tag[e] += d[(s.recv[e] >> 2).long()]      # 予測の線：40周あとに 実際 − 予測
             d50 = math.exp(-DT / 50); s.pre50.mul_(d50).add_(new.float(), alpha=1 - d50)

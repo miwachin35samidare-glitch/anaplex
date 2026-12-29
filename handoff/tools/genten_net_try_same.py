@@ -7,7 +7,9 @@
     見込み ＝ 後半の「来た」の撃ち：続きが違う時 ÷ いつもの続き（1 より上 ＝ 中身を見込んでいる）・「来ない」も同じ
 """
 import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import numpy as np, torch, genten_net_try_heard as H, genten_net_try as G, genten_net_fast as F
+import numpy as np, torch
+if os.environ.get("NOGPU"): torch.cuda.is_available = lambda: False
+import genten_net_try_heard as H, genten_net_try as G, genten_net_fast as F
 sd, src, out = int(sys.argv[1]), sys.argv[2], sys.argv[3]; G.Net.kap *= 1 / 30; N = H.make(sd)
 if src != "0": F.load(N, torch.load(src))
 if os.environ.get("NEARX"): N.w[torch.as_tensor(N.bun.numpy() == N.names.index("表現 → 表現（近く）"))] *= float(os.environ["NEARX"])      # 測るときだけ：近くの一枚どうしの線の太さの倍（0 で切る）

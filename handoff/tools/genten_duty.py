@@ -24,7 +24,7 @@ def main():
     try: fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError: print("もう動いています"); return
     for s in (signal.SIGTERM, signal.SIGHUP): signal.signal(s, lambda *_: sys.exit(0))
-    W, R = ("genten_net_try_wheel.py",), ("genten_run_s1med.py", "genten_run_outeta.py"); ps = []; t1 = 0; none = 0
+    W, R = ("genten_net_try_wheel.py", "genten_net_try_same.py"), ("genten_run_s1med.py", "genten_run_outeta.py", "genten_run_rule.py"); ps = []; t1 = 0; none = 0
     try:
         while True:
             if time.time() > t1:                                                    # 2秒ごとに 計算を探し直す（次の本が始まっても効く）
