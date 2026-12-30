@@ -142,12 +142,13 @@ class Net:
                 return f
             below, above, farf = road(er, -1, below), road(rep, 1, above), road(rep, -1, any_of(far))
         else: farf = any_of(far)
-        if "sp" in s.on:                                                      # 手前と中を 感覚ごとに分ける：奥でない体は、同じ側の体か 奥の体からだけ受ける（下から・遠く・予測。近くの線は そのまま）
+        if s.on & {"sp", "s1"}:                                               # sp：手前と中を 感覚ごとに分ける ／ s1：手前だけ分け、中は混ぜる。分けた所の体は、同じ側の体か それより奥の体からだけ受ける（下から・遠く・予測。近くの線は そのまま）
+            lim = 11.5 if "sp" in s.on else 6.
             def split(f):
                 def h(r):
                     o = f(r)
                     for t in range(400):
-                        q = np.flatnonzero((depth[r] <= 11.5) & (depth[o] <= 11.5) & (side[o] != side[r]))
+                        q = np.flatnonzero((depth[r] <= lim) & (depth[o] <= lim) & (side[o] != side[r]))
                         if not len(q): break
                         o[q] = f(r[q])
                     s.splitLeft = getattr(s, "splitLeft", 0) + len(q); return o

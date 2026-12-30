@@ -1,11 +1,11 @@
 """genten_run_life — 目と耳を一緒に使う暮らしを 長く回す（みわ 12-30 21:10「間の調整は一枚が掘れたらいけるかな？」）。写しだけ・CPU だけ
-  網：耳と目を どちらも左に差し、手前と中を 感覚ごとに分け、奥を広くした形（FORM r0,tg,lf,sp）・案8（NEARP=3 TOI=1）
-  使い方：python3 genten_run_life.py [分 120] [同時に何本 6] [乱数 0,1,2,3,4,5]。書き先 ~/genten_out/life_○min/結果.txt。Ctrl+C で全部止まる・終わった乱数は 回し直さない
+  網：耳と目を どちらも左に差し、手前だけを 感覚ごとに分け、奥を広くした形（FORM r0,tg,lf,s1。環境変数 SPLIT=sp なら 中も分ける）・案8（NEARP=3 TOI=1）
+  使い方：python3 genten_run_life.py [分 120] [同時に何本 6] [乱数 0,1,2,3,4,5]。書き先 ~/genten_out/life_s1_○min/結果.txt。Ctrl+C で全部止まる・終わった乱数は 回し直さない
 """
 import os, re, sys, time, subprocess
-H = os.path.dirname(os.path.abspath(__file__)); A = sys.argv[1:] + [None] * 3; MIN = float(A[0] or 120); NP = int(A[1] or 6); SD = [int(x) for x in (A[2] or "0,1,2,3,4,5").split(",")]
-O = os.path.join(os.path.expanduser("~"), "genten_out", f"life_{MIN:g}min"); os.makedirs(O, exist_ok=True); TS = [t for t in (600, 1800) if t < MIN * 60] + [int(MIN * 60)]; F = lambda s: f"{O}/{s}"; Z = ["耳", "下", "中", "上", "目側の中", "目側の下", "目"]
-ENV = dict(os.environ, ENTI="0", NOGPU="1", NEARP="3", TOI="1", FORM="r0,tg,lf,sp", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1"); [ENV.pop(k, None) for k in ("EYER", "LFY", "KH", "TH", "SAVE")]
+H = os.path.dirname(os.path.abspath(__file__)); A = sys.argv[1:] + [None] * 3; MIN = float(A[0] or 120); NP = int(A[1] or 6); SP = os.environ.get("SPLIT", "s1"); SD = [int(x) for x in (A[2] or "0,1,2,3,4,5").split(",")]
+O = os.path.join(os.path.expanduser("~"), "genten_out", f"life_{SP}_{MIN:g}min"); os.makedirs(O, exist_ok=True); TS = [t for t in (600, 1800) if t < MIN * 60] + [int(MIN * 60)]; F = lambda s: f"{O}/{s}"; Z = ["耳", "下", "中", "上", "目側の中", "目側の下", "目"]
+ENV = dict(os.environ, ENTI="0", NOGPU="1", NEARP="3", TOI="1", FORM="r0,tg,lf," + SP, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1"); [ENV.pop(k, None) for k in ("EYER", "LFY", "KH", "TH", "SAVE")]
 fin = lambda s: os.path.exists(F(s) + ".txt") and "秒で計算" in open(F(s) + ".txt").read()
 
 
@@ -26,7 +26,7 @@ def run():
 
 
 def show():
-    out = []; P = lambda x: (print(x), out.append(x)); ss = [s for s in SD if fin(s)]; P(f"目と耳の暮らし・{MIN:g}分・左に耳と目／手前と中を分ける／奥を広く・案8・乱数 {len(ss)}つ。聞いて／見て／結びつき（6択 ＝ .17）")
+    out = []; P = lambda x: (print(x), out.append(x)); ss = [s for s in SD if fin(s)]; P(f"目と耳の暮らし・{MIN:g}分・左に耳と目／{"手前だけ分ける" if SP == "s1" else "手前と中を分ける"}／奥を広く・案8・乱数 {len(ss)}つ。聞いて／見て／結びつき（6択 ＝ .17）")
     for t in [0] + TS:
         R = [[tuple(map(float, x)) for x in re.findall(r"([\d.]+)/([\d.]+)/([\d.]+)", l)] for s in ss for l in open(F(s) + ".txt") if l.strip().startswith(f"{t}秒 ")]
         if not R: continue
