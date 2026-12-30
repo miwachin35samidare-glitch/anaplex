@@ -2,6 +2,7 @@
   使い方：python3 genten_net_try_life.py 暮らし 乱数 学ばせる秒
     暮らし：pair 物ごとに 決まった絵と名前が揃う ／ shuf 同じ6つの絵と6つの名前だが 組が毎回くじ（対照）／ shut 目は閉じたまま ／ voice pair ＋ 声の輪（口の体 → 音 → 自分の耳）／ mute voice と同じ声を出すが 自分の耳に返らない
   声（ハーネスの代わりの とても簡単な口。網の外）：声の体 60 を 8つの音に 7〜8体ずつ。53ms の撃ちが 他より多く 敷居を越えた音を 96ms 鳴らし、96ms 休む。鳴る音は 名前に使う8つの音と同じ形
+  NEARP・TOI・ENTI：genten_net_try_wheel と同じ意味（案7 ＝ NEARP=3・案8 ＝ さらに TOI=1）
   測り方（学びを止めて）：名前だけ・絵だけ を 6つ × 10回ずつ。所ごとに 物を当てる割合（6択 ＝ .17）：聞いて・見て・聞いた形で覚えて見た形を当てる（結びつき）
     声：自分で出した声への「来た」の体の撃ち と、同じ声を あとで録音として聞かせたときの撃ち（録音 ÷ 自分 ＞ 1 なら 自分の声を見込めている）
 """
@@ -9,7 +10,7 @@ import os, sys, time; sys.path.insert(0, os.path.dirname(os.path.abspath(__file_
 import numpy as np, torch
 import genten_net_try as G, genten_net_fast as F
 torch.set_num_threads(1); life, sd, T = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]); t0 = time.time(); st = 1000 / G.STEP; KH = float(os.environ.get("KH", 1 / 30)); G.Net.kap *= KH; TH = float(os.environ.get("TH", 4))
-it = tuple(x for x in os.environ.get("FORM", "").split(",") if x); N = F.Fast(G.small(seed=sd, try_=it)); E, V = N.c["ears"], N.c["eyes"]; q_ = np.random.default_rng(sd + 50); sym = (q_.random((8, 40)) < .25).astype(float); seq = q_.integers(8, size=(6, 6)); pic = (q_.random((6, V)) < .2).astype(float)
+it = tuple(x for x in os.environ.get("FORM", "").split(",") if x); N = F.Fast(G.small(seed=sd, try_=it, **{k_: int(os.environ[v_]) for k_, v_ in (("nearP", "NEARP"), ("toI", "TOI"), ("entI", "ENTI")) if v_ in os.environ})); E, V = N.c["ears"], N.c["eyes"]; q_ = np.random.default_rng(sd + 50); sym = (q_.random((8, 40)) < .25).astype(float); seq = q_.integers(8, size=(6, 6)); pic = (q_.random((6, V)) < .2).astype(float)
 rep = np.flatnonzero(N.cls == G.REP); dp = N.depth[rep]; X = N.X[rep] / (N.c["W"] - 1); L_ = X < .375; Z = [("耳", L_ & (dp <= .5)), ("下", L_ & (dp > .5) & (dp <= 6)), ("中", L_ & (dp > 6) & (dp <= 11.5)), ("上", dp > 11.5), ("目側の中", ~L_ & (dp > 6) & (dp <= 11.5)), ("目側の下", ~L_ & (dp > .5) & (dp <= 6)), ("目", ~L_ & (dp <= .5))]
 ep = np.flatnonzero(N.cls == G.EP); epe = ep[(N.X[ep] / (N.c["W"] - 1) < .2)]; va, vb = N.outs["声"]; gr = np.arange(vb - va) * 8 // (vb - va); one = np.eye(8)[gr]
 pin = lambda b, im: torch.tensor(np.r_[2 + 58 * np.repeat(np.clip(b, 0, 1), E // 40), 1 + 25 * im] * G.DT / 1000, dtype=torch.float32)
