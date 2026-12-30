@@ -1,17 +1,17 @@
 """genten_net_try_life — 見る・聞く・声を出す を揃えた暮らしで 一枚が掘れるか（みわ 12-26 17:10「目に色を見せながら色の名前を聞かせる、同時に発声も許す」「発声はどうなってる？」。37_足りないもの）。小さい大きさ・CPU
-  使い方：python3 genten_net_try_life.py 暮らし 乱数 学ばせる秒
+  使い方：python3 genten_net_try_life.py 暮らし 乱数 学ばせる秒（600,1800,7200 のように並べると 途中でも測る）
     暮らし：pair 物ごとに 決まった絵と名前が揃う ／ shuf 同じ6つの絵と6つの名前だが 組が毎回くじ（対照）／ shut 目は閉じたまま ／ voice pair ＋ 声の輪（口の体 → 音 → 自分の耳）／ mute voice と同じ声を出すが 自分の耳に返らない
   声（ハーネスの代わりの とても簡単な口。網の外）：声の体 60 を 8つの音に 7〜8体ずつ。53ms の撃ちが 他より多く 敷居を越えた音を 96ms 鳴らし、96ms 休む。鳴る音は 名前に使う8つの音と同じ形
-  NEARP・TOI・ENTI：genten_net_try_wheel と同じ意味（案7 ＝ NEARP=3・案8 ＝ さらに TOI=1）／EYER 左,右,上,下：目を差す四角（書かなければ .65,1,0,1）
+  NEARP・TOI・ENTI：genten_net_try_wheel と同じ意味（案7 ＝ NEARP=3・案8 ＝ さらに TOI=1）／FORM に lf：耳と目を どちらも左に差す（LFY：耳の縦の割合）・sp：手前と中を 感覚ごとに分ける／EYER 左,右,上,下：目を差す四角（書かなければ .65,1,0,1）
   測り方（学びを止めて）：名前だけ・絵だけ を 6つ × 10回ずつ。所ごとに 物を当てる割合（6択 ＝ .17）：聞いて・見て・聞いた形で覚えて見た形を当てる（結びつき）
     声：自分で出した声への「来た」の体の撃ち と、同じ声を あとで録音として聞かせたときの撃ち（録音 ÷ 自分 ＞ 1 なら 自分の声を見込めている）
 """
 import os, sys, time; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, torch
 import genten_net_try as G, genten_net_fast as F
-torch.set_num_threads(1); life, sd, T = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]); t0 = time.time(); st = 1000 / G.STEP; KH = float(os.environ.get("KH", 1 / 30)); G.Net.kap *= KH; TH = float(os.environ.get("TH", 4))
-it = tuple(x for x in os.environ.get("FORM", "").split(",") if x); N = F.Fast(G.small(seed=sd, try_=it, **{k_: int(os.environ[v_]) for k_, v_ in (("nearP", "NEARP"), ("toI", "TOI"), ("entI", "ENTI")) if v_ in os.environ}, **({"eyeRect": tuple(float(x) for x in os.environ["EYER"].split(","))} if "EYER" in os.environ else {}))); E, V = N.c["ears"], N.c["eyes"]; q_ = np.random.default_rng(sd + 50); sym = (q_.random((8, 40)) < .25).astype(float); seq = q_.integers(8, size=(6, 6)); pic = (q_.random((6, V)) < .2).astype(float)
-rep = np.flatnonzero(N.cls == G.REP); dp = N.depth[rep]; X = N.X[rep] / (N.c["W"] - 1); L_ = X < .375; Z = [("耳", L_ & (dp <= .5)), ("下", L_ & (dp > .5) & (dp <= 6)), ("中", L_ & (dp > 6) & (dp <= 11.5)), ("上", dp > 11.5), ("目側の中", ~L_ & (dp > 6) & (dp <= 11.5)), ("目側の下", ~L_ & (dp > .5) & (dp <= 6)), ("目", ~L_ & (dp <= .5))]
+torch.set_num_threads(1); life, sd, TT = sys.argv[1], int(sys.argv[2]), [float(x) for x in sys.argv[3].split(",")]; T = TT[-1]; t0 = time.time(); st = 1000 / G.STEP; KH = float(os.environ.get("KH", 1 / 30)); G.Net.kap *= KH; TH = float(os.environ.get("TH", 4))
+it = tuple(x for x in os.environ.get("FORM", "").split(",") if x); N = F.Fast(G.small(seed=sd, try_=it, **{k_: int(os.environ[v_]) for k_, v_ in (("nearP", "NEARP"), ("toI", "TOI"), ("entI", "ENTI")) if v_ in os.environ}, **({"eyeRect": tuple(float(x) for x in os.environ["EYER"].split(","))} if "EYER" in os.environ else {}), **({"lfY": float(os.environ["LFY"])} if "LFY" in os.environ else {}))); E, V = N.c["ears"], N.c["eyes"]; q_ = np.random.default_rng(sd + 50); sym = (q_.random((8, 40)) < .25).astype(float); seq = q_.integers(8, size=(6, 6)); pic = (q_.random((6, V)) < .2).astype(float)
+rep = np.flatnonzero(N.cls == G.REP); dp = N.depth[rep]; X = N.X[rep] / (N.c["W"] - 1); L_ = N.side[rep] == 0; Z = [("耳", L_ & (dp <= .5)), ("下", L_ & (dp > .5) & (dp <= 6)), ("中", L_ & (dp > 6) & (dp <= 11.5)), ("上", dp > 11.5), ("目側の中", ~L_ & (dp > 6) & (dp <= 11.5)), ("目側の下", ~L_ & (dp > .5) & (dp <= 6)), ("目", ~L_ & (dp <= .5))]
 ep = np.flatnonzero(N.cls == G.EP); epe = ep[(N.X[ep] / (N.c["W"] - 1) < .2)]; va, vb = N.outs["声"]; gr = np.arange(vb - va) * 8 // (vb - va); one = np.eye(8)[gr]
 pin = lambda b, im: torch.tensor(np.r_[2 + 58 * np.repeat(np.clip(b, 0, 1), E // 40), 1 + 25 * im] * G.DT / 1000, dtype=torch.float32)
 
@@ -28,10 +28,14 @@ class Mouth:
         s.log.append(s.on); return s.on
 
 
+PG = [os.environ["PROG"], 0.] if "PROG" in os.environ else None
+
+
 def run(sec, g, mouth, words=True):
     """暮らし：1つの物 ＝ 名前 6音 ＋ 無音 2音ぶん（0.77秒）。絵は その間ずっと"""
     sp = np.zeros(N.N); on = -1
     for k in range(int(sec * st)):
+        if PG and k % 5000 == 0: PG[1] += k > 0 and 5000 / st / 60; open(PG[0], "w").write(f"{PG[1]:.0f}")
         j = (k // 9) % 8
         if k % 72 == 0: w = int(g.integers(6)); v = w if life in ("pair", "voice", "mute") else int(g.integers(6)); im = np.zeros(V) if life == "shut" else pic[v]
         b = sym[seq[w][j]] if j < 6 and words else np.zeros(40)
@@ -78,7 +82,8 @@ def test(tag):
     N.c["learn"] = 1
 
 
-print(f"== 暮らし {life}・乱数 {sd}・形 {it}（6択のでたらめ .17）", flush=True); g = np.random.default_rng(sd + 7); SV = os.environ.get("SAVE"); keep = dict(x=N.X[rep], y=N.Y[rep], depth=dp); mouth = Mouth() if life in ("voice", "mute") else None; test(0); run(T, g, mouth); test(T)
+print(f"== 暮らし {life}・乱数 {sd}・形 {it}（6択のでたらめ .17）", flush=True); g = np.random.default_rng(sd + 7); SV = os.environ.get("SAVE"); keep = dict(x=N.X[rep], y=N.Y[rep], depth=dp); mouth = Mouth() if life in ("voice", "mute") else None; test(0)
+for a_, b_ in zip([0] + TT[:-1], TT): run(b_ - a_, g, mouth); test(b_)
 if mouth: a = np.array(mouth.log); n = len(a) // 4; print("        学ぶ間の声（回/秒、4つに分けて）", [round(float(((a[i * n:(i + 1) * n] >= 0) & (np.r_[-1, a[i * n:(i + 1) * n - 1]] < 0)).sum() / (n / st)), 2) for i in range(4)], "音ごと", mouth.n.tolist())
 print(f"  （{time.time() - t0:.0f}秒で計算）", flush=True)
 if SV: np.savez_compressed(SV, **keep)

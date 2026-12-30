@@ -93,17 +93,19 @@ class Net:
         if entrances is None:                                                 # 耳：左の端・音の高さの順（低・高の鏡写し 2枚）／ 目：右の側・見える所の並び
             b = (np.arange(c["ears"]) * 40 // c["ears"] + .5) / 40; m2 = np.arange(c["ears"]) % 2; m = c["eyes"]
             entrances = [dict(name="耳", u=g.random(c["ears"]), v=np.where(m2 == 0, .5 * (1 - b), .5 * (1 + b)), rect=(0, .1, .05, .95)), dict(name="目", u=g.random(m), v=g.random(m), rect=c.get("eyeRect", (.65, 1, 0, 1)))]
-        s.ent = entrances; ex, ey, s.ents = [], [], {}; a = n; reach = np.zeros(ns, bool); depth = np.full(ns, 1e9)
+            if "lf" in s.on:                                                  # 耳と目を どちらも左に差す（みわ 12-30 21:10）。右へ 手前・中・奥。耳は 音の高さを横に並べる（縦が短いので）
+                ye = c.get("lfY", .22); e0 = entrances[0]; e0.update(v=(m2 + e0["u"]) / 2, u=b, rect=(0, .35, 0, ye)); entrances[1]["rect"] = (0, .35, ye + .06, 1)
+        s.ent = entrances; ex, ey, s.ents = [], [], {}; a = n; reach = np.zeros(ns, bool); depth = np.full(ns, 1e9); side = np.zeros(ns, int)
         for e in entrances:
             x0, x1, y0, y1 = e["rect"]; ex.append((x0 + (x1 - x0) * e["u"]) * (W - 1)); ey.append((y0 + (y1 - y0) * e["v"]) * (H - 1)); s.ents[e["name"]] = (a, a + len(e["u"])); a += len(e["u"])
-            d = np.hypot(np.maximum(np.maximum(x0 * (W - 1) - X, X - x1 * (W - 1)), 0), np.maximum(np.maximum(y0 * (H - 1) - Y, Y - y1 * (H - 1)), 0)); depth = np.minimum(depth, d); reach |= d <= .5
-        N = s.N = a; s.nx = N - n; ex, ey = np.concatenate(ex), np.concatenate(ey); s.depth, s.reach = depth, reach
+            d = np.hypot(np.maximum(np.maximum(x0 * (W - 1) - X, X - x1 * (W - 1)), 0), np.maximum(np.maximum(y0 * (H - 1) - Y, Y - y1 * (H - 1)), 0)); side[d < depth] = len(s.ents) - 1; depth = np.minimum(depth, d); reach |= d <= .5
+        N = s.N = a; s.nx = N - n; ex, ey = np.concatenate(ex), np.concatenate(ey); s.depth, s.reach, s.side = depth, reach, side      # side：いちばん近い入口の番号
         clsN = np.r_[cls, [ENT] * s.nx]; s.clsN = clsN
         if "tg" in s.on:                                                      # 時定数の勾配：遠さの順位 ＋ くじ の順に並べ、4段に同じ数ずつ
             gt = np.random.default_rng(c["seed"] + 31); rp = np.flatnonzero((cls == REP) & ~slf); sc = np.argsort(np.argsort(depth[rp] + gt.random(len(rp)) * .01)) / len(rp) + gt.normal(0, .25, len(rp)); tau[rp[np.argsort(sc)]] = np.sort(tau[rp])
             typ = GE.assign_types(kd, tau, slf, err); typ[hipx] = 17; s.typ, s.tau = typ, tau; s.el = GE.Elements(c["npz"], typ, dev, seed=c["seed"], compile=c["dev"] != "cpu", form="fused" if c["dev"] != "cpu" else "block", layout="inter", seg=256 if c["dev"] != "cpu" else 64, ports=4)
         if e3: s.el.offset[torch.as_tensor(np.isin(cls, (CRY, LAU)), device=dev)] += c.get("emOff", -3.5) - 1.1
-        ox = np.zeros(ns, bool); ox[(np.abs(X / (W - 1) - .375) < .14) & (Y / (H - 1) > .86)] = True; s.zone = ox      # 出口の近く：下の端（耳と目の間）
+        ox = np.zeros(ns, bool); ox[(np.abs(X / (W - 1) - (.77 if "lf" in s.on else .375)) < .14) & (Y / (H - 1) > .86)] = True; s.zone = ox      # 出口の近く：下の端（耳と目の間）
         # ---- 送り手の引き方（どれも乱数。範囲だけが決まっている）。ii=0：抑えの体へ入る抑えは引かない（学ばせると育ちすぎ、跳ねを止められなくなった。12-25）----
         S = np.arange(ns) if c["ii"] else np.flatnonzero(~np.isin(cls[:ns], (INS, IND))); id_ = lambda *k_: np.flatnonzero(np.isin(cls, k_)); near = c["near"]
         def grid(ids, x, y):                                                  # 4×4 の升ごとの名簿
@@ -140,6 +142,17 @@ class Net:
                 return f
             below, above, farf = road(er, -1, below), road(rep, 1, above), road(rep, -1, any_of(far))
         else: farf = any_of(far)
+        if "sp" in s.on:                                                      # 手前と中を 感覚ごとに分ける：奥でない体は、同じ側の体か 奥の体からだけ受ける（下から・遠く・予測。近くの線は そのまま）
+            def split(f):
+                def h(r):
+                    o = f(r)
+                    for t in range(400):
+                        q = np.flatnonzero((depth[r] <= 11.5) & (depth[o] <= 11.5) & (side[o] != side[r]))
+                        if not len(q): break
+                        o[q] = f(r[q])
+                    s.splitLeft = getattr(s, "splitLeft", 0) + len(q); return o
+                return h
+            below, above, farf = split(below), split(above), split(farf)
         rin, rout = rep[reach[rep]], rep[~reach[rep]]; iin, iall = id_(INS, IND)[reach[id_(INS, IND)]], id_(INS, IND); ein = er[reach[er]]; hx, hs = np.flatnonzero(hipx), np.flatnonzero((cls == HE) & slf); ou, he = id_(OUT), id_(HE); zi = iall[ox[iall]]
         A, Kb = c["Ke"] // 3, c["Ke"] - c["Ke"] // 3; kf, kh, kc = Kb // 3 if s.on & {"r0", "r1", "r2"} else Kb // 10, max(1, round(len(he) * c["hipin"] / len(rep))), max(1, Kb // 20); Kn = Kb - kf - kh - kc; ki, Kp = c["Ki"], c["Kp"]; ih = lambda q_: any_of(id_(q_))
         # 束：名前・受け手・送り手の引き方・1体の本数・口・規則・組（0 下から・1 それ以外）・近くの束か
