@@ -92,7 +92,7 @@ class Net:
         # ---- 入口：平面の四角へ 並びを保って差す（どの感覚も同じ形：名前・数・四角の中の場所 u,v）----
         if entrances is None:                                                 # 耳：左の端・音の高さの順（低・高の鏡写し 2枚）／ 目：右の側・見える所の並び
             b = (np.arange(c["ears"]) * 40 // c["ears"] + .5) / 40; m2 = np.arange(c["ears"]) % 2; m = c["eyes"]
-            entrances = [dict(name="耳", u=g.random(c["ears"]), v=np.where(m2 == 0, .5 * (1 - b), .5 * (1 + b)), rect=(0, .1, .05, .95)), dict(name="目", u=g.random(m), v=g.random(m), rect=(.65, 1, 0, 1))]
+            entrances = [dict(name="耳", u=g.random(c["ears"]), v=np.where(m2 == 0, .5 * (1 - b), .5 * (1 + b)), rect=(0, .1, .05, .95)), dict(name="目", u=g.random(m), v=g.random(m), rect=c.get("eyeRect", (.65, 1, 0, 1)))]
         s.ent = entrances; ex, ey, s.ents = [], [], {}; a = n; reach = np.zeros(ns, bool); depth = np.full(ns, 1e9)
         for e in entrances:
             x0, x1, y0, y1 = e["rect"]; ex.append((x0 + (x1 - x0) * e["u"]) * (W - 1)); ey.append((y0 + (y1 - y0) * e["v"]) * (H - 1)); s.ents[e["name"]] = (a, a + len(e["u"])); a += len(e["u"])
