@@ -10,7 +10,7 @@ FL = "target clip etaW etaP etaI smax prune pprune near S1x pos".split()
 
 
 class Par(C.Structure):
-    _fields_ = [(k, C.c_int64) for k in ("n", "N", "nx", "E", "lag_", "late", "round_", "va", "vb", "pa", "pb", "fp", "fi", "fn")] + [("learn", C.c_int)] + [(k, C.c_void_p) for k in PTR] + [(k, C.c_float) for k in FL]
+    _fields_ = [(k, C.c_int64) for k in ("n", "N", "nx", "E", "lag_", "late", "round_", "va", "vb", "pa", "pb", "fp", "fi", "fn", "ti")] + [("learn", C.c_int)] + [(k, C.c_void_p) for k in PTR] + [(k, C.c_float) for k in FL]
 
 
 def lib():
@@ -40,7 +40,7 @@ class Fast(G.Net):
         snd = np.repeat(np.arange(s.N), s.deg.numpy()).astype(np.int32); o = dict(W1=f(W1), B1=f(B1), W2=f(d["W2"]), B2=f(d["B2"]), snd=snd, typ=s.typ.astype(np.int32), cur=el.cur, trk=el.trk, dq=el.dq, dth=el.dth, d0=el.d0, offset=el.offset, I=torch.zeros(s.n * 4)); p = s.p = Par(); s.o = o; s.p_snd = snd
         for k in PTR:
             v = o.get(k, None); v = getattr(s, k) if v is None else v; v = v.numpy() if torch.is_tensor(v) else v; assert v.flags["C_CONTIGUOUS"], k; s.keep[k] = v; setattr(p, k, v.ctypes.data)
-        p.n, p.N, p.nx, p.E, p.lag_, p.late, p.round_ = s.n, s.N, s.nx, s.E, s.LAG, s.LATE, s.ROUND; p.va, p.vb = s.outs["声"] if cfg.get("outS", 1) == 2 else (0, 0); p.pa, p.pb = s.outs["声"] if cfg.get("outPos") else (0, 0); p.fp, p.fi, p.fn = int(cfg.get("nearP", 0)), int(cfg.get("inhB", 0)), int(cfg.get("nearF", 0))
+        p.n, p.N, p.nx, p.E, p.lag_, p.late, p.round_ = s.n, s.N, s.nx, s.E, s.LAG, s.LATE, s.ROUND; p.va, p.vb = s.outs["声"] if cfg.get("outS", 1) == 2 else (0, 0); p.pa, p.pb = s.outs["声"] if cfg.get("outPos") else (0, 0); p.fp, p.fi, p.fn = int(cfg.get("nearP", 0)), int(cfg.get("inhB", 0)), int(cfg.get("nearF", 0)); p.ti = int(cfg.get("toI", 0))
         for k in FL: setattr(p, k, cfg["near"] if k == "near" else 1. if k == "S1x" else float(cfg.get("emPos", 0)) if k == "pos" else getattr(s, k))
         m = (s.E + s.ROUND - 1) // s.ROUND; s.t1, s.t2, s.t3 = np.zeros(m, np.float32), np.zeros(m, np.int32), np.zeros(m, np.uint8); s.q = lambda a: a.ctypes.data_as(C.c_void_p)
 

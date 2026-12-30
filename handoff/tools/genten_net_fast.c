@@ -6,7 +6,7 @@
 #include <immintrin.h>
 typedef int64_t L;
 typedef struct {
-  L n, N, nx, E, lag_, late, round_, va, vb, pa, pb, fp, fi, fn; int learn;
+  L n, N, nx, E, lag_, late, round_, va, vb, pa, pb, fp, fi, fn, ti; int learn;
   const L *start, *degp; int32_t *recv; const uint8_t *bun; const int32_t *snd;
   float *w, *tag, *I, *cur, *trk, *rate, *yf, *amean, *mark, *spk, *pre50, *srate, *pre_g; uint8_t *ring, *fired, *own;
   const float *W1, *B1, *W2, *B2, *dq, *dth, *d0, *offset, *tg; const uint8_t *is_err, *is_out, *exc, *quiet; const int32_t *typ;
@@ -15,13 +15,14 @@ typedef struct {
 } P;
 void cycle(P *p, L t, float S2, const float *u, const float *ux, const float *pin) {
   const double DT = 1.067; const float D10 = exp(-DT / 10), D5 = exp(-DT / 5), D2 = exp(-DT / 2), DR = exp(-DT / 2000), D30 = exp(-DT / 30), D50 = exp(-DT / 50), k1 = 1000 / DT;
+  const float tis = p->ti == 2 ? -1.f : 0.f;   /* toI：抑えの体へ入る線（isp 8）の印に掛ける */
   _mm_setcsr(_mm_getcsr() | 0x8040);      /* とても小さい数を 0 に（遅くなるのを防ぐ） */
   L n = p->n, N = p->N; float *I = p->I; memset(I, 0, n * 4 * sizeof(float)); if (p->fp) memset(p->pv, 0, n * sizeof(float)); if (p->fp >= 2) memset(p->jf, 0, n * sizeof(float)); uint8_t *lag = p->ring + ((t - p->lag_) & 63) * N;
   for (int ph = 0; ph < 2; ph++) for (L s = 0; s < N; s++) {
     if (!(ph ? lag[s] : p->fired[s])) continue;
     L a = ph ? p->start[s] : p->start[s] + p->degp[s], b = ph ? p->start[s] + p->degp[s] : p->start[s + 1]; float g = p->pre_g[s];
     if (p->fp) for (L e = a; e < b; e++) {                       /* nearP：isp 1 ＝ 一枚からの見込みに数える束・2 ＝ その見込みとの差で学ぶ束 */
-      int32_t r = p->recv[e]; uint8_t q = p->isp[p->bun[e]]; I[r] += p->w[e]; if (q & 1) p->pv[r >> 2] += p->w[e]; if (q & 4) p->jf[r >> 2] += p->w[e]; if (p->learn) p->tag[e] += g * (q & 2 ? p->mkp[r >> 2] : p->mark[r]);
+      int32_t r = p->recv[e]; uint8_t q = p->isp[p->bun[e]]; I[r] += p->w[e]; if (q & 1) p->pv[r >> 2] += p->w[e]; if (q & 4) p->jf[r >> 2] += p->w[e]; if (p->learn) p->tag[e] += g * (q & 2 ? p->mkp[r >> 2] : q & 8 ? p->mark[r] * tis : p->mark[r]);
     } else
     for (L e = a; e < b; e++) { int32_t r = p->recv[e]; I[r] += p->w[e]; if (p->learn) p->tag[e] += g * p->mark[r]; }
   }
