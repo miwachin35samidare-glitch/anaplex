@@ -154,6 +154,17 @@ class Net:
                     s.splitLeft = getattr(s, "splitLeft", 0) + len(q); return o
                 return h
             below, above, farf = split(below), split(above), split(farf)
+        if "eq" in s.on:                                                      # 中と奥が「下から」「遠く」で受ける線の本数を、耳の側と目の側で半々にする（奥どうしの本数は そのまま）
+            def half(f):
+                def h(r):
+                    o = f(r); q = np.flatnonzero((depth[r] > 6) & (depth[o] <= 11.5)); w_ = g.integers(2, size=len(q))
+                    for t in range(400):
+                        k = (side[o[q]] != w_) | (depth[o[q]] > 11.5); q, w_ = q[k], w_[k]
+                        if not len(q): break
+                        o[q] = f(r[q])
+                    s.halfLeft = getattr(s, "halfLeft", 0) + len(q); return o
+                return h
+            below, farf = half(below), half(farf)
         rin, rout = rep[reach[rep]], rep[~reach[rep]]; iin, iall = id_(INS, IND)[reach[id_(INS, IND)]], id_(INS, IND); ein = er[reach[er]]; hx, hs = np.flatnonzero(hipx), np.flatnonzero((cls == HE) & slf); ou, he = id_(OUT), id_(HE); zi = iall[ox[iall]]
         A, Kb = c["Ke"] // 3, c["Ke"] - c["Ke"] // 3; kf, kh, kc = Kb // 3 if s.on & {"r0", "r1", "r2"} else Kb // 10, max(1, round(len(he) * c["hipin"] / len(rep))), max(1, Kb // 20); Kn = Kb - kf - kh - kc; ki, Kp = c["Ki"], c["Kp"]; ih = lambda q_: any_of(id_(q_))
         # 束：名前・受け手・送り手の引き方・1体の本数・口・規則・組（0 下から・1 それ以外）・近くの束か

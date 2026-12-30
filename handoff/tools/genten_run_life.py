@@ -1,9 +1,9 @@
 """genten_run_life — 目と耳を一緒に使う暮らしを 長く回す（みわ 12-30 21:10「間の調整は一枚が掘れたらいけるかな？」）。写しだけ・CPU だけ
-  網：耳と目を どちらも左に差し、手前だけを 感覚ごとに分け、奥を広くした形（FORM r0,tg,lf,s1。環境変数 SPLIT=s1,sp なら 中も分ける形 sp と両方。DUTY=0.8 で コアの使用率の上限を変える）・案8（NEARP=3 TOI=1）
+  網：耳と目を どちらも左に差し、手前だけを 感覚ごとに分け、奥を広くした形（FORM r0,tg,lf,s1。環境変数 SPLIT=s1,sp なら 中も分ける形 sp と両方。eq ＝ 手前だけ分けて 線の本数を半々。DUTY=0.8 で コアの使用率の上限を変える）・案8（NEARP=3 TOI=1）
   使い方：python3 genten_run_life.py [分 120] [同時に何本 6] [乱数 0,1,2,3,4,5]。書き先 ~/genten_out/life_s1_○min/結果.txt。Ctrl+C で全部止まる・終わった乱数は 回し直さない
 """
 import os, re, sys, time, subprocess
-H = os.path.dirname(os.path.abspath(__file__)); A = sys.argv[1:] + [None] * 3; MIN = float(A[0] or 120); NP = int(A[1] or 6); SPS = os.environ.get("SPLIT", "s1").split(","); DU = float(os.environ.get("DUTY", "0.9")); NAME = dict(s1="手前だけ分ける", sp="手前と中を分ける"); SD = [int(x) for x in (A[2] or "0,1,2,3,4,5").split(",")]
+H = os.path.dirname(os.path.abspath(__file__)); A = sys.argv[1:] + [None] * 3; MIN = float(A[0] or 120); NP = int(A[1] or 6); SPS = os.environ.get("SPLIT", "s1").split(","); DU = float(os.environ.get("DUTY", "0.9")); NAME = dict(eq="手前だけ分ける＋中と奥の線の本数を 耳と目で半々", s1="手前だけ分ける", sp="手前と中を分ける"); SD = [int(x) for x in (A[2] or "0,1,2,3,4,5").split(",")]
 O = {k: os.path.join(os.path.expanduser("~"), "genten_out", f"life_{k}_{MIN:g}min") for k in SPS}; [os.makedirs(o, exist_ok=True) for o in O.values()]; JOB = [(k, s) for k in SPS for s in SD]; TS = [t for t in (600, 1800) if t < MIN * 60] + [int(MIN * 60)]; F = lambda j: f"{O[j[0]]}/{j[1]}"; Z = ["耳", "下", "中", "上", "目側の中", "目側の下", "目"]
 ENV = dict(os.environ, ENTI="0", NOGPU="1", NEARP="3", TOI="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1"); [ENV.pop(k, None) for k in ("EYER", "LFY", "KH", "TH", "SAVE")]
 fin = lambda s: os.path.exists(F(s) + ".txt") and "秒で計算" in open(F(s) + ".txt").read()
@@ -20,7 +20,7 @@ def run():
     try:
         while q or live:
             while q and len(live) < NP:
-                s = q.pop(0); f = open(F(s) + ".txt", "w"); live[s] = subprocess.Popen(["nice", "-n", "15", sys.executable, "genten_net_try_life.py", "pair", str(s[1]), ",".join(map(str, TS))], env=dict(ENV, FORM="r0,tg,lf," + s[0], PROG=F(s) + "_prog"), stdout=f, stderr=f, cwd=H)
+                s = q.pop(0); f = open(F(s) + ".txt", "w"); live[s] = subprocess.Popen(["nice", "-n", "15", sys.executable, "genten_net_try_life.py", "pair", str(s[1]), ",".join(map(str, TS))], env=dict(ENV, FORM="r0,tg,lf," + dict(eq="s1,eq").get(s[0], s[0]), PROG=F(s) + "_prog"), stdout=f, stderr=f, cwd=H)
             time.sleep(5)
             for s in [s for s, p in live.items() if p.poll() is not None]:
                 live.pop(s)

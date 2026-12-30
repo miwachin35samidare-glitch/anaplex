@@ -22,6 +22,7 @@
 | genten_net_try_swap.py | 2つの網で 線の束を1組ずつ入れ替えて測る |
 | genten_net_try_plug.py | 学びの式の行き先を 回す前に差して測る |
 | genten_run_rule.py | **arkhe 用**。式を並べて回し、2分・10分・終わりを測る |
+| genten_net_try_share.py | 中と奥へ入る線の太さのうち 耳の側が何割かを数え、揃えた時の当てを測る |
 | genten_run_life.py | **arkhe 用**。目と耳を一緒に使う暮らしを 長く回す（左に耳と目・手前だけ分ける・奥を広く。既定 2時間・乱数6つ） |
 | genten_run_swap.py | **arkhe 用**。束の入れ替えを まとめて回す |
 | genten_net_drift.py | 前の網と後の網で 線の太さの付き方が どうずれたかを出す（読むだけ） |
