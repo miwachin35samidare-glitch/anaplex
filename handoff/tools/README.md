@@ -23,6 +23,7 @@
 | genten_net_try_plug.py | 学びの式の行き先を 回す前に差して測る |
 | genten_run_rule.py | **arkhe 用**。式を並べて回し、2分・10分・終わりを測る |
 | genten_run_swap.py | **arkhe 用**。束の入れ替えを まとめて回す |
+| genten_net_drift.py | 前の網と後の網で 線の太さの付き方が どうずれたかを出す（読むだけ） |
 | genten_duty.py | コアの使用率を 90% までに抑える（自動で動く） |
 
 ## 声の試し（12-29 で止めた。組み表_泣き笑い §21〜29）

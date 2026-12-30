@@ -66,7 +66,7 @@ def show():
         if not ss: continue
         P(f"■ {a}（乱数 {len(ss)}つ）")
         for t in TS:
-            R = np.stack([meas(SM(a, s, t)) for s in ss]); m = R.mean(0); f = lambda c, n=2: " ".join(f"{x:.{n}f}" for x in m[:, c]); P(f"  {t:>4}秒 似かた {f(0)}｜当て {f(1)}｜初めて {f(2)}｜見込み来た {f(3)}｜ばら {f(4, 1)}｜撃ち {f(5, 1)}｜中・上の似かた 乱数ごと", " ".join(f"{x[2, 0]:+.2f}/{x[3, 0]:+.2f}" for x in R))
+            R = np.stack([meas(SM(a, s, t)) for s in ss]); m = R.mean(0); f = lambda c, n=2: " ".join(f"{x:.{n}f}" for x in m[:, c]); P(f"  {t:>4}秒 似かた {f(0)}｜当て {f(1)}｜初めて {f(2)}｜見込み来た {f(3)}｜ばら {f(4, 1)}｜撃ち {f(5, 1)}｜中・上の似かた 乱数ごと", " ".join(f"{x[2, 0]:+.2f}/{x[3, 0]:+.2f}" for x in R)); g_ = lambda c, q: " ".join(f"{x[2:, c].mean():.{q}f}" for x in R); P(f"       乱数ごと（中・上の平均）当 {g_(1, 2)}｜ばら {g_(4, 1)}")
         I = np.array([inside(f"{F(a, s)}_s{END}.pt") for s in ss]); P("  終わりの網：行き帰りの線の割合", " ".join(f"{x:.2f}" for x in I[:, 0]), "｜黙る体", " ".join(f"{x:.2f}" for x in I[:, 1]), "｜総量 近く %.0f 遠く %.0f 抑え %.0f" % tuple(I[:, 2:].mean(0)))
         V = []
         for s in ss: z = np.load(F(a, s) + ".npz"); L = z["L"]; q = z["said"]; h = len(L) // 2; k = L[h:, 11].astype(int); V.append(((q[:, 0] >= h).sum() / (MIN / 2), len(set(q[q[:, 0] >= h, 3])), 100 * np.isin(k, (1, 2, 3)).mean(), np.convolve(L[:, 12], np.ones(94) / 94, "valid").max(), L[h:, 12].mean()))
