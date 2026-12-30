@@ -8,7 +8,7 @@ NP = sys.argv[1] if len(sys.argv) > 1 else "6"; SD = [int(q) for q in (sys.argv[
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import genten_run_rule as R
 H0 = os.path.join(os.path.expanduser("~"), "genten_out"); O = os.path.join(H0, "swap"); os.makedirs(O, exist_ok=True); R.O = O; T1, T2 = 120, R.END; R.ENV["SNAP"] = f"{T1},{T2}"
 GR = [("入れ替えない", "none"), ("近く", "2"), ("遠く", "3"), ("近く＋遠く", "2,3"), ("縦（入口・下から）", "0,1"), ("→ 抑え", "6,7"), ("抑え →", "12,13"), ("→抑え・抑え→ 両方", "6,7,12,13"), ("誤差へ", "8,9,10,11"), ("海馬・写し →", "4,5")]
-if os.environ.get("GROUPS"): GR = [g for g in GR if g[1] in os.environ["GROUPS"].split("/")]
+if os.environ.get("SWGR"): GR = [g for g in GR if g[1] in os.environ["SWGR"].split("/")]
 F = lambda a, s: f"{O}/{R.KEY[a]}_{s}"; R.F = F; OLD = lambda s: f"{H0}/rule_120min/{R.KEY['案7']}_{s}_s7199.pt"
 
 
