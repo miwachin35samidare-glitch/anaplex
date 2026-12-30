@@ -9,8 +9,13 @@ ENV = dict(os.environ, ENTI="0", NOGPU="1", NEARP="3", TOI="1", FORM="r0,tg,lf,"
 fin = lambda s: os.path.exists(F(s) + ".txt") and "秒で計算" in open(F(s) + ".txt").read()
 
 
+def cpu(p):
+    try: a = open(f"/proc/{p.pid}/stat").read().rsplit(")", 1)[1].split(); return (int(a[11]) + int(a[12])) / os.sysconf("SC_CLK_TCK")
+    except OSError: return None
+
+
 def run():
-    sys.path.insert(0, H); import genten_net_fast as Q; Q.lib(); q = [s for s in SD if not fin(s)]; live, bad, t0 = {}, [], time.time()
+    sys.path.insert(0, H); import genten_net_fast as Q; Q.lib(); q = [s for s in SD if not fin(s)]; live, bad, t0 = {}, [], time.time(); old = {}
     duty = subprocess.Popen([sys.executable, os.path.join(H, "genten_duty.py"), os.environ.get("DUTY", "0.9"), "-q"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)      # コア1つごとの使用率を 90% までに（【み】12-29 00:42）
     try:
         while q or live:
@@ -20,7 +25,8 @@ def run():
             for s in [s for s, p in live.items() if p.poll() is not None]:
                 live.pop(s)
                 if not fin(s): bad.append(s); print(f"\n乱数{s} が止まった：", open(F(s) + ".txt").read()[-600:])
-            g = lambda s: open(F(s) + "_prog").read() if os.path.exists(F(s) + "_prog") else "-"; print(f"\r経過 {(time.time() - t0) / 60:.1f}分・待ち {len(q)}本・いま {len(live)}本・網の中の時間（{MIN:g}分まで）：" + " ".join(map(g, live)) + "      ", end="", flush=True)
+            now = {s: (time.time(), cpu(p)) for s, p in live.items()}; u = [(now[s][1] - old[s][1]) / (now[s][0] - old[s][0]) for s in now if s in old and None not in (now[s][1], old[s][1])]; old = now
+            g = lambda s: open(F(s) + "_prog").read() if os.path.exists(F(s) + "_prog") else "-"; print(f"\r経過 {(time.time() - t0) / 60:.1f}分・待ち {len(q)}本・いま {len(live)}本・コアの使用率 {max(u) * 100 if u else 0:.0f}%・網の中の時間（{MIN:g}分まで）：" + " ".join(map(g, live)) + "      ", end="", flush=True)
     except KeyboardInterrupt: [p.terminate() for p in live.values()]; print("\n止めました"); sys.exit(1)
     print(f"\n計算 {(time.time() - t0) / 60:.1f}分・止まった {len(bad)}本")
 

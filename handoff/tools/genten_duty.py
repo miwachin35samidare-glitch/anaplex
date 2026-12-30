@@ -1,4 +1,4 @@
-"""genten_duty — 回っている 小さい網の計算（genten_net_try_wheel.py）の コア1つごとの使用率を抑える。計算は止めず、0.2秒ごとに ほんの少しだけ休ませる（答えは変わらない）
+"""genten_duty — 回っている 小さい網の計算（genten_net_try_○.py ならどれでも。12-30 まで名前の一覧で探していて、一覧に無い life に効いていなかった）の コア1つごとの使用率を抑える。計算は止めず、0.2秒ごとに ほんの少しだけ休ませる（答えは変わらない）
   使い方：python3 genten_duty.py [使用率 0.9]。別の窓で動かしておく。計算が全部終わると 自分で終わる。Ctrl+C で外すと 元の使用率に戻る
 """
 import os, sys, time, signal, glob, fcntl
@@ -9,7 +9,7 @@ def find(key):
     r = []
     for d in glob.glob("/proc/[0-9]*"):
         try:
-            if os.stat(d).st_uid == me and any(os.path.basename(a) in key for a in open(d + "/cmdline", "rb").read().decode(errors="ignore").split("\0")[:6]) and int(d[6:]) != os.getpid(): r.append(int(d[6:]))
+            if os.stat(d).st_uid == me and any(os.path.basename(a).startswith(key) and a.endswith(".py") for a in open(d + "/cmdline", "rb").read().decode(errors="ignore").split("\0")[:6]) and int(d[6:]) != os.getpid(): r.append(int(d[6:]))
         except (OSError, ValueError): pass
     return r
 
@@ -24,7 +24,7 @@ def main():
     try: fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError: print("もう動いています"); return
     for s in (signal.SIGTERM, signal.SIGHUP): signal.signal(s, lambda *_: sys.exit(0))
-    W, R = ("genten_net_try_wheel.py", "genten_net_try_same.py"), ("genten_run_s1med.py", "genten_run_outeta.py", "genten_run_rule.py", "genten_run_swap.py"); ps = []; t1 = 0; none = 0
+    W, R = "genten_net_try_", "genten_run_"; ps = []; t1 = 0; none = 0
     try:
         while True:
             if time.time() > t1:                                                    # 2秒ごとに 計算を探し直す（次の本が始まっても効く）
