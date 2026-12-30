@@ -1,0 +1,38 @@
+# 道具 — 枝 claude/genten で使っている物（12-30）
+
+ほかの apply_・check_・measure_・bench_・probe_ などは 前の網（版118f4 まで）の道具で、この枝では使わない（measure_genten_step.py と check_genten_elem.py だけ この枝の物）。くわしい使い方は 各ファイルの頭。
+
+## 網
+
+| 道具 | 何か |
+|---|---|
+| genten_net.py | **本体**。みわに見せるまで変えない |
+| genten_net_check.py | 本体が 式どおりに動くか |
+| genten_net_jump.py・genten_awake.py | 跳ねるか・起きている動きか |
+| genten_net_try.py | **写し**。項目を入れ切りして試す |
+| genten_net_fast.py・.c | 写しの速い版（同じ答え。CPU） |
+| genten_elem.py・../data/genten_elem_v11.npz | 焼いた素子 |
+
+## いまの試し（一枚が中身を保つか。資料 38 の A）
+
+| 道具 | 何か |
+|---|---|
+| genten_net_try_wheel.py | 暮らし（聞く・声・返事・泣き笑い）を回す。形は環境変数で選ぶ |
+| genten_net_try_same.py | 残した網の 似かた・当て・見込みを測る |
+| genten_net_try_swap.py | 2つの網で 線の束を1組ずつ入れ替えて測る |
+| genten_net_try_plug.py | 学びの式の行き先を 回す前に差して測る |
+| genten_run_rule.py | **arkhe 用**。式を並べて回し、2分・10分・終わりを測る |
+| genten_run_swap.py | **arkhe 用**。束の入れ替えを まとめて回す |
+| genten_duty.py | コアの使用率を 90% までに抑える（自動で動く） |
+
+## 声の試し（12-29 で止めた。組み表_泣き笑い §21〜29）
+
+genten_run_s1med.py・genten_run_outeta.py（arkhe 用）・genten_net_try_heard.py（返事がどこで消えるか）
+
+## 役を終えた試し
+
+genten_net_try_（carve・dig・life・feel・cry・cry3・cry_why・reply・run・a1・keep・rules）・genten_carve_・genten_hip_・genten_slp・genten_cry_alone・genten_learn_small・genten_pred_replay・genten_bake_。記録を読み直す時だけ使う。
+
+## data/ の名前
+
+arkhe_○_月日.txt ＝ arkhe の出力、container_○_月日.txt ＝ 容器の出力。genten の付く物が この枝。
