@@ -12,7 +12,7 @@ live, bad, stop, lock = {}, [], threading.Event(), threading.Lock()
 
 
 def sh(j, args, env):
-    lg = open(f"{F(*j)}_log.txt", "a"); p = subprocess.Popen(["nice", "-n", "15", sys.executable, *args], env=env, stdout=lg, stderr=lg, cwd=H)
+    lg = open(f"{F(*j[:2])}_log.txt", "a"); p = subprocess.Popen(["nice", "-n", "15", sys.executable, *args], env=env, stdout=lg, stderr=lg, cwd=H)
     with lock: live[j] = p
     r = p.wait(); live.pop(j, None); return r == 0
 
@@ -29,7 +29,7 @@ def job(j):
 
 
 def run():
-    sys.path.insert(0, H); import genten_net_fast as Q; Q.lib(); q = list(JOB); t0 = time.time(); [os.remove(f"{F(*j)}_prog") for j in JOB if os.path.exists(f"{F(*j)}_prog")]
+    sys.path.insert(0, H); import genten_net_fast as Q; Q.lib(); q = list(JOB); t0 = time.time(); [os.remove(f"{F(*j[:2])}_prog") for j in JOB if os.path.exists(f"{F(*j[:2])}_prog")]
     subprocess.Popen([sys.executable, os.path.join(H, "genten_duty.py"), os.environ.get("DUTY", "0.9"), "-q"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)      # コア1つごとの使用率を 90% までに（【み】12-29 00:42）
     def loop():
         while not stop.is_set() and len(bad) < 3:
@@ -39,7 +39,7 @@ def run():
     T = [threading.Thread(target=loop, daemon=True) for _ in range(NP)]; [t.start() for t in T]
     try:
         while any(t.is_alive() for t in T):
-            time.sleep(5); g = lambda j: open(f"{F(*j)}_prog").read() if os.path.exists(f"{F(*j)}_prog") else "0"; l = list(live)
+            time.sleep(5); g = lambda j: open(f"{F(*j[:2])}_prog").read() if os.path.exists(f"{F(*j[:2])}_prog") else "-"; l = list(live)
             print(f"\r経過 {(time.time() - t0) / 60:.1f}分・待ち {len(q)}本・いま {len(l)}本・網の中の時間（{MIN:g}分まで）：" + " ".join(g(j) for j in l) + "      ", end="", flush=True)
     except KeyboardInterrupt:
         stop.set(); [p.terminate() for p in list(live.values())]; print("\n止めました"); sys.exit(1)
