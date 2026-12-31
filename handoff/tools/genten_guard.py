@@ -1,5 +1,5 @@
 """genten_guard — GPU を使う道具の守り（画面を止めない）。12-31 22:37 に画面が落ちたあとに作った
-  g = Guard()：別のプロセスの見張りを立てる。g.sync()：GPU の終わりを待つ。待ちが LIMIT 秒（既定 1）を越えたら 見張りが この道具を落とす。arkhe は 画面の仕事が 3秒ほど待たされると GPU をリセットする（12-31 22:35 の記録で 3〜4秒おき）
+  g = Guard()：別のプロセスの見張りを立てる。g.sync()：GPU の終わりを待つ。待ちが LIMIT 秒（既定 0.5）を越えたら 見張りが この道具を落とす。arkhe は 画面の仕事が 2秒待たされると GPU をリセットし、画面が戻らないことがある（12-31 22:35）。待ち時間は のばさない【み】12-31 23:15 ⇒ 2秒より ずっと前に止める
   立てると、GPU の値を読む所（.cpu・.item・.tolist・int()・float()・bool()）の待ちも 見張りに入る。genten_net_gpu.Big は GPU なら 自分で立て、1歩ごとに 待って休む ⇒ 道具の側で入れ忘れても効く
   g.do(f, duty)：f を GPU へ投げ、終わりを待ち、掛かった時間に合わせて休む（グラフに撮る時・測る時・まとめて写す時も これを通す。休みなしで続けて投げない）
 """
@@ -9,7 +9,7 @@ WATCH = """
 import mmap, os, signal, struct, sys, time
 f = open(sys.argv[1], 'r+b'); m = mmap.mmap(f.fileno(), 8); pid = int(sys.argv[2]); lim = float(sys.argv[3])
 while True:
-    time.sleep(.1)
+    time.sleep(.05)
     try: os.kill(pid, 0)
     except OSError: break
     if os.getppid() != pid: break
@@ -33,7 +33,7 @@ p.kill()
 
 
 class Guard:
-    def __init__(s, on=True, limit=float(os.environ.get("GPU_LIMIT", 1)), sync=None):
+    def __init__(s, on=True, limit=float(os.environ.get("GPU_LIMIT", .5)), sync=None):
         import struct; s.on, s.st, s.busy = on, struct, False; s.f = tempfile.NamedTemporaryFile(prefix="genten_guard_"); s.f.write(b"\0" * 8); s.f.flush(); s.m = mmap.mmap(s.f.fileno(), 8); s._sync = sync
         if on and sync is None: import torch; s._sync = torch.cuda.synchronize
         if on and sync is None: s.patch()
@@ -45,7 +45,9 @@ class Guard:
         import torch; T = torch.Tensor
         for k in ("cpu", "item", "tolist", "__int__", "__float__", "__bool__"):
             f = getattr(T, k)
-            def g(x, *a, f=f, **kw): return s.wait(lambda: f(x, *a, **kw)) if x.is_cuda and not s.busy else f(x, *a, **kw)
+            def g(x, *a, f=f, **kw): 
+                if x.is_cuda and not s.busy: s.sync()      # 計算の終わりだけを見張る（大きな写しに掛かる時間は 数えない）
+                return f(x, *a, **kw)
             setattr(T, k, g)
 
     def wait(s, f):
