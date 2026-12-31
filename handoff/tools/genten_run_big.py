@@ -2,10 +2,10 @@
   順：① 小さい網で GPU の答えが CPU の写しと合うかを照らす（合わなければ止まる）② 本番の大きさを組んで 1歩の時間と VRAM ③ 目と耳を一緒に使う暮らし（絵と名前）で 0・2・10分の姿
   使い方：python3 genten_run_big.py [分 10] [乱数 0]   GPU は 1歩ごとに終わりを待って休む（ANAPLEX_DUTY 既定 .9）・遅くなったら／撃ちが跳ねたら 自分で止まる
     HIPK：海馬 → 表現 の1本の強さを 本数で割る基準（既定 20 ＝ 小さい網の本数。0 ＝ 12-31 16時の 崩れた形）
-    TOI=0 で 案7・ONLY=speed で ②まで ／ 終わりの姿は ~/genten_out/big_○_乱数/net.pt に残し、分を増やして もう一度回すと 続きから
+    TOI=0 で 案7・ONLY=speed で ②まで ／ 終わりの姿は ~/genten_out/big_○_乱数/net.pt に残し、分を増やして もう一度回すと 続きから（FRESH=1 なら 始めから）。2分の姿は net_2分.pt にも残す（genten_run_big_look の比べる相手）
     CPU で通しだけ見る：SMALL=1 python3 genten_run_big.py 0.2
 """
-import os, sys, time, json, resource
+import os, sys, time, json, resource, shutil
 for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k_] = "4"      # CPU は 4本まで（numpy の行列の掛け算も）
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
@@ -54,7 +54,7 @@ def main():
         if base[0] and len(H) % 20 == 0 and np.median(H[-9:]) > max(2.5 * base[0], 80): raise RuntimeError(f"1歩が はじめの 2.5倍より遅くなったので止めました（{np.median(H[-9:]):.1f}ms）")
         return y
     pt = f"{O}/net.pt"; done = 0.
-    if os.path.exists(pt): d = torch.load(pt, weights_only=True); s.restore(d["net"]); done = d["sec"]; P(f"前の続き（{done / 60:.0f}分まで育てた網）から")
+    if os.path.exists(pt) and "FRESH" not in os.environ: d = torch.load(pt, weights_only=True); s.restore(d["net"]); done = d["sec"]; P(f"前の続き（{done / 60:.0f}分まで育てた網）から")
     else:
         keep = s.state()
         k0 = {k: int(v) for k, v in s.cntr.items()}; n_ = 60 if SMALL else 300
@@ -92,9 +92,9 @@ def main():
                 if hot >= 5: raise RuntimeError(f"表現の体が 5秒より長く {hz:.0f}Hz を越えたので止めました")
                 print(f"\r  網の中 {(a + (i + 1) / st) / 60:.1f}分・いま {hz:.1f}Hz・1歩 {np.median(H[-100:]):.1f}ms・あと 約{(n - i) * (time.time() - t1) / (i + 1) / 60:.0f}分   ", end="", flush=True)
         c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; P(f"  {a / 60:g}〜{b / 60:g}分：1歩 平均 {np.mean(H[-n:]):.2f}ms・いちばん上がった1秒 {top:.1f}Hz・次の周へ回した送り手 {c['carry']:,}・海馬の取りこぼし {c['lost']:,}・付け替え {c['swap']:,}本"); P(f"  この間 {use(t1, c1)}")
-    g = np.random.default_rng([sd + 7, int(done)]); T = [x for x in (120., 600., 1800., 3600., 7200.) if x < MIN * 60] + [MIN * 60]; T = [x for x in T if x > done]
+    g = np.random.default_rng([sd + 7, int(done)]); T = [x for x in (120., 240., 360., 480., 600., 1800., 3600., 7200.) if x < MIN * 60] + [MIN * 60]; T = [x for x in T if x > done]
     if not done: test(0)
-    for x in T: live(done, x, g); done = x; test(x); torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt)
+    for x in T: live(done, x, g); done = x; test(x); torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt); (shutil.copyfile(pt, f"{O}/net_2分.pt") if x == min(120., MIN * 60) else None)
     P(f"おわり {time.strftime('%H:%M')}。書き先 {O}/結果.txt")
 
 
