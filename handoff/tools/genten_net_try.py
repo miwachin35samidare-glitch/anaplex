@@ -93,6 +93,7 @@ class Net:
         if entrances is None:                                                 # 耳：左の端・音の高さの順（低・高の鏡写し 2枚）／ 目：右の側・見える所の並び
             b = (np.arange(c["ears"]) * 40 // c["ears"] + .5) / 40; m2 = np.arange(c["ears"]) % 2; m = c["eyes"]
             entrances = [dict(name="耳", u=g.random(c["ears"]), v=np.where(m2 == 0, .5 * (1 - b), .5 * (1 + b)), rect=(0, .1, .05, .95)), dict(name="目", u=g.random(m), v=g.random(m), rect=c.get("eyeRect", (.65, 1, 0, 1)))]
+            if "eyeUV" in c: entrances[1].update(u=np.asarray(c["eyeUV"][0]), v=np.asarray(c["eyeUV"][1]))      # 目の点の並びを 動画の点の並びに合わせる
             if "lf" in s.on:                                                  # 耳と目を どちらも左に差す（みわ 12-30 21:10）。右へ 手前・中・奥。耳は 音の高さを横に並べる（縦が短いので）
                 ye = c.get("lfY", .22); e0 = entrances[0]; e0.update(v=(m2 + e0["u"]) / 2, u=b, rect=(0, .35, 0, ye)); entrances[1]["rect"] = (0, .35, ye + .06, 1)
         s.ent = entrances; ex, ey, s.ents = [], [], {}; a = n; reach = np.zeros(ns, bool); depth = np.full(ns, 1e9); side = np.zeros(ns, int)
