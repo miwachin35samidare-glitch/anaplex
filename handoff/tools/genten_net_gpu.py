@@ -56,8 +56,9 @@ class Big:
             """撃った送り手の線を 箱 jj に並べる ⇒ 線の番号（余りは E）・送り手・使っている席・入りきらなかった送り手・本数"""
             fit = cs <= jj.shape[0]; tot = torch.where(fit, cs, torch.zeros_like(cs)).max(); ok = jj < tot; q = torch.searchsorted(cs, jj, right=True).clamp(max=nb - 1); return st[q] + (jj - (cs[q] - lens[q])), q, ok, (lens > 0) & ~fit, tot
 
+        KD = 16      # 足し込みの下書きの枚数（前の網の版82・103c と同じ手。同じ所へ同時に足す渋滞を避ける）。torch は 線 ÷ 足す先 が 4以上の時だけ 自分で分けるので、小さい箱は渋滞したまま 1周 5.9ms かかった（12-31 19:29。12-23 の「小さい箱に分けると遅い」も同じ元とみられる）
         def deliver(lens, cs, st, jj, w, recv, tag, pre_g, M, learn: bool):
-            e, q, ok, cr, tot = walk(lens, cs, st, jj, 2 * NN); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long(); I = torch.zeros(n * 4, device=w.device).index_add(0, (r >> 3) * 4 + (r & 3), w[e] * ok)
+            e, q, ok, cr, tot = walk(lens, cs, st, jj, 2 * NN); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long(); I = torch.zeros(KD * n * 4, device=w.device).index_add(0, (jj & (KD - 1)) * (n * 4) + (r >> 3) * 4 + (r & 3), w[e] * ok).view(KD, n * 4).sum(0)
             return (I, e, cr, tot, tag[e] + pre_g[q % NN] * M[r] * ok) if learn else (I, e, cr, tot)
 
         def late(lens, cs, st, jj, recv, tag, d):
@@ -144,6 +145,16 @@ class Big:
         r, s.tm = s.tm, None; J = dict(pre="数える", fire="届ける＋体", late="もう一度訪ねる", post="信号", hipp="海馬", last="重さへ移す・付け替え"); Z_ = "小中大" if len(s.FR) == 3 else "小大"; o = {}
         for (nm, *a), (t, c) in r.items(): u = o.setdefault(nm, [0., []]); u[0] += t; u[1].append((f"{Z_[a[-1]]} " if nm in ("fire", "late", "hipp") else "総量の回 " if nm == "last" and a[0] else "") + f"{t / c * 1000:.2f}ms×{c / steps:.2g}回")
         return f"{sum(u[0] for u in o.values()) / steps * 1000:.1f}ms ＝ " + "・".join(f"{J[k]} {u[0] / steps * 1000:.1f}（{'、'.join(sorted(u[1]))}）" for k, u in o.items())
+
+    def parts(s, reps=30):
+        """核だけの時間（書き戻し・グラフなし）：届ける 小/中/大 ・ 体"""
+        sy = torch.cuda.synchronize if s.dev.type == "cuda" else (lambda: None); s.prep(True); el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); I = torch.zeros(s.n * 4, device=s.dev); R = []
+        def t(f):
+            f(); sy(); a = time.perf_counter()
+            for _ in range(reps): f()
+            sy(); return (time.perf_counter() - a) / reps * 1000
+        R = [t(lambda: s.k_del(s.l1, s.c1, s.st2, j, s.w, s.recv, s.tag, s.pre_g, s.M, True)) for j in s.sz[0]]
+        return "核だけ（1回）：届ける " + "/".join(f"{x:.2f}" for x in R) + f"ms・体 {t(lambda: s.k_body(I, s.U[0], s.UX[0], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, True)):.2f}ms"
 
     def fit(s, box, m):
         """m 本が入る いちばん小さい箱の番号（どれにも入らなければ 大。余りは次の周へ）"""
