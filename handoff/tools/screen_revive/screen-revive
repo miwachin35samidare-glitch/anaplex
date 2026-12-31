@@ -1,0 +1,49 @@
+#!/bin/bash
+# screen-revive — 画面が死んでいて GPU の計算が終わっていたら 画面を起こす（arkhe、Linux Mint / Cinnamon / lightdm / X11。みわの案 12-31 23:18）
+#   2分おきに systemd の timer が呼ぶ。ふだんは カーネルの記録に GPU の時間切れが無いのを見て すぐ終わる
+#   死んでいるとみる条件（全部）：直前10分に「ring gfx… timeout」がある ／ 画面の係 X か Cinnamon が 10秒待っても返事をしない（2回とも） ／ 文字の画面を開いていない
+#   起こす手は 開いている物が残るものだけ（みわ 12-31 23:20「開いているものが閉じるなら SUB で再起動するのと変わらない」）。lightdm の立て直しと再起動は しない
+#     X は返事をして Cinnamon だけ死んだ：1回目 Cinnamon に立て直しの合図（HUP）・2回目 落として立ち上げ直す ／ X が死んだ：画面の切り替えを 2回まで。だめなら 記録だけ残して やめる
+#   死んでいた時の X と Cinnamon の様子（何を待っていたか）も /var/log/screen-revive.log に残す。次に直す時の手がかり
+#   screen-revive --test：いまの見え方を出すだけ。何も変えない
+set -u
+S=${SR_STATE:-/run/screen-revive}; L=${SR_LOG:-/var/log/screen-revive.log}; KFD=${SR_KFD:-/sys/class/kfd/kfd/proc}; ACT=${SR_ACT:-/sys/class/tty/tty0/active}; T=${SR_WAIT:-10}
+export DISPLAY=:0 XAUTHORITY=${SR_XAUTH:-/var/run/lightdm/root/:0}
+mkdir -p "$S"
+say() { echo "$(date '+%m-%d %H:%M:%S') $*" | tee -a "$L"; }
+noreply() { timeout -k 2 "$T" "$@" >/dev/null 2>&1; local r=$?; [ $r = 124 ] || [ $r = 137 ]; }      # 返事が無い時だけ真。つながらない・道具が無い は「死んだ」に数えない
+answers() { timeout -k 2 "$T" "$@" >/dev/null 2>&1; }
+XP=$(pgrep -x -r R,S,D,T Xorg | head -1); XVT=$([ -n "$XP" ] && tr '\0' ' ' < "/proc/$XP/cmdline" | grep -oE 'vt[0-9]+' | tr -d vt); XVT=${XVT:-7}
+CP=$(pgrep -x -r R,S,D,T cinnamon | head -1); CU=$([ -n "$CP" ] && ps -o user= -p "$CP" | tr -d ' '); CE=(); [ -n "$CP" ] && readarray -d '' CE < "/proc/$CP/environ" 2>/dev/null
+cin() { [ -n "$CP" ] || return 1; "$1" runuser -u "$CU" -- env -i "${CE[@]}" gdbus call --session --timeout 60 --dest org.Cinnamon --object-path /org/Cinnamon --method org.freedesktop.DBus.Peer.Ping; }
+xdead() { noreply xset q || noreply xwd -root -silent -out /dev/null; }
+load() { ls "$KFD" 2>/dev/null | wc -l; }
+stamp() { journalctl -k -b 0 --since "-10min" -o cat --no-pager 2>/dev/null | grep -cE 'ring gfx[^ ]* timeout'; }
+
+if [ "${1:-}" = --test ]; then
+    ok=1; answers xset q && echo "X の返事：ある" || { echo "X の返事：確かめられない"; ok=0; }
+    answers xwd -root -silent -out /dev/null && echo "画面の読み取り：できる" || { echo "画面の読み取り：確かめられない"; ok=0; }
+    cin answers && echo "Cinnamon の返事：ある（$CU）" || { echo "Cinnamon の返事：確かめられない"; ok=0; }
+    echo "GPU で計算しているプロセス：$(load)"; echo "直前10分の 画面の時間切れ：$(stamp)"; echo "画面の番号：X は tty$XVT・いま開いているのは $(cat "$ACT")"
+    [ $ok = 1 ] && exit 0 || exit 1
+fi
+
+get() { cat "$S/$1" 2>/dev/null || echo 0; }
+how() { [ -n "$2" ] && say "  $1（$2）：$(grep -m1 State "/proc/$2/status" 2>/dev/null | cut -f2-)・待ち所 $(cat "/proc/$2/wchan" 2>/dev/null)・$(head -4 "/proc/$2/stack" 2>/dev/null | sed 's/.*] //' | tr '\n' ' ')"; }
+on=$(get on)                                                              # 1 ＝ 死んでいるのを見つけて 面倒を見ている途中
+[ "$on" = 1 ] || [ "$(stamp)" -gt 0 ] || exit 0
+[ "$(cat "$ACT")" = "tty$XVT" ] || { [ "$on" = 0 ] || say "文字の画面が開いているので 手を出さない"; exit 0; }
+look() { x=0; c=0; if xdead; then x=1; elif cin noreply; then c=1; fi; }
+look; [ $((x + c)) = 0 ] || { sleep "$T"; look; }
+if [ $((x + c)) = 0 ]; then [ "$on" = 0 ] || say "画面は 返事をしている。おわり"; rm -f "$S"/*; exit 0; fi
+w=$([ $x = 1 ] && echo X || echo Cinnamon)
+if [ "$on" = 0 ]; then echo 1 > "$S/on"; say "画面が死んでいる（$w が返事をしない）"; how X "$XP"; how Cinnamon "$CP"; fi
+k=$(load); if [ "$k" -gt 0 ]; then say "GPU の計算が ${k}つ 残っているので 終わるのを待つ（$(for q in $(ls "$KFD"); do echo -n "$q:$(cat /proc/$q/comm 2>/dev/null) "; done)）"; exit 0; fi
+i=$(( $(get $w) + 1 )); echo $i > "$S/$w"
+case $w$i in
+Cinnamon1) say "計算は終わっている ⇒ Cinnamon に立て直しの合図（開いている物は残る）"; kill -HUP "$CP" ;;
+Cinnamon2) say "まだ ⇒ Cinnamon を落として立ち上げ直す（開いている物は残る）"; kill -KILL "$CP"; sleep 1; pgrep -x -r R,S,D,T cinnamon >/dev/null || setsid runuser -u "$CU" -- env -i "${CE[@]}" cinnamon --replace >/dev/null 2>&1 & ;;
+X1|X2) say "計算は終わっている ⇒ 画面を切り替えて戻す $i回目（開いている物は残る）"; timeout -k 2 "$T" chvt 3; sleep 2; timeout -k 2 "$T" chvt "$XVT" ;;
+X3|Cinnamon3) say "開いている物を残す手では 戻らなかった（$w）。これ以上は しない ⇒ Alt＋PrintScreen を押したまま S → U → B" ;;
+esac
+exit 0

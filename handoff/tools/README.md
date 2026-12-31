@@ -27,6 +27,7 @@
 | genten_net_try_share.py | 中と奥へ入る線の太さのうち 耳の側が何割かを数え、揃えた時の当てを測る |
 | genten_run_life.py | **arkhe 用**。目と耳を一緒に使う暮らしを 長く回す（左に耳と目・手前だけ分ける・奥を広く。既定 2時間・乱数6つ） |
 | genten_guard.py | GPU の守り。0.5秒返らなければ 別のプロセスの見張りが道具を落とす・1歩ごとに待って休む。genten_net_gpu.Big は 自分で立てる。Big を使わない GPU の道具は 自分で Guard() を立てる |
+| screen_revive/ | **arkhe 用**。2分おきに、画面が死んでいて GPU の計算が終わっていたら 画面を起こす（開いている物が残る手だけ。`sudo bash install.sh`、外すのは末尾に remove） |
 | genten_net_gpu.py | 写しを GPU で回す形（同じ答え。check で照らす） |
 | genten_run_big.py | **arkhe 用（GPU）**。本番の大きさで 答えを照らす → 1歩の時間と VRAM → 絵と名前の暮らし。続きから回せる |
 | genten_run_big_look.py | arkhe 用（GPU）。育てた本番の大きさの網を 学ばせずに見る：1歩の時間の内わけ・束ごとの重さ・撃ち方・束を始めに戻す |
