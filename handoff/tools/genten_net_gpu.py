@@ -28,7 +28,7 @@ class Big:
         # ---- 線（終わりの1本 E は 空き ＝ 箱の余りの行き先）----
         isp = N.isp.numpy(); pt = np.array([b[4] for b in N.BUNDLES]); s.code = torch.as_tensor(np.array([(3 if q & 2 else 7) if q & 1 else 4 if q & 8 else p for q, p in zip(isp, pt)], np.int32)); L1 = lambda t, dt: torch.cat([t.to(dt), torch.zeros(1, dtype=dt)]).to(dev)
         s.recv, s.w, s.tag, s.bun = L1(s.pack(N), torch.int32), L1(N.w, torch.float32), L1(N.tag, torch.float32), L1(N.bun, torch.uint8); s.start, s.deg, s.degp = d(N.start), d(N.deg), d(N.degp); s.st2 = torch.cat([s.start[:-1] + s.degp, s.start[:-1]])
-        s.br, s.bco, s.bnear = d(N.br), d(N.bco), d(N.bnear); s.S0, s.Sum, s.cnt, s.fac, s.acc = (f_(getattr(N, k)) for k in ("S0", "Sum", "cnt", "fac", "acc")); s.px, s.py = f_(N.px), f_(N.py)
+        s.br, s.bco, s.bnear = d(N.br).clone(), d(N.bco), d(N.bnear); s.bsw = torch.ones(len(N.BUNDLES), dtype=torch.bool, device=dev); s.S0, s.Sum, s.cnt, s.fac, s.acc = (f_(getattr(N, k)) for k in ("S0", "Sum", "cnt", "fac", "acc")); s.px, s.py = f_(N.px), f_(N.py)
         hs = N.hs.numpy(); hid = N.hids.numpy(); s.hids = d(N.hids); s.hin = d(N.hin); s.h0, s.hl = d(torch.as_tensor(hs[hid])), d(torch.as_tensor(hs[hid + 1] - hs[hid])); s.hsd = d((torch.searchsorted(N.start, N.hin, right=True) - 1).int()); s.hco = d(N.bco[N.bun[N.hin].long()].to(torch.uint8))
         # ---- 体 ----
         s.el = GE.Elements(c["npz"], N.typ, dev, seed=c["seed"], compile=False, form="fused", layout="inter", seg=256 if n > 20000 else 64, ports=4); s.el.offset.copy_(N.el.offset)
@@ -91,11 +91,11 @@ class Big:
         def hout(lens, cs, st, jj, recv, w, L, Sum, rep, yf, rate):
             e, h, ok, cr, tot = walk(lens, cs, st, jj, lens.shape[0]); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long() >> 3; k = ok & rep[r]; S = Sum[r]; on = (smax * S.sum(1) - S[:, 2:].sum(1) * smax) * hk; return e, w[e] + torch.where(k, L[h] * (on * (yf[r] > rate[r].clamp(min=1.)) - w[e]), torch.zeros_like(on)), cr
 
-        def sweep(base, ar, m, A, Q, bun, recv, w, tag, snd, br, bco, bnear, Sum, cnt, S0, fac, px, py, S1, acc: bool):
+        def sweep(base, ar, m, A, Q, bun, recv, w, tag, snd, br, bco, bnear, bsw, Sum, cnt, S0, fac, px, py, S1, acc: bool):
             ok = ar < m; e = torch.where(ok, base + ar, torch.full_like(ar, E)); b = bun[e].long(); r8 = recv[e]; r = r8.long() >> 3; ru, co = br[b], bco[b]; x = r * 5 + co; w0, t = w[e], tag[e]; Sv, cv, S0v = Sum.view(-1), cnt.view(-1), S0.view(-1); S, k = Sv[x], cv[x]; z = torch.zeros_like(w0)
             dE = etaW * S / k * t; dw = torch.where(ru == 0, dE, torch.where(ru == 1, etaP * t / cv[r * 5 + 4], torch.where(ru == 2, etaI * t / k, torch.where(ru == 3, dE * (S1 - 1), z)))); cap = torch.where(ru == 2, 1200 / k, torch.where(ru == 1, torch.full_like(z, 1e9), smax * (Sv[r * 5] + Sv[r * 5 + 1])))
             nw = torch.minimum((w0 + dw).clamp(min=0), torch.maximum(cap, w0 * (ru >= 4))) * torch.where((ru == 0) | (ru >= 3), fac.view(-1)[x], torch.ones_like(z)); t = torch.where(ru == 3, t * dec, z); j = torch.remainder(A - ar, m)
-            weak = (nw < prune * (S0v[x] / k) * (S / S0v[x].clamp(min=1e-9))) & (ru < 4); q = Q < ppr; sd = snd[e].long(); rj = r[j]; near = ~bnear[b] | (((px[sd] - px[rj]).abs() <= lim) & ((py[sd] - py[rj]).abs() <= lim)); g = weak & near & (sd != rj) & ok; sw = g & g[j] & (b == b[j]) & (q | q[j]) & (j != ar)
+            weak = (nw < prune * (S0v[x] / k) * (S / S0v[x].clamp(min=1e-9))) & (ru < 4) & bsw[b]; q = Q < ppr; sd = snd[e].long(); rj = r[j]; near = ~bnear[b] | (((px[sd] - px[rj]).abs() <= lim) & ((py[sd] - py[rj]).abs() <= lim)); g = weak & near & (sd != rj) & ok; sw = g & g[j] & (b == b[j]) & (q | q[j]) & (j != ar)
             r8n = torch.where(sw, r8[j], r8); xn = (r8n.long() >> 3) * 5 + co; nw = torch.where(sw, torch.where(ru == 1, .25, .5) * Sv[xn] / cv[xn], nw) * ok; t = torch.where(sw, z, t) * ok; out = (e, r8n * ok, nw, t, sw.sum()); return (*out, torch.zeros(n * 5, device=w.device).index_add(0, xn, nw)) if acc else out
 
         s.k_del, s.k_late, s.k_body, s.k_hin, s.k_hout, s.k_sw = (TC(f) for f in (deliver, late, body, hin, hout, sweep)); s.kap, s.sumx, s.ROUND, s.NORM, s.LAG, s.LATE, s.beta, s.clip = N.kap, N.sumx, N.ROUND, N.NORM, N.LAG, N.LATE, beta, clip
@@ -138,7 +138,7 @@ class Big:
 
     def last(s, acc, draw):
         if draw: s.Q.uniform_(); s.A.copy_((s.Q[:1].double() * 7919 % 1 * s.m).long())      # 組の相手を決める数：くじの1つ目から作る
-        o = s.k_sw(s.base, s.ar, s.m, s.A, s.Q, s.bun, s.recv, s.w, s.tag, s.snd, s.br, s.bco, s.bnear, s.Sum, s.cnt, s.S0, s.fac, s.px, s.py, s.S1, acc); s.recv.index_put_((o[0],), o[1]); s.w.index_put_((o[0],), o[2]); s.tag.index_put_((o[0],), o[3]); s.cntr["swap"] += o[4]
+        o = s.k_sw(s.base, s.ar, s.m, s.A, s.Q, s.bun, s.recv, s.w, s.tag, s.snd, s.br, s.bco, s.bnear, s.bsw, s.Sum, s.cnt, s.S0, s.fac, s.px, s.py, s.S1, acc); s.recv.index_put_((o[0],), o[1]); s.w.index_put_((o[0],), o[2]); s.tag.index_put_((o[0],), o[3]); s.cntr["swap"] += o[4]
         if acc: s.acc.view(-1).add_(o[5])
         s.old50.copy_(torch.cat([s.pre50[None], s.old50[:-1]]))
 
@@ -172,6 +172,13 @@ class Big:
             s.KD[i] = min(T, key=T.get); out.append(f"{j.shape[0] / 1e4:.0f}万 " + " ".join(f"{K}枚 {t:.2f}" for K, t in T.items()))
         say("  下書きの枚数を測った（ms／周）：" + "・".join(out) + "　⇒ " + "/".join(map(str, s.KD)))
         if path: old[key] = s.KD; json.dump(old, open(path, "w"))
+
+    def still(s, names=(), noswap=()):
+        """試し：束の名前 names の学びを止める（重さは 総量を戻す分だけ動く・付け替えも無い）／ noswap の束は 付け替えだけ止める（重さは学ぶ）。撮ったグラフのまま効く。何も渡さなければ 元に戻す"""
+        nm = [b[0] for b in s.BUNDLES]; assert all(k in nm for k in (*names, *noswap)); br = s.br.cpu() if not hasattr(s, "br0") else s.br0.clone(); s.br0 = br.clone(); sw = torch.ones(len(nm), dtype=torch.bool)
+        for k in names: br[nm.index(k)] = 5
+        for k in noswap: sw[nm.index(k)] = False
+        s.br.copy_(br); s.bsw.copy_(sw)
 
     def fit(s, box, m):
         """m 本が入る いちばん小さい箱の番号（どれにも入らなければ 大。余りは次の周へ）"""
