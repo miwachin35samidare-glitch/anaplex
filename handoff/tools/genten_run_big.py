@@ -5,13 +5,14 @@
     TOI=0 で 案7・ONLY=speed で ②まで ／ 終わりの姿は ~/genten_out/big_○_乱数/net.pt に残し、分を増やして もう一度回すと 続きから（FRESH=1 なら 始めから）。2分の姿は net_2分.pt にも残す（genten_run_big_look の比べる相手）
     PIC：絵の粗さ（何点ぶんの模様か。既定 400 ＝ 小さい網と同じ。0 ＝ 目の点ごとに でたらめ ＝ 12-31 22時までの絵。本番では 1体の受ける範囲で ならされて 濃淡が 1/6 に消えていた【測】12-31 23:40）
     WHY=1：崩れの元さがし。① 見える絵で 始めから 4分 ② 崩れたら その2分の姿から（崩れなければ 前の絵の big_案8そろえ_0/net_2分.pt から）、一枚の横の線の学びを 1つずつ止めて 4分まで。続きからは 回さない
+    見る：回している間は 画面に出る http://127.0.0.1:8770（VIEW=0 で切る）、終わったあとは 同じ場所の 見る.html（genten_film）。SEE="網.pt 網.pt …" なら 育てずに、残した網へ 聞かせて 見せて 撮るだけ
     CPU で通しだけ見る：SMALL=1 python3 genten_run_big.py 0.2
 """
 import os, sys, time, json, resource, shutil
 for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k_] = "4"      # CPU は 4本まで（numpy の行列の掛け算も）
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
-import genten_net_try as G, genten_net_gpu as B
+import genten_net_try as G, genten_net_gpu as B, genten_film
 A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".85")); ROOM = float(os.environ.get("ROOM", 5)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else int(os.environ.get("RP", 5))
 HIPK = int(os.environ.get("HIPK", 20)); PIC = int(os.environ.get("PIC", 400)); WHY = "WHY" in os.environ; O0 = os.path.join(os.path.expanduser("~"), "genten_out", f"{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}{'そろえ' if HIPK else ''}"); O = f"{O0}{f'_絵{PIC}' if PIC else ''}{'_元さがし' if WHY else ''}_{sd}"; os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; FORM = dict(try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0, hipK=HIPK); torch.set_num_threads(2 if SMALL else 4)
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 20, flush=True); LOG.write(x + "\n"); LOG.flush()
@@ -53,9 +54,11 @@ def main():
         k = (now[0], w, v, j if j < 6 else 9)
         if k not in PIN: b_ = sym[seq[w][j]] if w >= 0 and j < 6 else np.zeros(40); PIN[k] = torch.tensor(np.r_[2 + 58 * np.repeat(b_, E_ // 40), 1 + 25 * (pic[now[0]][v] if v >= 0 else np.zeros(V))] * G.DT / 1000, dtype=torch.float32, device=s.dev)
         return PIN[k]
+    SEE = os.environ.get("SEE", "").split(); F = genten_film.Film(s, f"{O}/見る{'くらべ' if SEE else ''}.html", f"{'小さい網' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}・乱数 {sd}（{time.strftime('%m-%d %H:%M')}）", port=int(os.environ.get("VIEW", 8770)), dz=dz, ents=N.ent); kd = ["測る"]
+    if F.url: P(f"いまの発火と視界は ブラウザで {F.url}（この PC の中だけ）")
     H, base, rep_ = [], [None], torch.as_tensor(s.cls == G.REP, device=s.dev)
     def go(p):
-        t1 = time.perf_counter(); y = s.step(p); H.append((s.dt or time.perf_counter() - t1) * 1000)
+        t1 = time.perf_counter(); y = s.step(p); F.push(y, p); H.append((s.dt or time.perf_counter() - t1) * 1000)
         if base[0] and len(H) % 20 == 0 and np.median(H[-9:]) > max(2.5 * base[0], 80): raise RuntimeError(f"1歩が はじめの 2.5倍より遅くなったので止めました（{np.median(H[-9:]):.1f}ms）")
         return y
     pt = f"{O}/net.pt"; done = 0.
@@ -68,10 +71,11 @@ def main():
     if os.environ.get("ONLY") == "speed": return
     # ③ 暮らし
     rep = np.flatnonzero(s.cls == G.REP); rt = torch.as_tensor(rep, device=s.dev); dp = s.depth[rep] / dz; L_ = s.side[rep] == 0; Z = [("耳のそば", L_ & (dp <= .5)), ("耳側の手前", L_ & (dp > .5) & (dp <= 6)), ("耳側の中", L_ & (dp > 6) & (dp <= 11.5)), ("奥", dp > 11.5), ("目側の中", ~L_ & (dp > 6) & (dp <= 11.5)), ("目側の手前", ~L_ & (dp > .5) & (dp <= 6)), ("目のそば", ~L_ & (dp <= .5))]
+    sec_ = [0.]
     def show(kind, g):
         o = np.concatenate([g.permutation(6) for _ in range(RP)]); C = []
-        for w in o:
-            a = torch.zeros(len(rep), device=s.dev)
+        for i_, w in enumerate(o):
+            a = torch.zeros(len(rep), device=s.dev); F.mark(f"単語{w + 1}を{kind}", sec_[0], i_ < 6, kd[0])
             for k in range(72): a += go(pin(w, -1, k // 9) if kind == "聞く" else pin(-1, w, k // 9))[rt]
             C.append(a)
         return torch.stack(C).cpu().numpy(), o
@@ -83,13 +87,13 @@ def main():
     cross = lambda A1, l1, A2, l2: float(np.mean([(((Q - Q.mean(0)) / (Q.std(0) + .5) @ cen(P_, p_, P_.mean(0), P_.std(0) + .5).T).argmax(1) == q_).mean() for P_, p_, Q, q_ in ((A1, l1, A2, l2), (A2, l2, A1, l1))]))
     def vary(C, l, z): X_ = C[:, z]; v = np.mean([X_[l == q_].var(0, ddof=1) for q_ in range(6)], 0); m = X_.mean(0); k = m > .05; return float(v[k].sum() / max(m[k].sum(), 1e-9))      # genten_run_rule の「毎回のばらつき ÷ 平均」と同じ式（1回の長さは 72歩）
     def test(sec):
-        base[0] = None; s.c["learn"] = 0; g = np.random.default_rng(999); a, la = show("聞く", g); b, lb = show("見る", g); s.c["learn"] = 1; P(f"■ {sec / 60:g}分  聞いて／見て／結びつき（6択 ＝ .17）・毎回のばらつき（散り ÷ 平均）")
+        base[0] = None; sec_[0] = sec; s.c["learn"] = 0; g = np.random.default_rng(999); a, la = show("聞く", g); b, lb = show("見る", g); s.c["learn"] = 1; P(f"■ {sec / 60:g}分  聞いて／見て／結びつき（6択 ＝ .17）・毎回のばらつき（散り ÷ 平均）")
         for nm, z in Z: P(f"   {nm}（{int(z.sum()):,}体） {dec(a[:, z], la):.2f}／{dec(b[:, z], lb):.2f}／{cross(a[:, z], la, b[:, z], lb):.2f}・ばらつき {(vary(a, la, z) + vary(b, lb, z)) / 2:.1f}")
-        P(f"   表現の体 平均 {(a.mean() + b.mean()) / 2 / (72 / st):.2f}Hz・一度も撃たない体 {((a.sum(0) + b.sum(0)) == 0).mean():.0%}"); z = Z[3][1]; return dec(a[:, z], la), dec(b[:, z], lb), (vary(a, la, z) + vary(b, lb, z)) / 2
+        P(f"   表現の体 平均 {(a.mean() + b.mean()) / 2 / (72 / st):.2f}Hz・一度も撃たない体 {((a.sum(0) + b.sum(0)) == 0).mean():.0%}"); F.save(); z = Z[3][1]; return dec(a[:, z], la), dec(b[:, z], lb), (vary(a, la, z) + vary(b, lb, z)) / 2
     def live(a, b, g):
         c0 = {k: int(v) for k, v in s.cntr.items()}; hot = 0; n = int((b - a) * st); t1 = time.time(); c1 = time.process_time(); acc_ = torch.zeros((), device=s.dev); top = 0.; base[0] = None; h0 = len(H)
         for i in range(n):
-            if i % 72 == 0: w = int(g.integers(6))
+            if i % 72 == 0: w = int(g.integers(6)); F.mark(f"単語{w + 1}（音と絵を一緒に）", a + i / st, i // 72 % 20 == 0)
             if i == 400: base[0] = float(np.median(H[h0 + 100:h0 + 400]))
             y = go(pin(w, w, i // 9 % 8)); acc_ += y[:s.n][rep_].mean()
             if (i + 1) % 100 == 0:
@@ -98,6 +102,9 @@ def main():
                 print(f"\r  網の中 {(a + (i + 1) / st) / 60:.1f}分・いま {hz:.1f}Hz・1歩 {np.median(H[-100:]):.1f}ms・あと 約{(n - i) * (time.time() - t1) / (i + 1) / 60:.0f}分   ", end="", flush=True)
         c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; P(f"  {a / 60:g}〜{b / 60:g}分：1歩 平均 {np.mean(H[-n:]):.2f}ms・いちばん上がった1秒 {top:.1f}Hz・次の周へ回した送り手 {c['carry']:,}・海馬の取りこぼし {c['lost']:,}・付け替え {c['swap']:,}本"); P(f"  この間 {use(t1, c1)}")
     g = np.random.default_rng([sd + 7, int(done)]); T = [x for x in (120., 240., 360., 480., 600., 1800., 3600., 7200.) if x < MIN * 60] + [MIN * 60]; T = [x for x in T if x > done]
+    if SEE:
+        for p_ in SEE: d = torch.load(os.path.expanduser(p_), weights_only=True); s.restore(d["net"]); kd[0] = f"{d['sec'] / 60:.0f}分の網"; P(f"— {p_}"); test(d["sec"])
+        P(f"見る：{F.path}（{F.save():.0f}MB）"); return
     if WHY:
         T1 = time.time(); old = f"{O0}_{sd}/net_2分.pt"; NF = ("表現 → 表現（近く）", "表現 → 表現（遠く）"); m2, m4 = (120., 240.) if not SMALL else (1., 2.); R = {}; ln = lambda: " ／ ".join(f"{k} {a_:.2f}/{b_:.2f}・{v_:.1f}" for k, (a_, b_, v_) in R.items())
         P("① 見える絵で 始めから 4分。前の（ぼやけた）絵では 奥の 聞いて/見て・ばらつき：2分 .43/.43・0.5 → 4分 .17/.27・1.9"); R["0分"] = test(0); live(0., m2, g); R["2分"] = test(m2); base2 = s.state(); torch.save(dict(net=base2, sec=m2), f"{O}/net_2分.pt")
@@ -108,13 +115,13 @@ def main():
         elif os.path.exists(old): base2 = torch.load(old, weights_only=True)["net"]; now[0] = "細かい"; P("② 崩れることが分かっている 前の絵の 2分の網から、一枚の横の線を 1つずつ止めて 4分まで。比べる相手 ＝ 4分 .17/.27・1.9")
         else: base2 = None; P(f"② 前の絵の 2分の網（{old}）が無いので 飛ばします")
         for nm, a in (("近く・遠くの学びを止める", dict(names=NF)), ("近く・遠くの付け替えだけ止める", dict(noswap=NF)), ("近くの学びだけ止める", dict(names=NF[:1])), ("遠くの学びだけ止める", dict(names=NF[1:]))) if base2 else ():
-            P(f"— {nm}"); s.restore(base2); s.still(**a)
+            P(f"— {nm}"); kd[0] = nm; s.restore(base2); s.still(**a)
             try: live(m2, m4, np.random.default_rng([sd + 7, 120])); R[nm] = test(m4)
             except Hot as e: P("⚠️", e)
-        P(f"まとめ（奥の 聞いて/見て・ばらつき。.17 ＝ でたらめ）：{ln()}"); P(f"おわり {time.strftime('%H:%M')}（①② で {(time.time() - T1) / 60:.0f}分）。書き先 {O}/結果.txt"); return
+        P(f"まとめ（奥の 聞いて/見て・ばらつき。.17 ＝ でたらめ）：{ln()}"); P(f"おわり {time.strftime('%H:%M')}（①② で {(time.time() - T1) / 60:.0f}分）。書き先 {O}/結果.txt・見る {F.path}（{F.save():.0f}MB）"); return
     if not done: test(0)
     for x in T: live(done, x, g); done = x; test(x); torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt); (shutil.copyfile(pt, f"{O}/net_2分.pt") if x == min(120., MIN * 60) else None)
-    P(f"おわり {time.strftime('%H:%M')}。書き先 {O}/結果.txt")
+    P(f"おわり {time.strftime('%H:%M')}。書き先 {O}/結果.txt・見る {F.path}（{F.save():.0f}MB）")
 
 
 try: main()

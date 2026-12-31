@@ -30,6 +30,7 @@
 | screen_revive/ | **arkhe 用**。2分おきに、画面が死んでいて GPU の計算が終わっていたら 画面を起こす（開いている物が残る手だけ。`sudo bash install.sh`、外すのは末尾に remove） |
 | genten_net_gpu.py | 写しを GPU で回す形（同じ答え。check で照らす） |
 | genten_run_big.py | **arkhe 用（GPU）**。本番の大きさで 答えを照らす → 1歩の時間と VRAM → 絵と名前の暮らし。続きから回せる。WHY=1 で 崩れの元さがし（横の線の学びを 1つずつ止める）。絵は 400点ぶんの粗さ（PIC=0 で 前の 見えない絵） |
+| genten_film.py・.html | **発火と視界を見る仕組み**（みわ 01-01 00:30）。回しの道具に F.mark・F.push を足すだけで付く。回している間は http://127.0.0.1:8770、終わったら 見る.html（ブラウザで開く1枚）。genten_run_big には もう付いている。残した網を あとから見る：SEE="網.pt 網.pt" genten_run_big.py。網の答えは 付けても同じ【測】。⚠️ 見せた絵が写るので 録画の回しの物は arkhe の外へ出さない |
 | genten_run_big_look.py | arkhe 用（GPU）。育てた本番の大きさの網を 学ばせずに見る：1歩の時間の内わけ・束ごとの重さ・撃ち方・束を始めに戻す |
 | genten_run_movie.py | **arkhe 用**。音つきの動画の暮らし（そのまま／0.8秒ごとに ばらばら）で育て、奥が 長いつながりを使うかを測る。先に look で 変えた絵を見る |
 | genten_movie_in.py・genten_net_try_movie.py | その中身。動画を 目と耳の強さに変える・1本ぶんの計算 |

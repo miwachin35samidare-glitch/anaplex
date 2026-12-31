@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>発火と視界</title>
+<style>
+:root{color-scheme:dark;--bg:#14161a;--panel:#1c1f25;--line:#343942;--ink:#e9ebee;--dim:#a2a9b4;--rep:#ffd479;--err:#6cb8ff;--inh:#e58cc6;--on:#ffd479}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans CJK JP","Noto Sans JP",sans-serif}
+header{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap;padding:12px 16px 4px}h1{font-size:18px;margin:0;font-weight:600}h2{font-size:14px;font-weight:600;margin:0 0 6px}.dim{color:var(--dim);font-size:13px}
+main{display:grid;grid-template-columns:minmax(200px,250px) minmax(0,1fr);gap:12px;padding:8px 16px 16px}section{background:var(--panel);border-radius:8px;padding:12px;min-width:0}aside{display:grid;gap:12px;align-content:start}
+canvas{display:block;width:100%;background:#0b0c0f;border-radius:4px}.pix{image-rendering:pixelated}.two{display:grid;gap:12px;grid-template-columns:1fr}.two.cmp{grid-template-columns:1fr 1fr}#pB{display:none}.cmp #pB{display:block}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px}button,select{font:inherit;color:var(--ink);background:#2a2e36;border:1px solid var(--line);border-radius:6px;padding:5px 11px;min-height:34px;cursor:pointer;max-width:100%}button[aria-pressed=true]{background:var(--on);color:#1b1506;border-color:var(--on)}button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid var(--err);outline-offset:2px}
+input[type=range]{flex:1;min-width:120px;accent-color:var(--on)}.key{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}.key i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}.wide{grid-column:1/-1}.eyes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#live{display:none}.num{font-variant-numeric:tabular-nums}
+@media(max-width:820px){.eyes canvas{max-height:44vw;width:auto;max-width:100%}main{grid-template-columns:minmax(0,1fr)}.two.cmp{grid-template-columns:minmax(0,1fr)}main>section:first-of-type{order:-1}}
+</style></head><body>
+<header><h1 id="ti">読み込んでいます</h1><span class="dim" id="sub"></span></header>
+<main>
+<aside>
+ <section><h2>視界</h2><div class="eyes"><div><canvas id="e1" class="pix"></canvas><div class="dim">見せている絵</div></div><div><canvas id="e2" class="pix"></canvas><div class="dim">網に届く絵</div></div></div><div class="dim num" id="con" style="margin-top:6px"></div></section>
+ <section><h2>耳</h2><canvas id="ear" class="pix" style="height:120px"></canvas><div class="dim">下が低い音、上が高い音。横が時間</div></section>
+</aside>
+<section>
+ <div class="bar"><button id="live" aria-pressed="true">いまを見る</button><button id="play">止める</button><select id="spd" aria-label="速さ"><option value="1">実際の速さ</option><option value=".25" selected>4分の1の速さ</option><option value=".1">10分の1の速さ</option></select><button id="avg" aria-pressed="false">平均で見る</button><button id="only" aria-pressed="false">表現だけ</button><button id="cmp" aria-pressed="false">2つ並べる</button></div>
+ <div class="two" id="two"><div><div class="bar"><select id="sA" aria-label="見る場面"></select></div><canvas id="a"></canvas><div class="dim num" id="iA"></div></div><div id="pB"><div class="bar"><select id="sB" aria-label="並べる場面"></select></div><canvas id="b"></canvas><div class="dim num" id="iB"></div></div></div>
+ <div class="bar" style="margin:10px 0 0"><input type="range" id="pos" min="0" max="71" value="0" aria-label="時刻"><span class="dim num" id="tm"></span></div>
+ <div class="key dim"><span><i style="background:var(--rep)"></i>表現</span><span><i style="background:var(--err)"></i>誤差（来た・来ない）</span><span><i style="background:var(--inh)"></i>抑え</span></div>
+</section>
+<section class="wide"><h2>この場面の撃ち（所ごと、表現の体、1歩ずつ）</h2><canvas id="tr" style="height:190px"></canvas></section>
+<section class="wide"><h2>回し全体の流れ（所ごとの平均）</h2><canvas id="hi" style="height:210px" tabindex="0"></canvas><div class="dim">縦の薄い線が 残してある場面。押すと その場面を開く。灰色の帯は 学ばせない測りの間</div></section>
+</main>
+<script>
+const RAW=/*DATA*/;const $=i=>document.getElementById(i);const LIVE=RAW===null;
+const COL=["#ff9d5c","#ffd479","#b8d86b","#ffffff","#5fd0c5","#6cb8ff","#a99bff"],KC=[[255,212,121],[108,184,255],[229,140,198]];
+let D,BL,reg,kind,cache={},scn={},A=null,B=null,k=0,play=true,avg=false,only=false,cmp=false,now=LIVE,seq=0,last=0,seen=new Map();
+const inflate=async b=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+const b64=t=>{const s=atob(t),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a};
+const part=i=>inflate(BL.subarray(D.off[i],D.off[i+1]));
+function open(u){const n=new DataView(u.buffer,u.byteOffset).getUint32(0,true);D=JSON.parse(new TextDecoder().decode(u.subarray(4,4+n)));BL=u.subarray(4+n);cache={};scn={}}
+function decode(c,z){const S=[];let o=0;for(let i=0;i<c.n;i++){const e=o+c.m[i],r=[];let p=0;while(o<e){const v=z[o++];p+=v;if(v<255)r.push(p)}S.push(Uint16Array.from(r))}return{...c,S}}
+function stats(c){const nr=new Float64Array(7),R=[];for(let i=0;i<reg.length;i++)if(kind[i]===0)nr[reg[i]]++;for(const s of c.S){const h=new Float64Array(7);for(const p of s)if(kind[p]===0)h[reg[p]]++;R.push(Array.from(h,(v,i)=>v/Math.max(nr[i],1)*1000/D.step))}c.R=R;let mx=0;for(const r of R)for(const v of r)mx=Math.max(mx,v);c.mx=mx;return c}
+async function get(i){if(i==null||!D.clips[i])return null;if(!cache[i]){const c=stats(decode(D.clips[i],await part(D.clips[i].z)));for(const s of new Set(c.sc))if(!scn[s])scn[s]=await part(D.scenes[s]);cache[i]=c;const ks=Object.keys(cache);if(ks.length>30)delete cache[ks[0]]}return cache[i]}
+const nm=t=>t<60?t.toFixed(0)+"秒":(t/60).toFixed(1)+"分";
+const lab=c=>`${nm(c.t)}　${c.k}　${c.label}`;
+function lists(){for(const [s,q] of [["sA",A],["sB",B]]){const e=$(s);e.innerHTML="";D.clips.forEach((c,i)=>{const o=document.createElement("option");o.value=i;o.textContent=lab(c);e.append(o)});}}
+function fit(c,h){const w=Math.max(50,c.clientWidth),d=devicePixelRatio||1;h=h||c.clientHeight;if(c.width!==Math.round(w*d)||c.height!==Math.round(h*d)){c.width=Math.round(w*d);c.height=Math.round(h*d)}const g=c.getContext("2d");g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);return[g,w,h]}
+const off=document.createElement("canvas");let ol={};
+function outline(z){if(ol[z])return ol[z];const{W,H}=D,x=new Path2D();for(let y=0;y<H;y++)for(let q=0;q<W;q++){const i=y*W+q;if(q+1<W&&reg[i]!==reg[i+1]){x.moveTo((q+1)*z,y*z);x.lineTo((q+1)*z,(y+1)*z)}if(y+1<H&&reg[i]!==reg[i+W]){x.moveTo(q*z,(y+1)*z);x.lineTo((q+1)*z,(y+1)*z)}}return ol[z]=x}
+function sheet(cv,c){if(!c)return;const{W,H}=D;off.width=W;off.height=H;const g=off.getContext("2d"),im=g.createImageData(W,H),d=im.data,v=new Float32Array(W*H);
+ if(avg){for(const s of c.S)for(const p of s)v[p]++;for(let i=0;i<v.length;i++)v[i]=Math.min(1,Math.sqrt(v[i]/c.S.length*1000/D.step/30))}
+ else for(let j=Math.max(0,k-5);j<=Math.min(k,c.n-1);j++){const a=Math.pow(.55,k-j);for(const p of c.S[j])v[p]=Math.max(v[p],a)}
+ for(let i=0;i<v.length;i++){const q=kind[i],a=only&&q?0:v[i],e=KC[q];d[4*i]=20+(e[0]-20)*a;d[4*i+1]=22+(e[1]-22)*a;d[4*i+2]=27+(e[2]-27)*a;d[4*i+3]=255}g.putImageData(im,0,0);
+ const w=Math.floor(Math.min(cv.parentNode.clientWidth,Math.max(260,innerHeight*.74)*W/H)),z=w/W,h=H*z;cv.style.width=w+"px";cv.style.height=h+"px";const[x]=fit(cv,h);x.imageSmoothingEnabled=false;x.drawImage(off,0,0,w,h);
+ x.strokeStyle="rgba(255,255,255,.32)";x.lineWidth=1;x.stroke(outline(z));
+ const cx=Array(7).fill(0),cy=Array(7).fill(0),cn=Array(7).fill(0);for(let i=0;i<reg.length;i++){const r=reg[i];cx[r]+=i%W;cy[r]+=i/W|0;cn[r]++}
+ x.font='600 13px "Noto Sans CJK JP",sans-serif';x.textAlign="center";x.lineJoin="round";for(const r of w>420?[0,3,6]:[3]){if(!cn[r])continue;const t=D.names[r],X=cx[r]/cn[r]*z,Y=cy[r]/cn[r]*z+4;x.strokeStyle="rgba(15,16,20,.85)";x.lineWidth=4;x.strokeText(t,X,Y);x.fillStyle="#fff";x.fillText(t,X,Y)}}
+function eye(c){const s=c&&scn[c.sc[Math.min(k,c.n-1)]];if(!s)return;const{gw,gh}=D,e=Float32Array.from(s.subarray(40),v=>v/255*D.EH);let key=c.sc[Math.min(k,c.n-1)],bl=seen.get(e.length+":"+key+":"+(c.seq||0));
+ if(!bl){bl=blur(e,gw,gh,D.sig);if(seen.size>60)seen.clear();seen.set(e.length+":"+key+":"+(c.seq||0),bl)}
+ for(const[i,v]of[["e1",e],["e2",bl]]){const q=$(i);q.width=gw;q.height=gh;q.style.aspectRatio=gw+"/"+gh;const g=q.getContext("2d"),im=g.createImageData(gw,gh);for(let j=0;j<v.length;j++){const a=Math.min(255,v[j]/D.EH*255);im.data.set([a,a,a,255],4*j)}g.putImageData(im,0,0)}
+ let m=0,z=0;for(const v of bl)m+=v;m/=bl.length;for(const v of bl)z+=(v-m)**2;const q=Math.sqrt(z/bl.length)/Math.max(m,1e-6);$("con").textContent=m<1.5?"いまは 絵を見せていない":`届く絵の濃淡 ${q.toFixed(2)}${q<.15?"（薄い。ほとんど灰色）":""}`}
+function blur(v,w,h,s){const r=Math.ceil(3*s),K=[];for(let i=-r;i<=r;i++)K.push(Math.exp(-i*i/2/s/s));const pass=(a,n,m,at)=>{const o=new Float32Array(a.length);for(let y=0;y<m;y++)for(let x=0;x<n;x++){let t=0,u=0;for(let i=-r;i<=r;i++){const q=x+i;if(q<0||q>=n)continue;t+=K[i+r]*a[at(q,y)];u+=K[i+r]}o[at(x,y)]=t/u}return o};return pass(pass(v,w,h,(x,y)=>y*w+x),h,w,(x,y)=>x*w+y)}
+function ear(c){if(!c)return;const q=$("ear");q.width=c.n;q.height=40;const g=q.getContext("2d"),im=g.createImageData(c.n,40);for(let t=0;t<c.n;t++){const s=scn[c.sc[t]];for(let b=0;b<40;b++){const a=(s?s[b]:0)/255,j=4*((39-b)*c.n+t),l=t===k?70:0;im.data.set([20+a*235+l*(1-a),22+a*180+l*(1-a),27+a*90+l*(1-a),255],j)}}g.putImageData(im,0,0)}
+function axes(g,x0,y0,x1,y1,mx){g.font='12px "Noto Sans CJK JP",sans-serif';g.strokeStyle="#343942";g.fillStyle="#a2a9b4";g.lineWidth=1;g.textAlign="right";const st=[1,2,5,10,20,50,100,200].find(v=>mx/v<=4)||500;for(let v=0;v<=mx;v+=st){const y=y1-(y1-y0)*v/mx;g.beginPath();g.moveTo(x0,y);g.lineTo(x1,y);g.stroke();g.fillText(v+"Hz",x0-6,y+4)}}
+function names(g,x1,y0){g.textAlign="left";g.font='12px "Noto Sans CJK JP",sans-serif';D.names.forEach((n,i)=>{g.fillStyle=COL[i];g.fillRect(x1+10,y0+i*21+3,12,4);g.fillStyle="#e9ebee";g.fillText(n,x1+28,y0+i*21+10)})}
+function trace(c){if(!c)return;const[g,w,h]=fit($("tr")),x0=48,x1=w-110,y0=8,y1=h-22,mx=Math.max(c.mx,cmp&&B?B.mx:0,5)*1.05;axes(g,x0,y0,x1,y1,mx);const X=t=>x0+(x1-x0)*t/Math.max(1,c.n-1);
+ for(let r=0;r<7;r++){g.strokeStyle=COL[r];g.lineWidth=r===3?2.4:1.4;g.beginPath();c.R.forEach((v,t)=>{const y=y1-(y1-y0)*v[r]/mx;t?g.lineTo(X(t),y):g.moveTo(X(t),y)});g.stroke()}
+ g.strokeStyle="#fff";g.lineWidth=1;g.beginPath();g.moveTo(X(k),y0);g.lineTo(X(k),y1);g.stroke();g.fillStyle="#a2a9b4";g.textAlign="center";for(let t=0;t<c.n;t+=c.n>40?18:9)g.fillText((t*D.step/1000).toFixed(1)+"秒",X(t),h-6);names(g,x1,y0)}
+let hx=null;
+function hist(){const Q=D.hist;if(!Q.length)return;const[g,w,h]=fit($("hi")),x0=48,x1=w-110,y0=8,y1=h-22;let mx=5;for(const q of Q)for(const v of q.hz)mx=Math.max(mx,v);mx*=1.05;const X=i=>x0+(x1-x0)*(Q.length<2?.5:i/(Q.length-1));hx=[x0,x1,Q.length];
+ g.fillStyle="rgba(162,169,180,.16)";const dx=(x1-x0)/Math.max(1,Q.length-1);Q.forEach((q,i)=>{if(q.k!=="育てる")g.fillRect(X(i)-dx/2,y0,dx+.5,y1-y0)});axes(g,x0,y0,x1,y1,mx);g.strokeStyle="rgba(255,255,255,.18)";Q.forEach((q,i)=>{if(q.c>=0){g.beginPath();g.moveTo(X(i),y0);g.lineTo(X(i),y1);g.stroke()}});
+ for(let r=0;r<7;r++){g.strokeStyle=COL[r];g.lineWidth=r===3?2.2:1.3;g.beginPath();Q.forEach((q,i)=>{const y=y1-(y1-y0)*q.hz[r]/mx;i?g.lineTo(X(i),y):g.moveTo(X(i),y)});g.stroke()}
+ const c=Q.findIndex(q=>q.c===+$("sA").value);if(!now&&c>=0){g.strokeStyle="#ffd479";g.lineWidth=2;g.beginPath();g.moveTo(X(c),y0);g.lineTo(X(c),y1);g.stroke()}
+ g.fillStyle="#a2a9b4";g.textAlign="center";let px=-99;Q.forEach((q,i)=>{const n=nm(q.t);if((i===0||n!==nm(Q[i-1].t))&&X(i)-px>70){g.fillText(n,X(i),h-6);px=X(i)}});names(g,x1,y0)}
+function info(e,c){if(!c)return;const m=[0,0,0,0,0,0,0];c.R.forEach(r=>r.forEach((v,i)=>m[i]+=v/c.n));$(e).textContent=`${lab(c)}　奥 ${m[3].toFixed(1)}Hz・耳のそば ${m[0].toFixed(1)}Hz・目のそば ${m[6].toFixed(1)}Hz`}
+function draw(){if(!A)return;$("pos").max=A.n-1;$("pos").value=k;$("tm").textContent=`${(k*D.step/1000).toFixed(2)}秒 ／ ${(A.n*D.step/1000).toFixed(2)}秒`;sheet($("a"),A);if(cmp&&B)sheet($("b"),B);eye(A);ear(A);trace(A)}
+async function pick(){const i=+$("sA").value,j=+$("sB").value;if(!now)A=await get(i);if(cmp)B=await get(j);info("iA",A);info("iB",B);k=Math.min(k,A?A.n-1:0);draw();hist()}
+const press=(b,v)=>$(b).setAttribute("aria-pressed",v);
+function tick(t){const v=+$("spd").value,dt=D.step/v;if(play&&A&&t-last>=dt){const q=Math.max(1,Math.floor((t-last)/dt));last=t;k=(k+q)%A.n;draw()}requestAnimationFrame(tick)}
+async function poll(){if(now)try{const r=await(await fetch("/live?"+seq)).json();if(r.seq){seq=r.seq;for(const i in r.S)scn[i]=await inflate(b64(r.S[i]));A=stats(decode(r,b64(r.z)));if(D.hist.at(-1)!==r.h)D.hist.push(r.h);info("iA",A);if(!play)k=0;hist();draw()}}catch(e){$("sub").textContent="回しが終わりました。残りは「見る.html」で見られます"}setTimeout(poll,700)}
+async function reload(){open(new Uint8Array(await(await fetch("/film")).arrayBuffer()));lists()}
+(async()=>{open(LIVE?new Uint8Array(await(await fetch("/film")).arrayBuffer()):b64(RAW));reg=await part(D.maps[0]);kind=await part(D.maps[1]);$("ti").textContent=D.title;$("sub").textContent=LIVE?"回している最中":`${D.clips.length}場面`;document.title=D.title;lists();
+ if(LIVE){$("live").style.display="block";$("spd").value="1";poll()}
+ $("sA").onchange=()=>{now=false;press("live",false);pick()};$("sB").onchange=pick;$("play").onclick=()=>{play=!play;$("play").textContent=play?"止める":"動かす"};$("avg").onclick=()=>{avg=!avg;press("avg",avg);draw()};$("only").onclick=()=>{only=!only;press("only",only);draw()};
+ $("cmp").onclick=()=>{cmp=!cmp;press("cmp",cmp);$("two").classList.toggle("cmp",cmp);if(cmp&&D.clips.length>1){const c=D.clips[+$("sA").value],j=D.clips.findLastIndex(q=>c&&q.label===c.label);$("sB").value=j>=0?j:D.clips.length-1}pick()};
+ $("pos").oninput=e=>{play=false;$("play").textContent="動かす";k=+e.target.value;draw()};$("live").onclick=async()=>{now=!now;press("live",now);if(!now){await reload();$("sA").value=D.clips.length-1}else seq=0;pick()};
+ $("hi").onclick=async e=>{if(!hx)return;const q=(e.offsetX-hx[0])/(hx[1]-hx[0])*(hx[2]-1);if(LIVE)await reload();let b=-1,m=1e9;D.hist.forEach((h,i)=>{if(h.c>=0&&Math.abs(i-q)<m){m=Math.abs(i-q);b=h.c}});if(b>=0){now=false;press("live",false);$("sA").value=b;pick()}};
+ addEventListener("resize",()=>{draw();hist()});await pick();requestAnimationFrame(tick)})().catch(e=>{$("ti").textContent="開けませんでした："+e.message});
+</script></body></html>
