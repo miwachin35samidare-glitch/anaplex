@@ -9,7 +9,7 @@ for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.env
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
 import genten_net_try as G, genten_net_gpu as B
-A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".9")); ROOM = float(os.environ.get("ROOM", 1.25)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else 10
+A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".9")); ROOM = float(os.environ.get("ROOM", 5)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else 10
 O = os.path.join(os.path.expanduser("~"), "genten_out", f"{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}_{sd}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; FORM = dict(try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0); torch.set_num_threads(2 if SMALL else 4)
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 20, flush=True); LOG.write(x + "\n"); LOG.flush()
 sync = torch.cuda.synchronize if not SMALL else (lambda: None)
@@ -35,10 +35,10 @@ def main():
     # ② 本番の大きさ
     t = time.time(); print("本番の大きさを組んでいます（2分ほど・RAM 7GB ほど）", flush=True); N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", **FORM, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=ROOM); p0 = B.pins(N, np.random.default_rng(1))
     for _ in range(8): N.step(p0)                                         # 始めの一斉の撃ちを過ごさせてから照らす
-    if not B.check(N, s, 3, P, loose=True): sys.exit("⚠️ 本番の大きさで GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
+    if not B.check(N, s, 3, P): sys.exit("⚠️ 本番の大きさで GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     s.put(N); [v.zero_() for v in s.cntr.values()]; del N.w, N.tag, N.recv, N.bun, N.hin; dz = s.c.get("dz", 1.)
     P(f"体 {s.n:,}・入口 {s.nx:,}・線 {s.E:,}本・組み立て {time.time() - t:.0f}秒・1周の箱 {s.C1:,}本"); P(f"  ここまで {use(T0, C0)}")
-    if not SMALL: s.capture()
+    if not SMALL: s.capture()                                              # 箱は広いまま（ROOM 5）：1周の線は ふだん 15万本ほどだが 一斉に撃つと 250万本まで跳ね、狭い箱（1.25 ＝ 89万本）だと 届くのが遅れて 網の動きが変わる（12-31 15:46 の照らしで ✗ になった元）
     E_, V = s.c["ears"], s.c["eyes"]; q = np.random.default_rng(sd + 50); sym = (q.random((8, 40)) < .25).astype(float); seq = q.integers(8, size=(6, 6)); pic = (q.random((6, V)) < .2).astype(float); PIN = {}
     def pin(w, v, j):                                                     # 名前 w の j 番目の音・絵 v（−1 ＝ 無し）
         k = (w, v, j if j < 6 else 9)
@@ -53,7 +53,12 @@ def main():
     pt = f"{O}/net.pt"; done = 0.
     if os.path.exists(pt): d = torch.load(pt, weights_only=True); s.restore(d["net"]); done = d["sec"]; P(f"前の続き（{done / 60:.0f}分まで育てた網）から")
     else:
-        keep = s.state(); k0 = {k: int(v) for k, v in s.cntr.items()}; n_ = 60 if SMALL else 500
+        keep = s.state()
+        if not SMALL:                                                     # 狭い箱なら どれだけ速いか（値段を知るだけ。姿は使わない）
+            s.gr.clear(); s.box(1.25); s.capture()
+            for i in range(200): go(pin(i // 72 % 6, i // 72 % 6, i // 9 % 8))
+            P(f"（くらべ）狭い箱 {s.C1:,}本なら 1歩 中央 {np.median(H[50:]):.2f}ms"); s.gr.clear(); s.box(ROOM); s.capture(); s.restore(keep); H.clear()
+        k0 = {k: int(v) for k, v in s.cntr.items()}; n_ = 60 if SMALL else 500
         for i in range(n_): go(pin(i // 72 % 6, i // 72 % 6, i // 9 % 8))
         r = np.array(H[n_ // 5:]); c = {k: int(v) - k0[k] for k, v in s.cntr.items()}; P(f"1歩 中央 {np.median(r):.2f}ms・95% {np.percentile(r, 95):.2f}ms（実時間 10.67ms の {np.median(r) / G.STEP * 100:.0f}%、休み込み {np.median(r) / G.STEP / DUTY * 100:.0f}%）・届けた線 {c['lines'] / n_:,.0f}本／歩・次の周へ回した送り手 {c['carry']}・海馬の取りこぼし {c['lost']}" + ("" if SMALL else f"・VRAM 使用の山 {torch.cuda.max_memory_allocated() / 2**30:.2f}GiB・取り置き {torch.cuda.max_memory_reserved() / 2**30:.2f}GiB")); s.restore(keep); H.clear(); base[0] = None
     if os.environ.get("ONLY") == "speed": return

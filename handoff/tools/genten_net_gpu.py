@@ -29,13 +29,17 @@ class Big:
         s.C = (E + N.ROUND - 1) // N.ROUND; s.U, s.UX, s.Q, s.A = z(CYC, n), z(CYC, s.nx), z(s.C), z(1, dt=torch.long); s.ar = torch.arange(s.C, device=dev); s.m = z(1, dt=torch.long)
         # ---- 箱の大きさ：ふだんの率での見込み × room ＋ 6σ ----
         r_ = np.full(NN, 15.); r_[:n] = np.where(np.isin(N.cls, (G.INS, G.IND, G.HS, G.HD, G.S1I, G.S2I, G.S3I)), 4.7, 3.3); r_[n:] = np.where(np.arange(s.nx) < c["ears"], 15., 6.); p = r_ * DT / 1000; dg, dp = N.deg.numpy().astype(float), N.degp.numpy().astype(float)
-        bx = lambda q, a: int(min(a.sum(), (q * a).sum() * room + 6 * math.sqrt((q * a * a).sum()) + a.max() + 1024)); s.C1, s.C2 = bx(p, dg), bx(p, dp); nh = len(hid); mh = min(nh, int(4 * nh * .5 * STEP / 1000 + 24)); s.CH1, s.CH2 = int(mh * s.hl.float().mean()) + 1024, int(mh * dg[hid].mean()) + 1024
-        s.j1, s.j2, s.jh1, s.jh2 = (torch.arange(k, device=dev) for k in (s.C1, s.C2, s.CH1, s.CH2)); s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap")}; s.gr = {}
+        s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap")}
         if compile:
             import torch._dynamo.config as dc                                    # 同じ形の核を 小さい網・本番の大きさの両方で作るので、作り直しの上限を上げる（越えると 黙って遅い形へ落ちる）
             for k_ in ("recompile_limit", "cache_size_limit"):
                 if hasattr(dc, k_): setattr(dc, k_, 64)
         s.kernels(N, compile); s.marks(N)
+
+    def box(s, room):
+        """1周に届けられる線の数（箱）を決める。入りきらない送り手は 次の周へ回る。照らす時は広く、回す時は狭く（広いほど遅い）。グラフに撮る前に呼ぶ"""
+        assert not s.gr, "箱は グラフに撮る前に決める"; p, dg, dp, hid = s.bx; nh = len(hid); bx = lambda q, a: int(min(a.sum(), (q * a).sum() * room + 6 * math.sqrt((q * a * a).sum()) + a.max() + 1024)); s.C1, s.C2 = bx(p, dg), bx(p, dp)
+        mh = min(nh, int((4 * nh * .5 * STEP / 1000 + 24) * max(1, room / 1.25))); s.CH1, s.CH2 = int(mh * s.hl.float().mean()) + 1024, int(mh * dg[hid].mean()) + 1024; s.j1, s.j2, s.jh1, s.jh2 = (torch.arange(k, device=s.dev) for k in (s.C1, s.C2, s.CH1, s.CH2))
 
     def pack(s, N): return (N.recv >> 2) * 8 + s.code[N.bun.int()]
 
