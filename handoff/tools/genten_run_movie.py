@@ -1,18 +1,18 @@
 """genten_run_movie — 動画と音の暮らしで 奥が 長いつながりを使うようになるかを見る（みわ 12-31 09:01「アニメ見せるとか長い文脈の入力が要るとかじゃなくて？」・10:17「道具を作って」）。写しだけ・CPU だけ
   網：耳と目を どちらも左に差し、手前だけを 感覚ごとに分け、奥を広くした形（FORM r0,tg,lf,s1）・案8（NEARP=3 TOI=1）。くじ違いの網 6つ × 暮らし 2通り（動画をそのまま ／ 同じ動画を 0.8秒ごとに ばらばら）
-  使い方：python3 genten_run_movie.py 動画かフォルダ [分 120] [同時に何本 12] [乱数 0,1,2,3,4,5]。DUTY=0.8 で コアの使用率の上限。見るだけ：最後に look を付けると 変えた絵と音の様子だけを出して終わる
+  使い方：python3 genten_run_movie.py 動画かフォルダ [分。書かなければ 動画をちょうど1周] [同時に何本 12] [乱数 0,1,2,3,4,5]。DUTY=0.8 で コアの使用率の上限。見るだけ：最後に look を付けると 変えた絵と音の様子だけを出して終わる
   書き先 ~/genten_out/movie_動画の印_○min/結果.txt。Ctrl+C で全部止まる・終わった本は 回し直さない。動画と 変えた物は この機械の中だけに置く
 """
 import os, re, sys, time, subprocess
 H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H); LOOK = "look" in sys.argv[2:]; A = [a for a in sys.argv[1:] if a != "look"] + [None] * 4
 if not A[0]: sys.exit(__doc__)
 import genten_movie_in as I
-MIN = float(A[1] or 120); NP = int(A[2] or 12); SD = [int(x) for x in (A[3] or "0,1,2,3,4,5").split(",")]; DU = float(os.environ.get("DUTY", "0.8")); MD = ["そのまま", "ばらばら"]; Z = ["耳", "下", "中", "上", "目側の中", "目側の下", "目"]; ZN = ["耳のそば", "耳側の手前", "耳側の中", "奥", "目側の中", "目側の手前", "目のそば"]
+NP = int(A[2] or 12); SD = [int(x) for x in (A[3] or "0,1,2,3,4,5").split(",")]; DU = float(os.environ.get("DUTY", "0.8")); MD = ["そのまま", "ばらばら"]; Z = ["耳", "下", "中", "上", "目側の中", "目側の下", "目"]; ZN = ["耳のそば", "耳側の手前", "耳側の中", "奥", "目側の中", "目側の手前", "目のそば"]
 try: Q = I.make(A[0]); LEN = I.tell(Q)
 except AssertionError as e: sys.exit(f"\n{e}")
 if LOOK: sys.exit(0)
 if LEN < 200: sys.exit(f"\n動画が短すぎます（{LEN:.0f}秒）。合計 6分以上、できれば 20分以上")
-TEST = int(os.environ.get("TESTSEC", 120 if LEN >= 360 else 80)); O = os.path.join(os.path.expanduser("~"), "genten_out", f"movie_{os.path.basename(Q)[:-4]}_{MIN:g}min"); os.makedirs(O, exist_ok=True); JOB = [(m, s) for s in SD for m in MD]; TS = [t for t in (600,) if t < MIN * 60] + [int(MIN * 60)]; F = lambda j: f"{O}/{j[0]}_{j[1]}"
+TEST = int(os.environ.get("TESTSEC", 120 if LEN >= 360 else 80)); MIN = float(A[1]) if A[1] else int((LEN - TEST) / 6) / 10; O = os.path.join(os.path.expanduser("~"), "genten_out", f"movie_{os.path.basename(Q)[:-4]}_{MIN:g}min"); os.makedirs(O, exist_ok=True); JOB = [(m, s) for s in SD for m in MD]; TS = [t for t in (600,) if t < MIN * 30] + [int(MIN * 60)]; F = lambda j: f"{O}/{j[0]}_{j[1]}"
 ENV = dict(os.environ, ENTI="0", NOGPU="1", NEARP="3", TOI="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", FORM="r0,tg,lf,s1", TESTSEC=str(TEST)); [ENV.pop(k, None) for k in ("EYER", "LFY", "KH", "TH", "SAVE")]
 text = lambda j: open(F(j) + ".txt").read() if os.path.exists(F(j) + ".txt") else ""; fin = lambda j: "秒で計算" in text(j)
 
@@ -41,7 +41,7 @@ def run():
 
 def show():
     out = []; P = lambda x="": (print(x), out.append(x)); av = lambda v: "-" if not (w := [float(x) for x in v if x != "-"]) else f"{sum(w) / len(w):.2f}" + (f"（{len(w)}つ）" if len(w) < len(v) else "")
-    P(f"動画の暮らし・{MIN:g}分・動画 {LEN / 60:.1f}分（最後の {TEST}秒は 見せずに 測りだけに使う）・左に耳と目／手前だけ分ける／奥を広く・案8"); P("そろい ＝ 同じ物を2回見せて 同じ形になるか（0 でたらめ・1 同じ）。前後いらず ＝ 前後が違っても 同じ形か（1 ＝ 前後によらない・低いほど 前後で変わる ＝ 長いつながりを使う）。後ろ半分 ＝ 切れ目から 4秒（8秒の方）・20秒（40秒の方）より後だけ。- ＝ そろいが足りず測れない")
+    P(f"動画の暮らし・{MIN:g}分（{MIN * 60 / (LEN - TEST):.1f}周）・動画 {LEN / 60:.1f}分（最後の {TEST}秒は 見せずに 測りだけに使う）・左に耳と目／手前だけ分ける／奥を広く・案8"); P("そろい ＝ 同じ物を2回見せて 同じ形になるか（0 でたらめ・1 同じ）。前後いらず ＝ 前後が違っても 同じ形か（1 ＝ 前後によらない・低いほど 前後で変わる ＝ 長いつながりを使う）。後ろ半分 ＝ 切れ目から 4秒（8秒の方）・20秒（40秒の方）より後だけ。- ＝ そろいが足りず測れない")
     P("並び：" + "／".join(ZN))
     for m in MD:
         js = [(m, s) for s in SD if fin((m, s))]; P(f"■ 育て方：{m}（網 {len(js)}つ）")

@@ -1,6 +1,6 @@
 """genten_net_try_movie — 動画と音の暮らしで育て、奥が 長いつながりを使うかを見る（みわ 12-31 09:01・10:17）。写しだけ
   使い方：FORM=r0,tg,lf,s1 ENTI=0 NOGPU=1 NEARP=3 TOI=1 python3 genten_net_try_movie.py そのまま|ばらばら 乱数 秒（600,3600 のように並べてよい） 変えた動画.npz（genten_movie_in が書く）
-    そのまま ＝ 動画を順に流す（終わったら頭へ。始まりは くじ） ／ ばらばら ＝ 0.8秒ごとに切って 毎回くじの順に流す（中身は同じで 長いつながりだけが無い）
+    そのまま ＝ 動画を頭から順に流す（足りなければ頭へ戻る） ／ ばらばら ＝ 0.8秒ごとに切って くじの順に 1回ずつ流す（中身は同じで 長いつながりだけが無い）
   測り（学びを止めて）：動画の最後の 120秒（育てる時には見せない）を、そのまま・0.8秒・8秒・40秒で ばらばら、の4通りで 2回ずつ（Lerner 2011 と同じ形）。ほかに 声だけ・絵だけ を2回ずつ。0.8秒ごとの撃ちの形で比べる
     そろい ＝ 同じ物を2回見せた時、同じ瞬間の形が 違う瞬間より どれだけ似るか（0 ＝ でたらめ・1 ＝ まったく同じ）
     前後いらず ＝ 同じ 0.8秒が 前後の違う所に置かれても 同じ形か（1 ＝ 前後によらない ＝ 短い所・0 に近い ＝ 前後で変わる ＝ 長いつながりを使う所）。そろいが .06 に届かない所は「-」。「8秒の後ろ半分」は 切れ目から 4秒より後だけ・「40秒の後ろ半分」は 20秒より後だけで比べる ⇒ ここが 1 より低ければ それより昔のつながりを使っている
@@ -12,11 +12,11 @@ NS = [0]; B = 75; TL = max(1, round(float(os.environ.get("TESTSEC", 120)) * st /
 pm = lambda k, au=True, vi=True: torch.from_numpy(np.concatenate([2 + 58 * (EAR[k].astype(np.float32) / 255) if au else np.full(E, 2, np.float32), 1 + 25 * (EYE[k // 4].astype(np.float32) / 255) if vi else np.full(V, 1, np.float32)]).astype(np.float32) * np.float32(G.DT / 1000))
 
 
-def live(sec, g, at=[None]):
-    if at[0] is None: at[0] = int(g.integers(TR // B))
-    for i in range(int(sec * st) // B):
+def live(sec, g, od_=[]):
+    for i in range(round(sec * st / B)):
         if PG and i % 60 == 0: PG[1] += (i > 0) * 60 * B / st / 60; open(PG[0], "w").write(f"{PG[1]:.0f}")
-        j = at[0] if MODE == "そのまま" else int(g.integers(TR // B)); at[0] = (at[0] + 1) % (TR // B)
+        if not od_: od_ += list(range(TR // B)) if MODE == "そのまま" else g.permutation(TR // B).tolist()      # 1周ぶんの順。ばらばら も 同じ中身を 1周に1回ずつ
+        j = od_.pop(0)
         for k in range(j * B, j * B + B): N.step(pm(k))
 
 
