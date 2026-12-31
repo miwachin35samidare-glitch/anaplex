@@ -164,7 +164,7 @@ class Net:
             r = s.spk[q].mean() * 1000 / STEP; tf = 427. if j == 0 else 100.; s.sf[j] += (1 - math.exp(-STEP / tf)) * (r - s.sf[j]); s.ss[j] += (1 - math.exp(-STEP / 2000)) * (r - s.ss[j])
         v = (s.sf / s.ss.clamp(min=.3)).clamp(max=s.clip); s.S1, s.S2 = v[0].clone(), v[1].clone()
         if s.c["learn"]: s.hippo(); s.sweep()
-        s.old50 = torch.cat([s.pre50[None], s.old50[:-1]]); s.nstep += 1; return s.spk
+        s.old50 = torch.cat([s.pre50[None], s.old50[:-1]]); s.nstep += bool(s.c["learn"]); return s.spk      # 学ばない歩は 回りの数えを進めない（進めると、測りのあとに 総量を数えかけで戻し 重さが跳ねる。みわの了承 12-31 15:35）
 
     # ---- 海馬：撃った体に入る線・一枚へ出る線を いまの形へ寄せる ----
     def hippo(s):

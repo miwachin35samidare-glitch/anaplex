@@ -4,7 +4,9 @@
     TOI=0 で 案7・ONLY=speed で ②まで ／ 終わりの姿は ~/genten_out/big_○_乱数/net.pt に残し、分を増やして もう一度回すと 続きから
     CPU で通しだけ見る：SMALL=1 python3 genten_run_big.py 0.2
 """
-import os, sys, time, json; HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+import os, sys, time, json, resource
+for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k_] = "4"      # CPU は 4本まで（numpy の行列の掛け算も）
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
 import genten_net_try as G, genten_net_gpu as B
 A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".9")); ROOM = float(os.environ.get("ROOM", 1.25)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else 10
@@ -18,7 +20,11 @@ if not SMALL:
     if f_ < 7 * 2**30: sys.exit("GPU の空きが 7GiB より少ないので始めません（ほかの物を閉じてから もう一度）")
 
 
+def use(t0, c0): return f"CPU 平均 {(time.process_time() - c0) / max(time.time() - t0, 1e-9):.1f}本ぶん（{os.cpu_count()}本のうち）・RAM いま {int(open('/proc/self/statm').read().split()[1]) * 4096 / 2**30:.1f}GiB・ここまでの山 {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20:.1f}GiB"
+
+
 def main():
+    T0, C0 = time.time(), time.process_time()
     P(f"== {time.strftime('%m-%d %H:%M')} {'小さい網（通しの確かめ）' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}・左に耳と目／手前だけ分ける／奥を広く・乱数 {sd}")
     # ① 小さい網で照らす
     N = G.Net(G.small(seed=0, **FORM)); b = B.Big(N, dev, compile=not SMALL, room=5); ok = B.check(N, b, 42, P)
@@ -31,7 +37,7 @@ def main():
     for _ in range(8): N.step(p0)                                         # 始めの一斉の撃ちを過ごさせてから照らす
     if not B.check(N, s, 3, P, loose=True): sys.exit("⚠️ 本番の大きさで GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     s.put(N); [v.zero_() for v in s.cntr.values()]; del N.w, N.tag, N.recv, N.bun, N.hin; dz = s.c.get("dz", 1.)
-    P(f"体 {s.n:,}・入口 {s.nx:,}・線 {s.E:,}本・組み立て {time.time() - t:.0f}秒・1周の箱 {s.C1:,}本")
+    P(f"体 {s.n:,}・入口 {s.nx:,}・線 {s.E:,}本・組み立て {time.time() - t:.0f}秒・1周の箱 {s.C1:,}本"); P(f"  ここまで {use(T0, C0)}")
     if not SMALL: s.capture()
     E_, V = s.c["ears"], s.c["eyes"]; q = np.random.default_rng(sd + 50); sym = (q.random((8, 40)) < .25).astype(float); seq = q.integers(8, size=(6, 6)); pic = (q.random((6, V)) < .2).astype(float); PIN = {}
     def pin(w, v, j):                                                     # 名前 w の j 番目の音・絵 v（−1 ＝ 無し）
@@ -72,7 +78,7 @@ def main():
         for nm, z in Z: P(f"   {nm}（{int(z.sum()):,}体） {dec(a[:, z], la):.2f}／{dec(b[:, z], lb):.2f}／{cross(a[:, z], la, b[:, z], lb):.2f}・ばらつき {(vary(a, la, z) + vary(b, lb, z)) / 2:.1f}")
         P(f"   表現の体 平均 {(a.mean() + b.mean()) / 2 / (72 / st):.2f}Hz・一度も撃たない体 {((a.sum(0) + b.sum(0)) == 0).mean():.0%}")
     def live(a, b, g):
-        c0 = {k: int(v) for k, v in s.cntr.items()}; hot = 0; n = int((b - a) * st); t1 = time.time(); acc_ = torch.zeros((), device=s.dev); top = 0.; base[0] = None; h0 = len(H)
+        c0 = {k: int(v) for k, v in s.cntr.items()}; hot = 0; n = int((b - a) * st); t1 = time.time(); c1 = time.process_time(); acc_ = torch.zeros((), device=s.dev); top = 0.; base[0] = None; h0 = len(H)
         for i in range(n):
             if i % 72 == 0: w = int(g.integers(6))
             if i == 400: base[0] = float(np.median(H[h0 + 100:h0 + 400]))
@@ -81,7 +87,7 @@ def main():
                 hz = float(acc_) / 100 * st; acc_.zero_(); top = max(top, hz); hot = hot + 1 if hz > 40 or hz != hz else 0
                 if hot >= 5: raise RuntimeError(f"表現の体が 5秒より長く {hz:.0f}Hz を越えたので止めました")
                 print(f"\r  網の中 {(a + (i + 1) / st) / 60:.1f}分・いま {hz:.1f}Hz・1歩 {np.median(H[-100:]):.1f}ms・あと 約{(n - i) * (time.time() - t1) / (i + 1) / 60:.0f}分   ", end="", flush=True)
-        c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; P(f"  {a / 60:g}〜{b / 60:g}分：1歩 中央 {np.median(H[-n:]):.2f}ms・いちばん上がった1秒 {top:.1f}Hz・次の周へ回した送り手 {c['carry']:,}・海馬の取りこぼし {c['lost']:,}・付け替え {c['swap']:,}本")
+        c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; P(f"  {a / 60:g}〜{b / 60:g}分：1歩 中央 {np.median(H[-n:]):.2f}ms・いちばん上がった1秒 {top:.1f}Hz・次の周へ回した送り手 {c['carry']:,}・海馬の取りこぼし {c['lost']:,}・付け替え {c['swap']:,}本"); P(f"  この間 {use(t1, c1)}")
     g = np.random.default_rng([sd + 7, int(done)]); T = [x for x in (120., 600., 1800., 3600., 7200.) if x < MIN * 60] + [MIN * 60]; T = [x for x in T if x > done]
     if not done: test(0)
     for x in T: live(done, x, g); done = x; test(x); torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt)
