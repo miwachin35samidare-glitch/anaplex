@@ -144,7 +144,7 @@ class Net:
             below, above, farf = road(er, -1, below), road(rep, 1, above), road(rep, -1, any_of(far))
         else: farf = any_of(far)
         if s.on & {"sp", "s1"}:                                               # sp：手前と中を 感覚ごとに分ける ／ s1：手前だけ分け、中は混ぜる。分けた所の体は、同じ側の体か それより奥の体からだけ受ける（下から・遠く・予測。近くの線は そのまま）
-            lim = 11.5 if "sp" in s.on else 6.
+            lim = (11.5 if "sp" in s.on else 6.) * c.get("dz", 1.)
             def split(f):
                 def h(r):
                     o = f(r)
@@ -212,9 +212,11 @@ class Net:
         if "m1" in s.on: B[:] = [(*b[:5], "E", *b[6:]) if b[5] == "O" else b for b in B]
         s.b_out = torch.as_tensor(np.array([b[0] == "表現 → 出口" for b in B]), device=dev); s.names = [b[0] for b in B]; snd, rcv, bun, w = [], [], [], []; cnt = np.zeros((n, 5)); jit = np.exp(g.normal(-.02, .2, n)); s.lines = []
         for j, (nm, R, f, m, p, rule, gr, nr) in enumerate(B):
-            m_ = np.maximum(1, np.round(m * jit[R])).astype(int); r = np.repeat(R, m_); x = f(r); snd.append(x); rcv.append(r); bun.append(np.full(len(r), j, np.uint8)); co = 4 if p == 3 and rule == "P" else gr if rule != "I" else p + 1; np.add.at(cnt, (r, co), 1); s.lines.append(len(r))
-            w.append(np.exp(g.normal(-.111, .47, len(r))) if rule != "P" else 2 * g.random(len(r)))
-        snd, rcv, bun, w = (np.concatenate(v) for v in (snd, rcv, bun, w)); s.E = E = len(snd); bp = np.array([b[4] for b in B]); br = np.array([RULES[b[5]] for b in B]); bg = np.array([b[6] for b in B]); co = np.where(br[bun] == 1, 4, np.where(br[bun] == 2, bp[bun] + 1, bg[bun]))
+            m_ = np.maximum(1, np.round(m * jit[R])).astype(int); r = np.repeat(R, m_); x = f(r); (x, r) = (x.astype(np.int32), r.astype(np.int32)) if c.get("lean") else (x, r); snd.append(x); rcv.append(r); bun.append(np.full(len(r), j, np.uint8)); co = 4 if p == 3 and rule == "P" else gr if rule != "I" else p + 1; np.add.at(cnt, (r, co), 1); s.lines.append(len(r))
+            v_ = np.exp(g.normal(-.111, .47, len(r))) if rule != "P" else 2 * g.random(len(r)); w.append(v_.astype(np.float32) if c.get("lean") else v_); del v_, x, r
+        L_ = [snd, rcv, bun, w]; del snd, rcv, bun, w
+        for i_ in range(4): L_[i_] = np.concatenate(L_[i_])                   # lean：1つずつ つないで 元を捨てる（本番の大きさは 線が 1億本を越える）
+        snd, rcv, bun, w = L_; del L_; s.E = E = len(snd); bp = np.array([b[4] for b in B], np.int16); br = np.array([RULES[b[5]] for b in B], np.int16); bg = np.array([b[6] for b in B], np.int16); co = np.where(br[bun] == 1, 4, np.where(br[bun] == 2, bp[bun] + 1, bg[bun]))
         for a_, b_ in s.merge.items(): bun[bun == a_] = b_; s.lines[b_] += s.lines[a_]; s.lines[a_] = 0
         # 組が1つしか無い受け手は その組が総量を全部持つ
         for a_, b_ in ((0, 1), (1, 0)): m_ = (cnt[:, a_] == 0) & (cnt[:, b_] > 0); S0[m_, b_] += S0[m_, a_]; S0[m_, a_] = 0
@@ -223,10 +225,12 @@ class Net:
         if e3:
             for q_, v in ((CRY, (c.get("emJc", 20.), c["emD"], 20., 0)), (LAU, (c.get("emJl", 12.), c.get("emDl", c["emD"]), 20., 0)), (CRI, (0, c["emDi"], 0, 0)), (LAI, (0, c["emDi"], 0, 0))): S0[cls == q_] = v
             if "e4" in s.on: S0[cls == OUT, 0] = S0[cls == OUT, 0].max(); S0[cls == OUT, 1] = np.where(cnt[cls == OUT, 1] > 0, c.get("emOut", 30.), 0)
-        S0 = np.c_[S0, np.full(n, .01 * 200)]; unit = np.where(cnt > 0, S0 / np.maximum(cnt, 1), 0); w = w * unit[rcv, co]
+        S0 = np.c_[S0, np.full(n, .01 * 200)]; unit = np.where(cnt > 0, S0 / np.maximum(cnt, 1), 0); w = w * (unit.astype(np.float32) if c.get("lean") else unit)[rcv, co]; del co
         if c.get("nearF"):                                                # 一枚どうしの線（近く・遠く）を 別の組（列4。表現の体は 使っていない）へ分ける：始めの重さは同じまま
             nf = np.array([b[0] in ("表現 → 表現（近く）", "表現 → 表現（遠く）") for b in B]); q_ = np.bincount(rcv[nf[bun]], minlength=n).astype(float); R_ = np.flatnonzero(cls == REP); assert (cnt[R_, 4] == 0).all(); S0[R_, 4] = (unit[:, 1] * q_)[R_]; S0[R_, 1] -= S0[R_, 4]; cnt[R_, 4] = q_[R_]; cnt[R_, 1] -= q_[R_]
-        od = np.lexsort((g.random(E), bp[bun] != 3, snd)); snd, rcv, bun, w = snd[od], rcv[od], bun[od], w[od]; p3 = bp[bun] == 3
+        if c.get("lean"): k_ = (snd.astype(np.uint64) * 2 + (bp[bun] != 3)) << np.uint64(40); k_ |= g.integers(0, 1 << 40, E, dtype=np.uint64); od = np.argsort(k_); del k_      # 送り手 → 予測の線が先 → くじ の順（lexsort と同じ並べ方。くじの引き方だけ違う）
+        else: od = np.lexsort((g.random(E), bp[bun] != 3, snd))
+        snd, rcv, bun, w = snd[od], rcv[od], bun[od], w[od]; p3 = bp[bun] == 3
         s.start = s.i(np.r_[0, np.cumsum(np.bincount(snd, minlength=N))]); s.deg = s.start[1:] - s.start[:-1]; s.degp = s.i(np.bincount(snd[p3], minlength=N))
         s.recv = torch.as_tensor((rcv * 4 + bp[bun]).astype(np.int32), device=dev); s.w = s.f(w); s.bun = torch.as_tensor(bun, device=dev); s.tag = torch.zeros(E, device=dev); s.w0 = s.w.clone() if E < 5e6 else None
         s.br, s.bco, s.bnear = s.i(br), s.i(np.where(br == 1, 4, np.where(br == 2, bp + 1, bg))), torch.as_tensor(np.array([bool(b[7]) for b in B]), device=dev)
@@ -299,7 +303,7 @@ class Net:
         v = (s.sf / s.ss.clamp(min=.3)).clamp(max=s.clip); s.S1, s.S2 = v[0].clone(), v[1].clone()
         if s.c.get("s1med"): s.sm = s.sm * torch.exp(STEP / 60000 * torch.sign(s.sf[0] - s.sm)); s.S1 = (s.sf[0] / s.sm.clamp(min=.3)).clamp(max=s.clip)
         if s.c["learn"]: s.hippo(); s.sweep()
-        s.old50 = torch.cat([s.pre50[None], s.old50[:-1]]); s.nstep += 1; return s.spk
+        s.old50 = torch.cat([s.pre50[None], s.old50[:-1]]); s.nstep += bool(s.c["learn"]); return s.spk      # 学びの回りの数え：学ばない歩は進めない（進めると、回りの途中で測りを挟んだ時に 総量を数えかけのまま戻し、重さが 2倍前後に跳ねた。12-31。本体にも同じ所がある）
 
     # ---- 海馬：撃った体に入る線・一枚へ出る線を いまの形へ寄せる ----
     def hippo(s):

@@ -26,6 +26,8 @@
 | genten_net_try_blur.py | 絵と名前を食い違わせ、絵をぼかすと 奥が音へ寄るかを測る |
 | genten_net_try_share.py | 中と奥へ入る線の太さのうち 耳の側が何割かを数え、揃えた時の当てを測る |
 | genten_run_life.py | **arkhe 用**。目と耳を一緒に使う暮らしを 長く回す（左に耳と目・手前だけ分ける・奥を広く。既定 2時間・乱数6つ） |
+| genten_net_gpu.py | 写しを GPU で回す形（同じ答え。check で照らす） |
+| genten_run_big.py | **arkhe 用（GPU）**。本番の大きさで 答えを照らす → 1歩の時間と VRAM → 絵と名前の暮らし。続きから回せる |
 | genten_run_movie.py | **arkhe 用**。音つきの動画の暮らし（そのまま／0.8秒ごとに ばらばら）で育て、奥が 長いつながりを使うかを測る。先に look で 変えた絵を見る |
 | genten_movie_in.py・genten_net_try_movie.py | その中身。動画を 目と耳の強さに変える・1本ぶんの計算 |
 | genten_run_swap.py | **arkhe 用**。束の入れ替えを まとめて回す |
