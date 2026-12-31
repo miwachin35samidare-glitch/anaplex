@@ -11,6 +11,15 @@ import genten_net_try as G, genten_elem as GE
 DT, CYC, STEP = G.DT, G.CYC, G.STEP
 
 
+_G = [None]
+
+
+def the_guard():
+    import genten_guard
+    if _G[0] is None: _G[0] = genten_guard.Guard()
+    return _G[0]
+
+
 class Big:
     def __init__(s, N, dev="cuda", compile=True, room=1.25):
         c = s.c = N.c; assert s_ok(N), "まだ対応していない項目"; s.dev = dev = torch.device(dev); s.n, s.N, s.nx, s.E, s.ns = N.n, N.N, N.nx, N.E, N.ns; n, NN, E = s.n, s.N, s.E
@@ -29,7 +38,7 @@ class Big:
         s.C = (E + N.ROUND - 1) // N.ROUND; s.U, s.UX, s.Q, s.A = z(CYC, n), z(CYC, s.nx), z(s.C), z(1, dt=torch.long); s.ar = torch.arange(s.C, device=dev); s.m = z(1, dt=torch.long)
         # ---- 箱の大きさ：ふだんの率での見込み × room ＋ 6σ ----
         r_ = np.full(NN, 15.); r_[:n] = np.where(np.isin(N.cls, (G.INS, G.IND, G.HS, G.HD, G.S1I, G.S2I, G.S3I)), 4.7, 3.3); r_[n:] = np.where(np.arange(s.nx) < c["ears"], 15., 6.); p = r_ * DT / 1000; dg, dp = N.deg.numpy().astype(float), N.degp.numpy().astype(float)
-        s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); NN2 = 2 * NN; s.deg2 = torch.cat([s.deg - s.degp, s.degp]); s.l1, s.c1, s.l2, s.c2 = z(NN2, dt=s.deg.dtype), z(NN2, dt=torch.long), z(NN, dt=s.deg.dtype), z(NN, dt=torch.long); s.need = z(2, dt=torch.long); s.ci = z(1, dt=torch.long); s.h1, s.hc1, s.h2, s.hc2 = (z(len(hid), dt=torch.long) for _ in range(4)); s.hL = z(len(hid)); s.pick = {}; s.tm = None; s.guard = None      # guard：画面を止めない守り（genten_guard）。撮る・測る時に1つずつ待って休む
+        s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); NN2 = 2 * NN; s.deg2 = torch.cat([s.deg - s.degp, s.degp]); s.l1, s.c1, s.l2, s.c2 = z(NN2, dt=s.deg.dtype), z(NN2, dt=torch.long), z(NN, dt=s.deg.dtype), z(NN, dt=torch.long); s.need = z(2, dt=torch.long); s.ci = z(1, dt=torch.long); s.h1, s.hc1, s.h2, s.hc2 = (z(len(hid), dt=torch.long) for _ in range(4)); s.hL = z(len(hid)); s.pick = {}; s.tm = None; s.duty = float(os.environ.get("ANAPLEX_DUTY", .85)); s.dt = 0.; s.guard = the_guard() if s.dev.type == "cuda" else None      # 画面を止めない守り（genten_guard）。GPU なら 必ず立つ。1歩・撮る・測る のどれも 1つずつ待って休む
         s.snd = torch.cat([torch.repeat_interleave(torch.arange(NN, dtype=torch.int32), N.deg.cpu().long()), torch.zeros(1, dtype=torch.int32)]).to(dev)      # 線ごとの送り手（付け替えても 送り手は動かない）
         s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap")}
         if compile:
@@ -136,12 +145,14 @@ class Big:
     def run(s, nm, *a):
         g = s.gr.get((nm, *a)); f = g.replay if g is not None else lambda: getattr(s, nm)(*a)
         if s.tm is None: return f()
-        sy = torch.cuda.synchronize if s.dev.type == "cuda" else (lambda: None); sy(); t = time.perf_counter(); f(); sy(); v = s.tm.setdefault((nm, *a), [0., 0]); v[0] += time.perf_counter() - t; v[1] += 1
+        sy = s.guard.sync if s.guard else (lambda: None); sy(); t = time.perf_counter(); f(); sy(); v = s.tm.setdefault((nm, *a), [0., 0]); v[0] += time.perf_counter() - t; v[1] += 1
 
     def prof(s, f, steps):
         """部品ごとの時間（1つずつ終わりを待つので、合計は ふだんの1歩より長い）。f(i) ＝ 1歩"""
         s.tm = {}
-        for i in range(steps): f(i)
+        for i in range(steps):
+            f(i)
+            if s.guard: time.sleep(.003)
         r, s.tm = s.tm, None; J = dict(pre="数える", fire="届ける＋体", late="もう一度訪ねる", post="信号", hipp="海馬", last="重さへ移す・付け替え"); bx = dict(fire=0, late=1, hipp=2); o = {}
         for (nm, *a), (t, c) in r.items(): u = o.setdefault(nm, [0., []]); u[0] += t; u[1].append((f"{s.sz[bx[nm]][a[-1]].shape[0] / 1e4:.0f}万 " if nm in bx else "総量の回 " if nm == "last" and a[0] else "") + f"{t / c * 1000:.2f}ms×{c / steps:.2g}回")
         return f"{sum(u[0] for u in o.values()) / steps * 1000:.1f}ms ＝ " + "・".join(f"{J[k]} {u[0] / steps * 1000:.1f}（{'、'.join(sorted(u[1]))}）" for k, u in o.items())
@@ -150,7 +161,7 @@ class Big:
         """届ける箱ごとに 下書きの枚数を測って選ぶ（1 ＝ torch に任せる）。答えは同じで 速さだけ違う。一度測ったら path に残す"""
         import json; key = "/".join(str(j.shape[0]) for j in s.sz[0]); old = json.load(open(path)) if path and os.path.exists(path) else {}
         if key in old: s.KD = old[key]; say("  下書きの枚数（前に測った物）：" + "/".join(map(str, s.KD))); return
-        sy = torch.cuda.synchronize if s.dev.type == "cuda" else (lambda: None); g = np.random.default_rng(0); d2 = s.deg2.cpu().numpy(); out = []
+        sy = s.guard.sync if s.guard else (lambda: None); g = np.random.default_rng(0); d2 = s.deg2.cpu().numpy(); out = []
         for i, j in enumerate(s.sz[0]):
             o = g.permutation(len(d2)); m = np.cumsum(d2[o]) <= .75 * j.shape[0]; l = np.zeros_like(d2); l[o[m]] = d2[o[m]]; l = torch.as_tensor(l, device=s.dev); c = l.cumsum(0); T = {}      # 箱の 75% が埋まる数の送り手を くじで撃たせる
             for K in (1, 8, 16, 32, 64):
@@ -169,6 +180,11 @@ class Big:
     def read(s): return s.guard.wait(s.need.tolist) if s.guard else s.need.tolist()
 
     def step(s, pin, draw=True):
+        """1歩。GPU なら 終わりを待ち、掛かった時間（s.dt 秒）に合わせて休む"""
+        if s.guard is None or s.tm is not None: return s.step_(pin, draw)
+        t = time.perf_counter(); y = s.step_(pin, draw); s.guard.sync(); s.dt = time.perf_counter() - t; time.sleep(max(.001, s.dt * (1 / s.duty - 1))); return y
+
+    def step_(s, pin, draw=True):
         learn = bool(s.c["learn"]); k, rd = s.nstep % s.ROUND, s.nstep // s.ROUND; acc = learn and rd % s.NORM == 0
         if not hasattr(s, "tf"): s.tf = torch.tensor([427., 100., 100.], device=s.dev); s.tp.fill_(s.t)
         s.pin.copy_(torch.as_tensor(pin, dtype=torch.float32), non_blocking=False); s.base.fill_(k * s.C); s.m.fill_(min(s.C, s.E - k * s.C)); s.run("pre", learn, draw)

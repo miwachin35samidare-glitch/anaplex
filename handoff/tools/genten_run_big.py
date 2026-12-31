@@ -1,6 +1,6 @@
 """genten_run_big — 本番の大きさ（一枚 224×192 ＝ 43,008体・線 約1.2億本）の写しを GPU で回す（arkhe 用。計画の段3「器」。みわ 12-31 14:36「いいけど」）
   順：① 小さい網で GPU の答えが CPU の写しと合うかを照らす（合わなければ止まる）② 本番の大きさを組んで 1歩の時間と VRAM ③ 目と耳を一緒に使う暮らし（絵と名前）で 0・2・10分の姿
-  使い方：python3 genten_run_big.py [分 10] [乱数 0]   GPU は 1歩ごとに終わりを待って休む（ANAPLEX_DUTY 既定 .85。3秒返らなければ 見張りが落とす）・遅くなったら／撃ちが跳ねたら 自分で止まる
+  使い方：python3 genten_run_big.py [分 10] [乱数 0]   GPU は 1歩ごとに終わりを待って休む（ANAPLEX_DUTY 既定 .85。1秒返らなければ 見張りが落とす）・遅くなったら／撃ちが跳ねたら 自分で止まる
     HIPK：海馬 → 表現 の1本の強さを 本数で割る基準（既定 20 ＝ 小さい網の本数。0 ＝ 12-31 16時の 崩れた形）
     TOI=0 で 案7・ONLY=speed で ②まで ／ 終わりの姿は ~/genten_out/big_○_乱数/net.pt に残し、分を増やして もう一度回すと 続きから（FRESH=1 なら 始めから）。2分の姿は net_2分.pt にも残す（genten_run_big_look の比べる相手）
     CPU で通しだけ見る：SMALL=1 python3 genten_run_big.py 0.2
@@ -9,11 +9,11 @@ import os, sys, time, json, resource, shutil
 for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k_] = "4"      # CPU は 4本まで（numpy の行列の掛け算も）
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
-import genten_guard, genten_net_try as G, genten_net_gpu as B
+import genten_net_try as G, genten_net_gpu as B
 A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".85")); ROOM = float(os.environ.get("ROOM", 5)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else int(os.environ.get("RP", 5))
 HIPK = int(os.environ.get("HIPK", 20)); O = os.path.join(os.path.expanduser("~"), "genten_out", f"{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}{'そろえ' if HIPK else ''}_{sd}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; FORM = dict(try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0, hipK=HIPK); torch.set_num_threads(2 if SMALL else 4)
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 20, flush=True); LOG.write(x + "\n"); LOG.flush()
-GD = genten_guard.Guard(on=not SMALL); sync = GD.sync
+GD = None if SMALL else B.the_guard()
 if not SMALL:
     if not torch.cuda.is_available(): sys.exit("GPU が見えません")
     import torch._inductor.config as _ic; _ic.assert_indirect_indexing = False                    # RX 9070 XT で assert 入りの核が起動できない（版77 と同じ）
@@ -28,14 +28,14 @@ def main():
     T0, C0 = time.time(), time.process_time()
     P(f"== {time.strftime('%m-%d %H:%M')} {'小さい網（通しの確かめ）' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}{f"・海馬の戻りの合計をそろえる（基準 {HIPK}本）" if HIPK else ""}・左に耳と目／手前だけ分ける／奥を広く・乱数 {sd}")
     # ① 小さい網で照らす
-    N = G.Net(G.small(seed=0, **FORM)); b = B.Big(N, dev, compile=not SMALL, room=5); b.guard = GD
+    N = G.Net(G.small(seed=0, **FORM)); b = B.Big(N, dev, compile=not SMALL, room=5)
     if not SMALL: b.capture(learn=(True,), draw=(False,))
     ok = B.check(N, b, 42, P)
     if not ok: sys.exit("⚠️ GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     del N, b
     if not SMALL: torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats()
     # ② 本番の大きさ
-    t = time.time(); print("本番の大きさを組んでいます（2分ほど・RAM 7GB ほど）", flush=True); N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", **FORM, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=ROOM); p0 = B.pins(N, np.random.default_rng(1)); s.guard = GD
+    t = time.time(); print("本番の大きさを組んでいます（2分ほど・RAM 7GB ほど）", flush=True); N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", **FORM, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=ROOM); p0 = B.pins(N, np.random.default_rng(1))
     for _ in range(8): N.step(p0)                                         # 始めの一斉の撃ちを過ごさせてから照らす
     if not SMALL: print("計算の核を作っています（初めてだけ 数分）", flush=True); s.tune(os.path.join(os.path.dirname(O), "big_下書き.json"), say=P); s.capture(draw=(False, True))
     ok = B.check(N, s, 3, P); N.c["learn"] = 0; ok = B.check(N, s, 2, P) and ok; N.c["learn"] = 1
@@ -49,8 +49,7 @@ def main():
         return PIN[k]
     H, base, rep_ = [], [None], torch.as_tensor(s.cls == G.REP, device=s.dev)
     def go(p):
-        t1 = time.perf_counter(); y = s.step(p); sync(); dt = time.perf_counter() - t1; H.append(dt * 1000)
-        if DUTY < 1 and not SMALL: time.sleep(dt * (1 / DUTY - 1))
+        t1 = time.perf_counter(); y = s.step(p); H.append((s.dt or time.perf_counter() - t1) * 1000)
         if base[0] and len(H) % 20 == 0 and np.median(H[-9:]) > max(2.5 * base[0], 80): raise RuntimeError(f"1歩が はじめの 2.5倍より遅くなったので止めました（{np.median(H[-9:]):.1f}ms）")
         return y
     pt = f"{O}/net.pt"; done = 0.

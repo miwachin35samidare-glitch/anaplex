@@ -1,5 +1,6 @@
 """genten_guard — GPU を使う道具の守り（画面を止めない）。12-31 22:37 に画面が落ちたあとに作った
-  g = Guard()：別のプロセスの見張りを立てる。g.sync()：GPU の終わりを待つ。待ちが LIMIT 秒（既定 3）を越えたら 見張りが この道具を落とす（画面の仕事は 10秒待つと GPU がリセットされる）
+  g = Guard()：別のプロセスの見張りを立てる。g.sync()：GPU の終わりを待つ。待ちが LIMIT 秒（既定 1）を越えたら 見張りが この道具を落とす。arkhe は 画面の仕事が 3秒ほど待たされると GPU をリセットする（12-31 22:35 の記録で 3〜4秒おき）
+  立てると、GPU の値を読む所（.cpu・.item・.tolist・int()・float()・bool()）の待ちも 見張りに入る。genten_net_gpu.Big は GPU なら 自分で立て、1歩ごとに 待って休む ⇒ 道具の側で入れ忘れても効く
   g.do(f, duty)：f を GPU へ投げ、終わりを待ち、掛かった時間に合わせて休む（グラフに撮る時・測る時・まとめて写す時も これを通す。休みなしで続けて投げない）
 """
 import mmap, os, subprocess, sys, tempfile, time
@@ -19,17 +20,25 @@ while True:
 
 
 class Guard:
-    def __init__(s, on=True, limit=float(os.environ.get("GPU_LIMIT", 3)), sync=None):
-        import struct; s.on, s.st = on, struct; s.f = tempfile.NamedTemporaryFile(prefix="genten_guard_"); s.f.write(b"\0" * 8); s.f.flush(); s.m = mmap.mmap(s.f.fileno(), 8); s._sync = sync
+    def __init__(s, on=True, limit=float(os.environ.get("GPU_LIMIT", 1)), sync=None):
+        import struct; s.on, s.st, s.busy = on, struct, False; s.f = tempfile.NamedTemporaryFile(prefix="genten_guard_"); s.f.write(b"\0" * 8); s.f.flush(); s.m = mmap.mmap(s.f.fileno(), 8); s._sync = sync
         if on and sync is None: import torch; s._sync = torch.cuda.synchronize
+        if on and sync is None: s.patch()
         s.p = subprocess.Popen([sys.executable, "-c", WATCH, s.f.name, str(os.getpid()), str(limit)]) if on else None
+
+    def patch(s):
+        import torch; T = torch.Tensor
+        for k in ("cpu", "item", "tolist", "__int__", "__float__", "__bool__"):
+            f = getattr(T, k)
+            def g(x, *a, f=f, **kw): return s.wait(lambda: f(x, *a, **kw)) if x.is_cuda and not s.busy else f(x, *a, **kw)
+            setattr(T, k, g)
 
     def wait(s, f):
         """f ＝ GPU の終わりを待つ所（読み出しも）。待っている間だけ 見張りの時計を進める"""
         if not s.on: return f()
-        s.m[:8] = s.st.pack("d", time.monotonic())
+        s.busy = True; s.m[:8] = s.st.pack("d", time.monotonic())
         try: return f()
-        finally: s.m[:8] = s.st.pack("d", 0.)
+        finally: s.m[:8] = s.st.pack("d", 0.); s.busy = False
 
     def sync(s):
         if s.on: s.wait(s._sync)
