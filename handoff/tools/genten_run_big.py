@@ -37,7 +37,7 @@ def main():
     # ② 本番の大きさ
     t = time.time(); print("本番の大きさを組んでいます（2分ほど・RAM 7GB ほど）", flush=True); N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", **FORM, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=ROOM); p0 = B.pins(N, np.random.default_rng(1))
     for _ in range(8): N.step(p0)                                         # 始めの一斉の撃ちを過ごさせてから照らす
-    if not SMALL: print("計算の核を作っています（初めてだけ 数分）", flush=True); s.capture(draw=(False, True))
+    if not SMALL: print("計算の核を作っています（初めてだけ 数分）", flush=True); s.tune(os.path.join(os.path.dirname(O), "big_下書き.json"), say=P); s.capture(draw=(False, True))
     ok = B.check(N, s, 3, P); N.c["learn"] = 0; ok = B.check(N, s, 2, P) and ok; N.c["learn"] = 1
     if not ok: sys.exit("⚠️ 本番の大きさで GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     s.put(N); [v.zero_() for v in s.cntr.values()]; del N.w, N.tag, N.recv, N.bun, N.hin; dz = s.c.get("dz", 1.)
@@ -59,7 +59,7 @@ def main():
         keep = s.state()
         k0 = {k: int(v) for k, v in s.cntr.items()}; n_ = 60 if SMALL else 300
         for i in range(n_): go(pin(i // 72 % 6, i // 72 % 6, i // 9 % 8))
-        r = np.array(H[n_ // 5:]); c = {k: int(v) - k0[k] for k, v in s.cntr.items()}; P(f"1歩 平均 {r.mean():.2f}ms・中央 {np.median(r):.2f}ms・95% {np.percentile(r, 95):.2f}ms（平均で 実時間 10.67ms の {r.mean() / G.STEP * 100:.0f}%、休み込み {r.mean() / G.STEP / DUTY * 100:.0f}%）・届けた線 {c['lines'] / n_:,.0f}本／歩・次の周へ回した送り手 {c['carry']}・海馬の取りこぼし {c['lost']}" + ("" if SMALL else f"・VRAM 使用の山 {torch.cuda.max_memory_allocated() / 2**30:.2f}GiB・取り置き {torch.cuda.max_memory_reserved() / 2**30:.2f}GiB")); s.restore(keep); H.clear(); base[0] = None; P("  箱の選ばれ方（届ける・もう一度・海馬へ・海馬から の 小/中/大）" + "・".join("/".join(str(s.pick.get((b_, k_), 0)) for k_ in range(len(s.FR))) for b_ in range(4))); P("  内わけ：" + s.prof(lambda i: s.step(pin(0, 0, i // 9 % 8)), 40)); P("  " + s.parts()); s.restore(keep)
+        r = np.array(H[n_ // 5:]); c = {k: int(v) - k0[k] for k, v in s.cntr.items()}; P(f"1歩 平均 {r.mean():.2f}ms・中央 {np.median(r):.2f}ms・95% {np.percentile(r, 95):.2f}ms（平均で 実時間 10.67ms の {r.mean() / G.STEP * 100:.0f}%、休み込み {r.mean() / G.STEP / DUTY * 100:.0f}%）・届けた線 {c['lines'] / n_:,.0f}本／歩・次の周へ回した送り手 {c['carry']}・海馬の取りこぼし {c['lost']}" + ("" if SMALL else f"・VRAM 使用の山 {torch.cuda.max_memory_allocated() / 2**30:.2f}GiB・取り置き {torch.cuda.max_memory_reserved() / 2**30:.2f}GiB")); s.restore(keep); H.clear(); base[0] = None; P("  箱の選ばれ方（届ける・もう一度・海馬へ・海馬から の 小さい順）" + "・".join("/".join(str(s.pick.get((b_, k_), 0)) for k_ in range(len(s.sz[b_]))) for b_ in range(4))); P("  内わけ：" + s.prof(lambda i: s.step(pin(0, 0, i // 9 % 8)), 40)); s.restore(keep)
     if os.environ.get("ONLY") == "speed": return
     # ③ 暮らし
     rep = np.flatnonzero(s.cls == G.REP); rt = torch.as_tensor(rep, device=s.dev); dp = s.depth[rep] / dz; L_ = s.side[rep] == 0; Z = [("耳のそば", L_ & (dp <= .5)), ("耳側の手前", L_ & (dp > .5) & (dp <= 6)), ("耳側の中", L_ & (dp > 6) & (dp <= 11.5)), ("奥", dp > 11.5), ("目側の中", ~L_ & (dp > 6) & (dp <= 11.5)), ("目側の手前", ~L_ & (dp > .5) & (dp <= 6)), ("目のそば", ~L_ & (dp <= .5))]

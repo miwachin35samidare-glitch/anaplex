@@ -41,7 +41,7 @@ class Big:
     def box(s, room):
         """1周に届けられる線の数（箱）を決める。入りきらない送り手は 次の周へ回る。照らす時は広く、回す時は狭く（広いほど遅い）。グラフに撮る前に呼ぶ"""
         assert not s.gr, "箱は グラフに撮る前に決める"; p, dg, dp, hid = s.bx; nh = len(hid); bx = lambda q, a: int(min(a.sum(), (q * a).sum() * room + 6 * math.sqrt((q * a * a).sum()) + a.max() + 1024)); s.C1, s.C2 = bx(p, dg), bx(p, dp)
-        mh = min(nh, int((4 * nh * .5 * STEP / 1000 + 24) * max(1, room / 1.25))); s.CH1, s.CH2 = int(mh * s.hl.float().mean()) + 1024, int(mh * dg[hid].mean()) + 1024; s.FR = (.09, .3, 1.) if s.n > 20000 else (.25, 1.); s.sz = [[torch.arange(max(1024, int(k * f)) if f < 1 else k, device=s.dev) for f in s.FR] for k in (s.C1, s.C2, s.CH1, s.CH2)]      # 箱は 小・中・大。周ごとに 届ける本数を先に数え、入る中で いちばん小さい箱で計算する（12-31 夜。毎周 大の箱を回して 5.6倍遅かった）
+        mh = min(nh, int((4 * nh * .5 * STEP / 1000 + 24) * max(1, room / 1.25))); s.CH1, s.CH2 = int(mh * s.hl.float().mean()) + 1024, int(mh * dg[hid].mean()) + 1024; FR = (.09, .3, 1.) if s.n > 20000 else (.25, 1.); FD = (.05, .09, .16, .3, .55, 1.) if s.n > 20000 else (.25, 1.); s.sz = [[torch.arange(max(1024, int(k * f)) if f < 1 else k, device=s.dev) for f in F] for k, F in ((s.C1, FD), (s.C2, FR), (s.CH1, FR), (s.CH2, FR))]; s.KD = [16] * len(FD)      # 箱は 小さい順（届けるは 6通り）。周ごとに 届ける本数を先に数え、入る中で いちばん小さい箱で計算する（12-31 夜。毎周 大の箱を回して 5.6倍遅かった）
 
     def pack(s, N): return (N.recv >> 2) * 8 + s.code[N.bun.int()]
 
@@ -56,8 +56,8 @@ class Big:
             """撃った送り手の線を 箱 jj に並べる ⇒ 線の番号（余りは E）・送り手・使っている席・入りきらなかった送り手・本数"""
             fit = cs <= jj.shape[0]; tot = torch.where(fit, cs, torch.zeros_like(cs)).max(); ok = jj < tot; q = torch.searchsorted(cs, jj, right=True).clamp(max=nb - 1); return st[q] + (jj - (cs[q] - lens[q])), q, ok, (lens > 0) & ~fit, tot
 
-        KD = 16      # 足し込みの下書きの枚数（前の網の版82・103c と同じ手。同じ所へ同時に足す渋滞を避ける）。torch は 線 ÷ 足す先 が 4以上の時だけ 自分で分けるので、小さい箱は渋滞したまま 1周 5.9ms かかった（12-31 19:29。12-23 の「小さい箱に分けると遅い」も同じ元とみられる）
-        def deliver(lens, cs, st, jj, w, recv, tag, pre_g, M, learn: bool):
+        # 足し込みの下書き KD 枚（前の網の版82・103c と同じ手。同じ所へ同時に足す渋滞を避ける）。torch は 線 ÷ 足す先 が 4以上の時だけ 自分で分けるので、小さい箱は渋滞したまま 1周 5.9ms かかった（12-31 19:29。12-23 の「小さい箱に分けると遅い」も同じ元とみられる）
+        def deliver(lens, cs, st, jj, w, recv, tag, pre_g, M, learn: bool, KD: int):
             e, q, ok, cr, tot = walk(lens, cs, st, jj, 2 * NN); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long(); I = torch.zeros(KD * n * 4, device=w.device).index_add(0, (jj & (KD - 1)) * (n * 4) + (r >> 3) * 4 + (r & 3), w[e] * ok).view(KD, n * 4).sum(0)
             return (I, e, cr, tot, tag[e] + pre_g[q % NN] * M[r] * ok) if learn else (I, e, cr, tot)
 
@@ -106,7 +106,7 @@ class Big:
         s.spk.zero_(); s.ci.zero_(); s.prep(learn)
 
     def fire(s, learn, k):
-        n = s.n; o = s.k_del(s.l1, s.c1, s.st2, s.sz[0][k], s.w, s.recv, s.tag, s.pre_g, s.M, learn); s.crr.copy_(o[2]); s.cntr["lines"] += o[3]; s.cntr["carry"] += o[2].sum()
+        n = s.n; o = s.k_del(s.l1, s.c1, s.st2, s.sz[0][k], s.w, s.recv, s.tag, s.pre_g, s.M, learn, s.KD[k]); s.crr.copy_(o[2]); s.cntr["lines"] += o[3]; s.cntr["carry"] += o[2].sum()
         if learn: s.tag.index_put_((o[1],), o[4])
         el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); b = s.k_body(o[0], s.U.index_select(0, s.ci)[0], s.UX.index_select(0, s.ci)[0], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, learn); s.el.cur.copy_(b[0]); s.el.trk.copy_(b[1]); new = b[2]
         if learn:
@@ -142,23 +142,28 @@ class Big:
         """部品ごとの時間（1つずつ終わりを待つので、合計は ふだんの1歩より長い）。f(i) ＝ 1歩"""
         s.tm = {}
         for i in range(steps): f(i)
-        r, s.tm = s.tm, None; J = dict(pre="数える", fire="届ける＋体", late="もう一度訪ねる", post="信号", hipp="海馬", last="重さへ移す・付け替え"); Z_ = "小中大" if len(s.FR) == 3 else "小大"; o = {}
-        for (nm, *a), (t, c) in r.items(): u = o.setdefault(nm, [0., []]); u[0] += t; u[1].append((f"{Z_[a[-1]]} " if nm in ("fire", "late", "hipp") else "総量の回 " if nm == "last" and a[0] else "") + f"{t / c * 1000:.2f}ms×{c / steps:.2g}回")
+        r, s.tm = s.tm, None; J = dict(pre="数える", fire="届ける＋体", late="もう一度訪ねる", post="信号", hipp="海馬", last="重さへ移す・付け替え"); bx = dict(fire=0, late=1, hipp=2); o = {}
+        for (nm, *a), (t, c) in r.items(): u = o.setdefault(nm, [0., []]); u[0] += t; u[1].append((f"{s.sz[bx[nm]][a[-1]].shape[0] / 1e4:.0f}万 " if nm in bx else "総量の回 " if nm == "last" and a[0] else "") + f"{t / c * 1000:.2f}ms×{c / steps:.2g}回")
         return f"{sum(u[0] for u in o.values()) / steps * 1000:.1f}ms ＝ " + "・".join(f"{J[k]} {u[0] / steps * 1000:.1f}（{'、'.join(sorted(u[1]))}）" for k, u in o.items())
 
-    def parts(s, reps=30):
-        """核だけの時間（書き戻し・グラフなし）：届ける 小/中/大 ・ 体"""
-        sy = torch.cuda.synchronize if s.dev.type == "cuda" else (lambda: None); s.prep(True); el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); I = torch.zeros(s.n * 4, device=s.dev); R = []
-        def t(f):
-            f(); sy(); a = time.perf_counter()
-            for _ in range(reps): f()
-            sy(); return (time.perf_counter() - a) / reps * 1000
-        R = [t(lambda: s.k_del(s.l1, s.c1, s.st2, j, s.w, s.recv, s.tag, s.pre_g, s.M, True)) for j in s.sz[0]]
-        return "核だけ（1回）：届ける " + "/".join(f"{x:.2f}" for x in R) + f"ms・体 {t(lambda: s.k_body(I, s.U[0], s.UX[0], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, True)):.2f}ms"
+    def tune(s, path=None, reps=20, say=print):
+        """届ける箱ごとに 下書きの枚数を測って選ぶ（1 ＝ torch に任せる）。答えは同じで 速さだけ違う。一度測ったら path に残す"""
+        import json; key = "/".join(str(j.shape[0]) for j in s.sz[0]); old = json.load(open(path)) if path and os.path.exists(path) else {}
+        if key in old: s.KD = old[key]; say("  下書きの枚数（前に測った物）：" + "/".join(map(str, s.KD))); return
+        sy = torch.cuda.synchronize if s.dev.type == "cuda" else (lambda: None); g = np.random.default_rng(0); d2 = s.deg2.cpu().numpy(); out = []
+        for i, j in enumerate(s.sz[0]):
+            o = g.permutation(len(d2)); m = np.cumsum(d2[o]) <= .75 * j.shape[0]; l = np.zeros_like(d2); l[o[m]] = d2[o[m]]; l = torch.as_tensor(l, device=s.dev); c = l.cumsum(0); T = {}      # 箱の 75% が埋まる数の送り手を くじで撃たせる
+            for K in (1, 8, 16, 32, 64):
+                f = lambda: s.k_del(l, c, s.st2, j, s.w, s.recv, s.tag, s.pre_g, s.M, True, K); f(); f(); sy(); t = time.perf_counter()
+                for _ in range(reps): f()
+                sy(); T[K] = (time.perf_counter() - t) / reps * 1000
+            s.KD[i] = min(T, key=T.get); out.append(f"{j.shape[0] / 1e4:.0f}万 " + " ".join(f"{K}枚 {t:.2f}" for K, t in T.items()))
+        say("  下書きの枚数を測った（ms／周）：" + "・".join(out) + "　⇒ " + "/".join(map(str, s.KD)))
+        if path: old[key] = s.KD; json.dump(old, open(path, "w"))
 
     def fit(s, box, m):
         """m 本が入る いちばん小さい箱の番号（どれにも入らなければ 大。余りは次の周へ）"""
-        k = next((i for i, j in enumerate(s.sz[box]) if m <= j.shape[0]), len(s.FR) - 1); s.pick[box, k] = s.pick.get((box, k), 0) + 1; return k
+        k = next((i for i, j in enumerate(s.sz[box]) if m <= j.shape[0]), len(s.sz[box]) - 1); s.pick[box, k] = s.pick.get((box, k), 0) + 1; return k
 
     def step(s, pin, draw=True):
         learn = bool(s.c["learn"]); k, rd = s.nstep % s.ROUND, s.nstep // s.ROUND; acc = learn and rd % s.NORM == 0
@@ -177,8 +182,8 @@ class Big:
 
     def capture(s, learn=(True, False), draw=(True,)):
         """部品ごと・箱の大きさごとに グラフに撮る。撮る間も網は進むので、撮る前の姿へ戻す"""
-        keep = s.state(); t, ns = s.t, s.nstep; s.tf = torch.tensor([427., 100., 100.], device=s.dev); s.m.fill_(s.C); s.base.fill_(0); s.tp.fill_(s.t); K = range(len(s.FR))
-        keys = [("pre", l, d) for l in learn for d in draw] + [("fire", l, k) for l in learn for k in K] + [("post", l) for l in learn] + ([("late", k) for k in K] + [("hipp", k) for k in K] + [("last", a, d) for a in (False, True) for d in draw] if True in learn else [])
+        keep = s.state(); t, ns = s.t, s.nstep; s.tf = torch.tensor([427., 100., 100.], device=s.dev); s.m.fill_(s.C); s.base.fill_(0); s.tp.fill_(s.t); K = range(len(s.sz[1]))
+        keys = [("pre", l, d) for l in learn for d in draw] + [("fire", l, k) for l in learn for k in range(len(s.sz[0]))] + [("post", l) for l in learn] + ([("late", k) for k in K] + [("hipp", k) for k in K] + [("last", a, d) for a in (False, True) for d in draw] if True in learn else [])
         for nm, *a in keys:
             f = lambda: (s.ci.zero_(), getattr(s, nm)(*a)); st = torch.cuda.Stream(); st.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(st):
