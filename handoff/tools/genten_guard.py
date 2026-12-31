@@ -3,7 +3,7 @@
   立てると、GPU の値を読む所（.cpu・.item・.tolist・int()・float()・bool()）の待ちも 見張りに入る。genten_net_gpu.Big は GPU なら 自分で立て、1歩ごとに 待って休む ⇒ 道具の側で入れ忘れても効く
   g.do(f, duty)：f を GPU へ投げ、終わりを待ち、掛かった時間に合わせて休む（グラフに撮る時・測る時・まとめて写す時も これを通す。休みなしで続けて投げない）
 """
-import mmap, os, subprocess, sys, tempfile, time
+import mmap, os, shutil, subprocess, sys, tempfile, time
 
 WATCH = """
 import mmap, os, signal, struct, sys, time
@@ -18,6 +18,19 @@ while True:
         print(f'\\n⚠️ GPU が {lim:g}秒 返ってこないので、画面を守るために 見張りが止めました', flush=True); os.kill(pid, signal.SIGKILL); break
 """
 
+LOGW = """
+import os, re, signal, subprocess, sys, threading, time
+pid = int(sys.argv[1]); p = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+def gone():
+    while os.getppid() == pid: time.sleep(.5)
+    p.kill(); os._exit(0)
+threading.Thread(target=gone, daemon=True).start()
+for l in p.stdout:
+    if re.search(r'ring (gfx|comp|sdma)\\S* timeout', l):
+        print('\\n⚠️ 画面の側が GPU を待ちきれなくなった記録が出たので、見張りが網を止めました：' + l.strip()[-90:], flush=True); os.kill(pid, signal.SIGKILL); break
+p.kill()
+"""
+
 
 class Guard:
     def __init__(s, on=True, limit=float(os.environ.get("GPU_LIMIT", 1)), sync=None):
@@ -25,6 +38,8 @@ class Guard:
         if on and sync is None: import torch; s._sync = torch.cuda.synchronize
         if on and sync is None: s.patch()
         s.p = subprocess.Popen([sys.executable, "-c", WATCH, s.f.name, str(os.getpid()), str(limit)]) if on else None
+        cmd = os.environ.get("GUARD_LOG", "journalctl _TRANSPORT=kernel -f -n0 -o cat").split()      # カーネルの記録も見る：画面の側の時間切れが1つでも出たら すぐ網を止める（2つ目の見張り。網が回っている間だけ。root は要らない）
+        s.q = subprocess.Popen([sys.executable, "-c", LOGW, str(os.getpid()), *cmd]) if on and shutil.which(cmd[0]) else None
 
     def patch(s):
         import torch; T = torch.Tensor
