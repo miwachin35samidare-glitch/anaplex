@@ -25,11 +25,13 @@ class Big:
         s.el = GE.Elements(c["npz"], N.typ, dev, seed=c["seed"], compile=False, form="fused", layout="inter", seg=256 if n > 20000 else 64, ports=4); s.el.offset.copy_(N.el.offset)
         for k in ("rate", "yf", "amean", "tg", "srate", "pre_g", "pre50", "old50", "pvf", "pvm", "ef", "sf", "ss"): setattr(s, k, f_(getattr(N, k)))
         s.is_rep, s.is_err, s.is_out, s.exc, s.homeo, s.is_h = (d(getattr(N, k)) for k in ("is_rep", "is_err", "is_out", "exc", "homeo", "is_h")); s.jm = f_(N.jf[n:]); s.S1, s.S2 = f_(N.S1), f_(N.S2); s.sigid = [d(q) for q in N.sigid]; s.tis = {1: 0., 2: -1.}.get(c.get("toI", 0), 1.)
-        z = lambda *k, dt=torch.float32: torch.zeros(*k, dtype=dt, device=dev); s.M = z(n * 8); s.ring = d(N.ring).clone(); s.spk = z(NN); s.I = z(n * 4); s.crr = z(2 * NN, dt=torch.bool); s.crl = z(NN, dt=torch.bool); s.own = z(n, dt=torch.bool); s.pin = z(s.nx); s.t = N.t; s.nstep = N.nstep; s.tp = z(1, dt=torch.long); s.base = z(1, dt=torch.long)
+        z = lambda *k, dt=torch.float32: torch.zeros(*k, dtype=dt, device=dev); s.M = z(n * 8); s.ring = d(N.ring).clone(); s.spk = z(NN); s.I = z(n * 4); s.crr = z(2 * NN, dt=torch.bool); s.crl = z(NN, dt=torch.bool); s.own = z(n, dt=torch.bool); s.dl = z(n); s.pin = z(s.nx); s.t = N.t; s.nstep = N.nstep; s.tp = z(1, dt=torch.long); s.base = z(1, dt=torch.long)
         s.C = (E + N.ROUND - 1) // N.ROUND; s.U, s.UX, s.Q, s.A = z(CYC, n), z(CYC, s.nx), z(s.C), z(1, dt=torch.long); s.ar = torch.arange(s.C, device=dev); s.m = z(1, dt=torch.long)
         # ---- 箱の大きさ：ふだんの率での見込み × room ＋ 6σ ----
         r_ = np.full(NN, 15.); r_[:n] = np.where(np.isin(N.cls, (G.INS, G.IND, G.HS, G.HD, G.S1I, G.S2I, G.S3I)), 4.7, 3.3); r_[n:] = np.where(np.arange(s.nx) < c["ears"], 15., 6.); p = r_ * DT / 1000; dg, dp = N.deg.numpy().astype(float), N.degp.numpy().astype(float)
-        s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap")}
+        s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); NN2 = 2 * NN; s.deg2 = torch.cat([s.deg - s.degp, s.degp]); s.l1, s.c1, s.l2, s.c2 = z(NN2, dt=s.deg.dtype), z(NN2, dt=torch.long), z(NN, dt=s.deg.dtype), z(NN, dt=torch.long); s.need = z(2, dt=torch.long); s.ci = z(1, dt=torch.long); s.h1, s.hc1, s.h2, s.hc2 = (z(len(hid), dt=torch.long) for _ in range(4)); s.hL = z(len(hid)); s.pick = {}; s.tm = None
+        s.snd = torch.cat([torch.repeat_interleave(torch.arange(NN, dtype=torch.int32), N.deg.cpu().long()), torch.zeros(1, dtype=torch.int32)]).to(dev)      # 線ごとの送り手（付け替えても 送り手は動かない）
+        s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap")}
         if compile:
             import torch._dynamo.config as dc                                    # 同じ形の核を 小さい網・本番の大きさの両方で作るので、作り直しの上限を上げる（越えると 黙って遅い形へ落ちる）
             for k_ in ("recompile_limit", "cache_size_limit"):
@@ -39,7 +41,7 @@ class Big:
     def box(s, room):
         """1周に届けられる線の数（箱）を決める。入りきらない送り手は 次の周へ回る。照らす時は広く、回す時は狭く（広いほど遅い）。グラフに撮る前に呼ぶ"""
         assert not s.gr, "箱は グラフに撮る前に決める"; p, dg, dp, hid = s.bx; nh = len(hid); bx = lambda q, a: int(min(a.sum(), (q * a).sum() * room + 6 * math.sqrt((q * a * a).sum()) + a.max() + 1024)); s.C1, s.C2 = bx(p, dg), bx(p, dp)
-        mh = min(nh, int((4 * nh * .5 * STEP / 1000 + 24) * max(1, room / 1.25))); s.CH1, s.CH2 = int(mh * s.hl.float().mean()) + 1024, int(mh * dg[hid].mean()) + 1024; s.j1, s.j2, s.jh1, s.jh2 = (torch.arange(k, device=s.dev) for k in (s.C1, s.C2, s.CH1, s.CH2))
+        mh = min(nh, int((4 * nh * .5 * STEP / 1000 + 24) * max(1, room / 1.25))); s.CH1, s.CH2 = int(mh * s.hl.float().mean()) + 1024, int(mh * dg[hid].mean()) + 1024; s.FR = (.09, .3, 1.) if s.n > 20000 else (.25, 1.); s.sz = [[torch.arange(max(1024, int(k * f)) if f < 1 else k, device=s.dev) for f in s.FR] for k in (s.C1, s.C2, s.CH1, s.CH2)]      # 箱は 小・中・大。周ごとに 届ける本数を先に数え、入る中で いちばん小さい箱で計算する（12-31 夜。毎周 大の箱を回して 5.6倍遅かった）
 
     def pack(s, N): return (N.recv >> 2) * 8 + s.code[N.bun.int()]
 
@@ -79,11 +81,11 @@ class Big:
         def hout(lens, cs, st, jj, recv, w, L, Sum, rep, yf, rate):
             e, h, ok, cr, tot = walk(lens, cs, st, jj, lens.shape[0]); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long() >> 3; k = ok & rep[r]; S = Sum[r]; on = (smax * S.sum(1) - S[:, 2:].sum(1) * smax) * hk; return e, w[e] + torch.where(k, L[h] * (on * (yf[r] > rate[r].clamp(min=1.)) - w[e]), torch.zeros_like(on)), cr
 
-        def sweep(base, ar, m, A, Q, bun, recv, w, tag, start, br, bco, bnear, Sum, cnt, S0, fac, px, py, S1, acc: bool):
+        def sweep(base, ar, m, A, Q, bun, recv, w, tag, snd, br, bco, bnear, Sum, cnt, S0, fac, px, py, S1, acc: bool):
             ok = ar < m; e = torch.where(ok, base + ar, torch.full_like(ar, E)); b = bun[e].long(); r8 = recv[e]; r = r8.long() >> 3; ru, co = br[b], bco[b]; x = r * 5 + co; w0, t = w[e], tag[e]; Sv, cv, S0v = Sum.view(-1), cnt.view(-1), S0.view(-1); S, k = Sv[x], cv[x]; z = torch.zeros_like(w0)
             dE = etaW * S / k * t; dw = torch.where(ru == 0, dE, torch.where(ru == 1, etaP * t / cv[r * 5 + 4], torch.where(ru == 2, etaI * t / k, torch.where(ru == 3, dE * (S1 - 1), z)))); cap = torch.where(ru == 2, 1200 / k, torch.where(ru == 1, torch.full_like(z, 1e9), smax * (Sv[r * 5] + Sv[r * 5 + 1])))
             nw = torch.minimum((w0 + dw).clamp(min=0), torch.maximum(cap, w0 * (ru >= 4))) * torch.where((ru == 0) | (ru >= 3), fac.view(-1)[x], torch.ones_like(z)); t = torch.where(ru == 3, t * dec, z); j = torch.remainder(A - ar, m)
-            weak = (nw < prune * (S0v[x] / k) * (S / S0v[x].clamp(min=1e-9))) & (ru < 4); q = Q < ppr; sd = torch.searchsorted(start, e, right=True).clamp(max=NN) - 1; rj = r[j]; near = ~bnear[b] | (((px[sd] - px[rj]).abs() <= lim) & ((py[sd] - py[rj]).abs() <= lim)); g = weak & near & (sd != rj) & ok; sw = g & g[j] & (b == b[j]) & (q | q[j]) & (j != ar)
+            weak = (nw < prune * (S0v[x] / k) * (S / S0v[x].clamp(min=1e-9))) & (ru < 4); q = Q < ppr; sd = snd[e].long(); rj = r[j]; near = ~bnear[b] | (((px[sd] - px[rj]).abs() <= lim) & ((py[sd] - py[rj]).abs() <= lim)); g = weak & near & (sd != rj) & ok; sw = g & g[j] & (b == b[j]) & (q | q[j]) & (j != ar)
             r8n = torch.where(sw, r8[j], r8); xn = (r8n.long() >> 3) * 5 + co; nw = torch.where(sw, torch.where(ru == 1, .25, .5) * Sv[xn] / cv[xn], nw) * ok; t = torch.where(sw, z, t) * ok; out = (e, r8n * ok, nw, t, sw.sum()); return (*out, torch.zeros(n * 5, device=w.device).index_add(0, xn, nw)) if acc else out
 
         s.k_del, s.k_late, s.k_body, s.k_hin, s.k_hout, s.k_sw = (TC(f) for f in (deliver, late, body, hin, hout, sweep)); s.kap, s.sumx, s.ROUND, s.NORM, s.LAG, s.LATE, s.beta, s.clip = N.kap, N.sumx, N.ROUND, N.NORM, N.LAG, N.LATE, beta, clip
@@ -91,48 +93,89 @@ class Big:
     # ---- 1周 ----
     def at(s, back): return s.ring.index_select(0, torch.remainder(s.tp - back, 64))[0]
 
-    def cycle(s, i, learn):
-        n = s.n; go = torch.cat([s.at(1), s.at(s.LAG)]) | s.crr; lens = torch.where(go, torch.cat([s.deg - s.degp, s.degp]), 0); o = s.k_del(lens, lens.cumsum(0), s.st2, s.j1, s.w, s.recv, s.tag, s.pre_g, s.M, learn); s.crr.copy_(o[2]); s.cntr["lines"] += o[3]; s.cntr["carry"] += o[2].sum()
-        if learn: s.tag.index_put_((o[1],), o[4])
-        el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); b = s.k_body(o[0], s.U[i], s.UX[i], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, learn); s.el.cur.copy_(b[0]); s.el.trk.copy_(b[1]); new = b[2]
-        if learn:
-            for k, v in zip(("rate", "yf", "amean", "pvf", "pvm", "ef", "jm", "srate", "pre_g", "pre50", "M"), b[3:14]): getattr(s, k).copy_(v)
-            lens = torch.where(s.at(s.LATE) | s.crl, s.degp, 0); q = s.k_late(lens, lens.cumsum(0), s.start[:-1], s.j2, s.recv, s.tag, b[14]); s.crl.copy_(q[1]); s.tag.index_put_((q[0],), q[3]); s.cntr["late"] += q[2]; s.cntr["carry"] += q[1].sum()
-        s.ring.index_copy_(0, torch.remainder(s.tp, 64), new[None]); s.spk += new; s.tp += 1
+    # 1歩 ＝ pre → 10周（fire → late）→ post → hipp → last。1つ1つを 箱の大きさごとに グラフに撮り、どれを回すかは 本数を読んでから選ぶ
+    def prep(s, learn):
+        """次の周に届ける線の本数（need）を数える。箱の大きさは これで選ぶ"""
+        l = torch.where(torch.cat([s.at(1), s.at(s.LAG)]) | s.crr, s.deg2, 0); s.l1.copy_(l); s.c1.copy_(l.cumsum(0))
+        if learn: l = torch.where(s.at(s.LATE) | s.crl, s.degp, 0); s.l2.copy_(l); s.c2.copy_(l.cumsum(0))
+        s.need.copy_(torch.stack([s.c1[-1], s.c2[-1]]))
 
-    # ---- 1歩ぶん（グラフに撮るのは ここ）----
-    def inner(s, learn, acc, draw):
+    def pre(s, learn, draw):
         if draw: s.U.uniform_(); s.UX.uniform_()
-        s.spk.zero_()
-        for i in range(CYC): s.cycle(i, learn)
-        r = torch.stack([s.spk[q].mean() for q in s.sigid]) * 1000 / STEP; kf = 1 - torch.exp(-STEP / s.tf); s.sf.add_(kf * (r - s.sf)); s.ss.add_((1 - math.exp(-STEP / 2000)) * (r - s.ss)); v = (s.sf / s.ss.clamp(min=.3)).clamp(max=s.clip); s.S1.copy_(v[0]); s.S2.copy_(v[1])
+        s.spk.zero_(); s.ci.zero_(); s.prep(learn)
+
+    def fire(s, learn, k):
+        n = s.n; o = s.k_del(s.l1, s.c1, s.st2, s.sz[0][k], s.w, s.recv, s.tag, s.pre_g, s.M, learn); s.crr.copy_(o[2]); s.cntr["lines"] += o[3]; s.cntr["carry"] += o[2].sum()
+        if learn: s.tag.index_put_((o[1],), o[4])
+        el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); b = s.k_body(o[0], s.U.index_select(0, s.ci)[0], s.UX.index_select(0, s.ci)[0], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, learn); s.el.cur.copy_(b[0]); s.el.trk.copy_(b[1]); new = b[2]
         if learn:
-            f = s.spk[s.hids]; L = ((1 - torch.pow(1 - s.beta, f)) * s.S2).clamp(max=1); l1 = torch.where(f > 0, s.hl, 0); a = s.k_hin(l1, l1.cumsum(0), s.h0, s.jh1, s.hin, s.hsd, s.hco, s.hids, s.w, s.old50[4], s.pre50, L, s.Sum); s.w.index_put_((a[0],), a[1])
-            l2 = torch.where(f > 0, s.deg[s.hids], 0); b = s.k_hout(l2, l2.cumsum(0), s.start[s.hids], s.jh2, s.recv, s.w, L, s.Sum, s.is_rep, s.yf, s.rate); s.w.index_put_((b[0],), b[1]); s.cntr["lost"] += a[2].sum() + b[2].sum()
-            if draw: s.Q.uniform_(); s.A.copy_((s.Q[:1].double() * 7919 % 1 * s.m).long())      # 組の相手を決める数：くじの1つ目から作る
-            o = s.k_sw(s.base, s.ar, s.m, s.A, s.Q, s.bun, s.recv, s.w, s.tag, s.start, s.br, s.bco, s.bnear, s.Sum, s.cnt, s.S0, s.fac, s.px, s.py, s.S1, acc); s.recv.index_put_((o[0],), o[1]); s.w.index_put_((o[0],), o[2]); s.tag.index_put_((o[0],), o[3]); s.cntr["swap"] += o[4]
-            if acc: s.acc.view(-1).add_(o[5])
+            for q, v in zip(("rate", "yf", "amean", "pvf", "pvm", "ef", "jm", "srate", "pre_g", "pre50", "M"), b[3:14]): getattr(s, q).copy_(v)
+            s.dl.copy_(b[14])
+        s.ring.index_copy_(0, torch.remainder(s.tp, 64), new[None]); s.spk += new; s.tp += 1; s.ci += 1
+        if not learn: s.prep(False)
+
+    def late(s, k):
+        q = s.k_late(s.l2, s.c2, s.start[:-1], s.sz[1][k], s.recv, s.tag, s.dl); s.crl.copy_(q[1]); s.tag.index_put_((q[0],), q[3]); s.cntr["late"] += q[2]; s.cntr["carry"] += q[1].sum(); s.prep(True)
+
+    def post(s, learn):
+        r = torch.stack([s.spk[q].mean() for q in s.sigid]) * 1000 / STEP; kf = 1 - torch.exp(-STEP / s.tf); s.sf.add_(kf * (r - s.sf)); s.ss.add_((1 - math.exp(-STEP / 2000)) * (r - s.ss)); v = (s.sf / s.ss.clamp(min=.3)).clamp(max=s.clip); s.S1.copy_(v[0]); s.S2.copy_(v[1])
+        if learn: f = s.spk[s.hids]; s.hL.copy_(((1 - torch.pow(1 - s.beta, f)) * s.S2).clamp(max=1)); s.h1.copy_(torch.where(f > 0, s.hl, 0)); s.h2.copy_(torch.where(f > 0, s.deg[s.hids], 0)); s.hc1.copy_(s.h1.cumsum(0)); s.hc2.copy_(s.h2.cumsum(0)); s.need.copy_(torch.stack([s.hc1[-1], s.hc2[-1]]))
+        else: s.old50.copy_(torch.cat([s.pre50[None], s.old50[:-1]]))
+
+    def hipp(s, k):
+        a = s.k_hin(s.h1, s.hc1, s.h0, s.sz[2][k], s.hin, s.hsd, s.hco, s.hids, s.w, s.old50[4], s.pre50, s.hL, s.Sum); s.w.index_put_((a[0],), a[1])
+        b = s.k_hout(s.h2, s.hc2, s.start[s.hids], s.sz[3][k], s.recv, s.w, s.hL, s.Sum, s.is_rep, s.yf, s.rate); s.w.index_put_((b[0],), b[1]); s.cntr["lost"] += a[2].sum() + b[2].sum()
+
+    def last(s, acc, draw):
+        if draw: s.Q.uniform_(); s.A.copy_((s.Q[:1].double() * 7919 % 1 * s.m).long())      # 組の相手を決める数：くじの1つ目から作る
+        o = s.k_sw(s.base, s.ar, s.m, s.A, s.Q, s.bun, s.recv, s.w, s.tag, s.snd, s.br, s.bco, s.bnear, s.Sum, s.cnt, s.S0, s.fac, s.px, s.py, s.S1, acc); s.recv.index_put_((o[0],), o[1]); s.w.index_put_((o[0],), o[2]); s.tag.index_put_((o[0],), o[3]); s.cntr["swap"] += o[4]
+        if acc: s.acc.view(-1).add_(o[5])
         s.old50.copy_(torch.cat([s.pre50[None], s.old50[:-1]]))
+
+    def run(s, nm, *a):
+        g = s.gr.get((nm, *a)); f = g.replay if g is not None else lambda: getattr(s, nm)(*a)
+        if s.tm is None: return f()
+        sy = torch.cuda.synchronize if s.dev.type == "cuda" else (lambda: None); sy(); t = time.perf_counter(); f(); sy(); v = s.tm.setdefault((nm, *a), [0., 0]); v[0] += time.perf_counter() - t; v[1] += 1
+
+    def prof(s, f, steps):
+        """部品ごとの時間（1つずつ終わりを待つので、合計は ふだんの1歩より長い）。f(i) ＝ 1歩"""
+        s.tm = {}
+        for i in range(steps): f(i)
+        r, s.tm = s.tm, None; J = dict(pre="数える", fire="届ける＋体", late="もう一度訪ねる", post="信号", hipp="海馬", last="重さへ移す・付け替え"); Z_ = "小中大" if len(s.FR) == 3 else "小大"; o = {}
+        for (nm, *a), (t, c) in r.items(): u = o.setdefault(nm, [0., []]); u[0] += t; u[1].append((f"{Z_[a[-1]]} " if nm in ("fire", "late", "hipp") else "総量の回 " if nm == "last" and a[0] else "") + f"{t / c * 1000:.2f}ms×{c / steps:.2g}回")
+        return f"{sum(u[0] for u in o.values()) / steps * 1000:.1f}ms ＝ " + "・".join(f"{J[k]} {u[0] / steps * 1000:.1f}（{'、'.join(sorted(u[1]))}）" for k, u in o.items())
+
+    def fit(s, box, m):
+        """m 本が入る いちばん小さい箱の番号（どれにも入らなければ 大。余りは次の周へ）"""
+        k = next((i for i, j in enumerate(s.sz[box]) if m <= j.shape[0]), len(s.FR) - 1); s.pick[box, k] = s.pick.get((box, k), 0) + 1; return k
 
     def step(s, pin, draw=True):
         learn = bool(s.c["learn"]); k, rd = s.nstep % s.ROUND, s.nstep // s.ROUND; acc = learn and rd % s.NORM == 0
         if not hasattr(s, "tf"): s.tf = torch.tensor([427., 100., 100.], device=s.dev); s.tp.fill_(s.t)
-        s.pin.copy_(torch.as_tensor(pin, dtype=torch.float32), non_blocking=False); s.base.fill_(k * s.C); s.m.fill_(min(s.C, s.E - k * s.C)); key = (learn, acc, draw)
-        if key in s.gr: s.gr[key].replay()
-        else: s.inner(*key)
-        if learn and k == s.ROUND - 1: s.end_round(rd)
+        s.pin.copy_(torch.as_tensor(pin, dtype=torch.float32), non_blocking=False); s.base.fill_(k * s.C); s.m.fill_(min(s.C, s.E - k * s.C)); s.run("pre", learn, draw)
+        for _ in range(CYC):
+            a, b = s.need.tolist(); s.run("fire", learn, s.fit(0, a))
+            if learn: s.run("late", s.fit(1, b))
+        s.run("post", learn)
+        if learn:
+            a, b = s.need.tolist()
+            if a or b: s.run("hipp", max(s.fit(2, a), s.fit(3, b)))      # 海馬が1つも撃たない歩は 飛ばす
+            s.run("last", acc, draw)
+            if k == s.ROUND - 1: s.end_round(rd)
         s.t += CYC; s.nstep += learn; return s.spk
 
-    def capture(s, keys=((True, False, True), (True, True, True), (False, False, True))):
-        """1歩を グラフに撮る（学ぶ ／ 学ぶ・総量も数える ／ 学ばない の3つ）。撮る間も網は進むので、撮る前の姿へ戻す"""
-        keep = s.state(); t, ns = s.t, s.nstep; s.tf = torch.tensor([427., 100., 100.], device=s.dev); s.m.fill_(s.C); s.base.fill_(0); s.tp.fill_(s.t)
-        for key in keys:
-            st = torch.cuda.Stream(); st.wait_stream(torch.cuda.current_stream())
+    def capture(s, learn=(True, False), draw=(True,)):
+        """部品ごと・箱の大きさごとに グラフに撮る。撮る間も網は進むので、撮る前の姿へ戻す"""
+        keep = s.state(); t, ns = s.t, s.nstep; s.tf = torch.tensor([427., 100., 100.], device=s.dev); s.m.fill_(s.C); s.base.fill_(0); s.tp.fill_(s.t); K = range(len(s.FR))
+        keys = [("pre", l, d) for l in learn for d in draw] + [("fire", l, k) for l in learn for k in K] + [("post", l) for l in learn] + ([("late", k) for k in K] + [("hipp", k) for k in K] + [("last", a, d) for a in (False, True) for d in draw] if True in learn else [])
+        for nm, *a in keys:
+            f = lambda: (s.ci.zero_(), getattr(s, nm)(*a)); st = torch.cuda.Stream(); st.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(st):
-                for _ in range(3): s.inner(*key)
+                for _ in range(3): f()
             torch.cuda.current_stream().wait_stream(st); g = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(g): s.inner(*key)
-            s.gr[key] = g
+            s.ci.zero_()
+            with torch.cuda.graph(g): getattr(s, nm)(*a)
+            s.gr[(nm, *a)] = g
         s.restore(keep); s.t, s.nstep = t, ns; s.tp.fill_(s.t)
 
     TS = "recv w tag Sum fac acc rate yf amean pvf pvm ef jm srate pre_g pre50 old50 M ring sf ss S1 S2 crr crl".split()

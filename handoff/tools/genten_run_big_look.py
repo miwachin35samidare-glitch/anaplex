@@ -1,6 +1,6 @@
 """genten_run_big_look — 本番の大きさで 10分育てた網（~/genten_out/big_案8_0/net.pt）が なぜ崩れたかを見る。学ばせない・net.pt は読むだけ（arkhe 用。計画の段3。12-31 17:47 の結果を受けて）
   使い方：python3 genten_run_big_look.py [乱数 0]   TOI=0 で 案7・GRP（④で戻す組の名前を / で。書かなければ 全部）・RP（1つの物を見せる回数 3）・ONLY=speed で ① だけ・CPU で通しだけ：SMALL=1
-  ① 1歩の時間が どこに掛かっているか（部品ごと。箱 3通り）② 束ごとに 表現の体へ入る重さの合計が 始めの何倍か ③ 撃ち方（どこが・どれだけ一斉に）④ 束の組を 始めの線に戻すと 毎回のばらつきが戻るか
+  ① 1歩の時間が どこに掛かっているか（部品ごと）② 束ごとに 表現の体へ入る重さの合計が 始めの何倍か ③ 撃ち方（どこが・どれだけ一斉に）④ 束の組を 始めの線に戻すと 毎回のばらつきが戻るか
 """
 import os, sys, time
 for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k_] = "4"
@@ -28,23 +28,11 @@ def main():
         k = (w, v, j if j < 6 else 9)
         if k not in PIN: b_ = sym[seq[w][j]] if w >= 0 and j < 6 else np.zeros(40); PIN[k] = torch.tensor(np.r_[2 + 58 * np.repeat(b_, E_ // 40), 1 + 25 * (pic[v] if v >= 0 else np.zeros(V))] * G.DT / 1000, dtype=torch.float32, device=s.dev)
         return PIN[k]
-    # ① 部品ごとの時間（グラフに撮らず、1つずつ終わりを待って測る。待つぶん 本当より少し長い）
-    for room in (5, 1.25, .3) if not SMALL else (5,):
-        s.restore(keep); s.box(room); s.c["learn"] = 1; TM = {}; F0 = {}
-        def wrap(k, f):
-            def g_(*a):
-                sync(); t = time.perf_counter(); o = f(*a); sync(); TM[k] = TM.get(k, 0.) + time.perf_counter() - t; return o
-            return g_
-        for i in range(12): s.step(pin(i // 72, i // 72, i // 9 % 8))
-        for k in ("k_del", "k_late", "k_body", "k_hin", "k_hout", "k_sw"): F0[k] = getattr(s, k); setattr(s, k, wrap(k, F0[k]))
-        sync(); t1 = time.perf_counter()
-        for i in range(20): s.step(pin(0, 0, i // 9 % 8)); time.sleep(0 if SMALL else .005)
-        sync(); al = (time.perf_counter() - t1) / 20 * 1000 - (0 if SMALL else 5)
-        for k, f in F0.items(): setattr(s, k, f)
-        nm = dict(k_del="届ける", k_late="もう一度訪ねる", k_body="体", k_hin="海馬へ", k_hout="海馬から", k_sw="重さへ移す・付け替え"); P(f"① 箱 {s.C1 / 1e4:.0f}万（海馬 {s.CH1 / 1e4:.0f}万・もう一度 {s.C2 / 1e4:.0f}万）：1歩 {al:.1f}ms ＝ " + "・".join(f"{nm[k]} {v / 20 * 1000:.1f}" for k, v in TM.items()) + f"・ほか {al - sum(TM.values()) / 20 * 1000:.1f}")
+    # ① 部品ごとの時間（1つずつ終わりを待って測る。待つぶん 本当より少し長い）
+    if not SMALL: s.capture()
+    s.c["learn"] = 1; [s.step(pin(0, 0, i // 9 % 8)) for i in range(12)]; P("① 1歩の内わけ：" + s.prof(lambda i: s.step(pin(0, 0, i // 9 % 8)), 40))
     if os.environ.get("ONLY") == "speed": return
-    s.box(5); s.restore(keep); s.c["learn"] = 0
-    if not SMALL: s.capture(((False, False, True),))
+    s.restore(keep); s.c["learn"] = 0
     # ② 束ごとの重さ
     rep = np.flatnonzero(s.cls == G.REP); isr = torch.as_tensor(s.cls == G.REP, device=s.dev); nb = len(names); inh = torch.as_tensor(np.isin(s.cls, (G.INS, G.IND)), device=s.dev); r0d, w0d = r0.to(s.dev), w0.to(s.dev); CH = 1 << 23
     def by(m, rv, w):

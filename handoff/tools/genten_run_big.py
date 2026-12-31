@@ -10,7 +10,7 @@ for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.env
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
 import genten_net_try as G, genten_net_gpu as B
-A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".9")); ROOM = float(os.environ.get("ROOM", 5)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else 10
+A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".9")); ROOM = float(os.environ.get("ROOM", 5)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else int(os.environ.get("RP", 5))
 HIPK = int(os.environ.get("HIPK", 20)); O = os.path.join(os.path.expanduser("~"), "genten_out", f"{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}{'そろえ' if HIPK else ''}_{sd}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; FORM = dict(try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0, hipK=HIPK); torch.set_num_threads(2 if SMALL else 4)
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 20, flush=True); LOG.write(x + "\n"); LOG.flush()
 sync = torch.cuda.synchronize if not SMALL else (lambda: None)
@@ -28,18 +28,20 @@ def main():
     T0, C0 = time.time(), time.process_time()
     P(f"== {time.strftime('%m-%d %H:%M')} {'小さい網（通しの確かめ）' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}{f"・海馬の戻りの合計をそろえる（基準 {HIPK}本）" if HIPK else ""}・左に耳と目／手前だけ分ける／奥を広く・乱数 {sd}")
     # ① 小さい網で照らす
-    N = G.Net(G.small(seed=0, **FORM)); b = B.Big(N, dev, compile=not SMALL, room=5); ok = B.check(N, b, 42, P)
-    if not SMALL and ok: b.capture(((True, False, False), (True, True, False), (False, False, False))); P("  グラフに撮った形："); ok = B.check(N, b, 42, P); N.c["learn"] = 0; ok = B.check(N, b, 5, P) and ok; N.c["learn"] = 1
+    N = G.Net(G.small(seed=0, **FORM)); b = B.Big(N, dev, compile=not SMALL, room=5)
+    if not SMALL: b.capture(learn=(True,), draw=(False,))
+    ok = B.check(N, b, 42, P)
     if not ok: sys.exit("⚠️ GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     del N, b
     if not SMALL: torch.cuda.empty_cache(); torch.cuda.reset_peak_memory_stats()
     # ② 本番の大きさ
     t = time.time(); print("本番の大きさを組んでいます（2分ほど・RAM 7GB ほど）", flush=True); N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", **FORM, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=ROOM); p0 = B.pins(N, np.random.default_rng(1))
     for _ in range(8): N.step(p0)                                         # 始めの一斉の撃ちを過ごさせてから照らす
-    if not B.check(N, s, 3, P): sys.exit("⚠️ 本番の大きさで GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
+    if not SMALL: print("計算の核を作っています（初めてだけ 数分）", flush=True); s.capture(draw=(False, True))
+    ok = B.check(N, s, 3, P); N.c["learn"] = 0; ok = B.check(N, s, 2, P) and ok; N.c["learn"] = 1
+    if not ok: sys.exit("⚠️ 本番の大きさで GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     s.put(N); [v.zero_() for v in s.cntr.values()]; del N.w, N.tag, N.recv, N.bun, N.hin; dz = s.c.get("dz", 1.)
     P(f"体 {s.n:,}・入口 {s.nx:,}・線 {s.E:,}本・組み立て {time.time() - t:.0f}秒・1周の箱 {s.C1:,}本"); P(f"  ここまで {use(T0, C0)}")
-    if not SMALL: s.capture()                                              # 箱は広いまま（ROOM 5）：1周の線は ふだん 15万本ほどだが 一斉に撃つと 250万本まで跳ね、狭い箱（1.25 ＝ 89万本）だと 届くのが遅れて 網の動きが変わる（12-31 15:46 の照らしで ✗ になった元）
     E_, V = s.c["ears"], s.c["eyes"]; q = np.random.default_rng(sd + 50); sym = (q.random((8, 40)) < .25).astype(float); seq = q.integers(8, size=(6, 6)); pic = (q.random((6, V)) < .2).astype(float); PIN = {}
     def pin(w, v, j):                                                     # 名前 w の j 番目の音・絵 v（−1 ＝ 無し）
         k = (w, v, j if j < 6 else 9)
@@ -49,19 +51,15 @@ def main():
     def go(p):
         t1 = time.perf_counter(); y = s.step(p); sync(); dt = time.perf_counter() - t1; H.append(dt * 1000)
         if DUTY < 1 and not SMALL: time.sleep(dt * (1 / DUTY - 1))
-        if base[0] and len(H) % 20 == 0 and np.median(H[-9:]) > 2.5 * base[0]: raise RuntimeError(f"1歩が はじめの 2.5倍より遅くなったので止めました（{np.median(H[-9:]):.1f}ms）")
+        if base[0] and len(H) % 20 == 0 and np.median(H[-9:]) > max(2.5 * base[0], 80): raise RuntimeError(f"1歩が はじめの 2.5倍より遅くなったので止めました（{np.median(H[-9:]):.1f}ms）")
         return y
     pt = f"{O}/net.pt"; done = 0.
     if os.path.exists(pt): d = torch.load(pt, weights_only=True); s.restore(d["net"]); done = d["sec"]; P(f"前の続き（{done / 60:.0f}分まで育てた網）から")
     else:
         keep = s.state()
-        if not SMALL:                                                     # 狭い箱なら どれだけ速いか（値段を知るだけ。姿は使わない）
-            s.gr.clear(); s.box(1.25); s.capture()
-            for i in range(200): go(pin(i // 72 % 6, i // 72 % 6, i // 9 % 8))
-            P(f"（くらべ）狭い箱 {s.C1:,}本なら 1歩 中央 {np.median(H[50:]):.2f}ms"); s.gr.clear(); s.box(ROOM); s.capture(); s.restore(keep); H.clear()
-        k0 = {k: int(v) for k, v in s.cntr.items()}; n_ = 60 if SMALL else 500
+        k0 = {k: int(v) for k, v in s.cntr.items()}; n_ = 60 if SMALL else 300
         for i in range(n_): go(pin(i // 72 % 6, i // 72 % 6, i // 9 % 8))
-        r = np.array(H[n_ // 5:]); c = {k: int(v) - k0[k] for k, v in s.cntr.items()}; P(f"1歩 中央 {np.median(r):.2f}ms・95% {np.percentile(r, 95):.2f}ms（実時間 10.67ms の {np.median(r) / G.STEP * 100:.0f}%、休み込み {np.median(r) / G.STEP / DUTY * 100:.0f}%）・届けた線 {c['lines'] / n_:,.0f}本／歩・次の周へ回した送り手 {c['carry']}・海馬の取りこぼし {c['lost']}" + ("" if SMALL else f"・VRAM 使用の山 {torch.cuda.max_memory_allocated() / 2**30:.2f}GiB・取り置き {torch.cuda.max_memory_reserved() / 2**30:.2f}GiB")); s.restore(keep); H.clear(); base[0] = None
+        r = np.array(H[n_ // 5:]); c = {k: int(v) - k0[k] for k, v in s.cntr.items()}; P(f"1歩 平均 {r.mean():.2f}ms・中央 {np.median(r):.2f}ms・95% {np.percentile(r, 95):.2f}ms（平均で 実時間 10.67ms の {r.mean() / G.STEP * 100:.0f}%、休み込み {r.mean() / G.STEP / DUTY * 100:.0f}%）・届けた線 {c['lines'] / n_:,.0f}本／歩・次の周へ回した送り手 {c['carry']}・海馬の取りこぼし {c['lost']}" + ("" if SMALL else f"・VRAM 使用の山 {torch.cuda.max_memory_allocated() / 2**30:.2f}GiB・取り置き {torch.cuda.max_memory_reserved() / 2**30:.2f}GiB")); s.restore(keep); H.clear(); base[0] = None; P("  箱の選ばれ方（届ける・もう一度・海馬へ・海馬から の 小/中/大）" + "・".join("/".join(str(s.pick.get((b_, k_), 0)) for k_ in range(len(s.FR))) for b_ in range(4))); P("  内わけ：" + s.prof(lambda i: s.step(pin(0, 0, i // 9 % 8)), 40)); s.restore(keep)
     if os.environ.get("ONLY") == "speed": return
     # ③ 暮らし
     rep = np.flatnonzero(s.cls == G.REP); rt = torch.as_tensor(rep, device=s.dev); dp = s.depth[rep] / dz; L_ = s.side[rep] == 0; Z = [("耳のそば", L_ & (dp <= .5)), ("耳側の手前", L_ & (dp > .5) & (dp <= 6)), ("耳側の中", L_ & (dp > 6) & (dp <= 11.5)), ("奥", dp > 11.5), ("目側の中", ~L_ & (dp > 6) & (dp <= 11.5)), ("目側の手前", ~L_ & (dp > .5) & (dp <= 6)), ("目のそば", ~L_ & (dp <= .5))]
@@ -93,7 +91,7 @@ def main():
                 hz = float(acc_) / 100 * st; acc_.zero_(); top = max(top, hz); hot = hot + 1 if hz > 40 or hz != hz else 0
                 if hot >= 5: raise RuntimeError(f"表現の体が 5秒より長く {hz:.0f}Hz を越えたので止めました")
                 print(f"\r  網の中 {(a + (i + 1) / st) / 60:.1f}分・いま {hz:.1f}Hz・1歩 {np.median(H[-100:]):.1f}ms・あと 約{(n - i) * (time.time() - t1) / (i + 1) / 60:.0f}分   ", end="", flush=True)
-        c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; P(f"  {a / 60:g}〜{b / 60:g}分：1歩 中央 {np.median(H[-n:]):.2f}ms・いちばん上がった1秒 {top:.1f}Hz・次の周へ回した送り手 {c['carry']:,}・海馬の取りこぼし {c['lost']:,}・付け替え {c['swap']:,}本"); P(f"  この間 {use(t1, c1)}")
+        c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; P(f"  {a / 60:g}〜{b / 60:g}分：1歩 平均 {np.mean(H[-n:]):.2f}ms・いちばん上がった1秒 {top:.1f}Hz・次の周へ回した送り手 {c['carry']:,}・海馬の取りこぼし {c['lost']:,}・付け替え {c['swap']:,}本"); P(f"  この間 {use(t1, c1)}")
     g = np.random.default_rng([sd + 7, int(done)]); T = [x for x in (120., 600., 1800., 3600., 7200.) if x < MIN * 60] + [MIN * 60]; T = [x for x in T if x > done]
     if not done: test(0)
     for x in T: live(done, x, g); done = x; test(x); torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt)
