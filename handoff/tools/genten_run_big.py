@@ -1,6 +1,7 @@
 """genten_run_big — 本番の大きさ（一枚 224×192 ＝ 43,008体・線 約1.2億本）の写しを GPU で回す（arkhe 用。計画の段3「器」。みわ 12-31 14:36「いいけど」）
   順：① 小さい網で GPU の答えが CPU の写しと合うかを照らす（合わなければ止まる）② 本番の大きさを組んで 1歩の時間と VRAM ③ 目と耳を一緒に使う暮らし（絵と名前）で 0・2・10分の姿
   使い方：python3 genten_run_big.py [分 10] [乱数 0]   GPU は 1歩ごとに終わりを待って休む（ANAPLEX_DUTY 既定 .9）・遅くなったら／撃ちが跳ねたら 自分で止まる
+    HIPK：海馬 → 表現 の1本の強さを 本数で割る基準（既定 20 ＝ 小さい網の本数。0 ＝ 12-31 16時の 崩れた形）
     TOI=0 で 案7・ONLY=speed で ②まで ／ 終わりの姿は ~/genten_out/big_○_乱数/net.pt に残し、分を増やして もう一度回すと 続きから
     CPU で通しだけ見る：SMALL=1 python3 genten_run_big.py 0.2
 """
@@ -10,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
 import genten_net_try as G, genten_net_gpu as B
 A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".9")); ROOM = float(os.environ.get("ROOM", 5)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP; RP = 2 if SMALL else 10
-O = os.path.join(os.path.expanduser("~"), "genten_out", f"{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}_{sd}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; FORM = dict(try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0); torch.set_num_threads(2 if SMALL else 4)
+HIPK = int(os.environ.get("HIPK", 20)); O = os.path.join(os.path.expanduser("~"), "genten_out", f"{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}{'そろえ' if HIPK else ''}_{sd}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; FORM = dict(try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0, hipK=HIPK); torch.set_num_threads(2 if SMALL else 4)
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 20, flush=True); LOG.write(x + "\n"); LOG.flush()
 sync = torch.cuda.synchronize if not SMALL else (lambda: None)
 if not SMALL:
@@ -25,7 +26,7 @@ def use(t0, c0): return f"CPU 平均 {(time.process_time() - c0) / max(time.time
 
 def main():
     T0, C0 = time.time(), time.process_time()
-    P(f"== {time.strftime('%m-%d %H:%M')} {'小さい網（通しの確かめ）' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}・左に耳と目／手前だけ分ける／奥を広く・乱数 {sd}")
+    P(f"== {time.strftime('%m-%d %H:%M')} {'小さい網（通しの確かめ）' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}{f"・海馬の戻りの合計をそろえる（基準 {HIPK}本）" if HIPK else ""}・左に耳と目／手前だけ分ける／奥を広く・乱数 {sd}")
     # ① 小さい網で照らす
     N = G.Net(G.small(seed=0, **FORM)); b = B.Big(N, dev, compile=not SMALL, room=5); ok = B.check(N, b, 42, P)
     if not SMALL and ok: b.capture(((True, False, False), (True, True, False), (False, False, False))); P("  グラフに撮った形："); ok = B.check(N, b, 42, P); N.c["learn"] = 0; ok = B.check(N, b, 5, P) and ok; N.c["learn"] = 1

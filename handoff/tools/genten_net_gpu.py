@@ -75,8 +75,9 @@ class Big:
             nh = lens.shape[0]; q, h, ok, cr, tot = walk(lens, cs, st, jj, nh); q = torch.where(ok, q, torch.zeros_like(q)); e = hin_[q]; co = hco[q].long(); sd = hsd[q].long(); x = torch.where(co == 1, old[sd], pre50[sd]) * ok; K = h * 2 + co; t = torch.zeros(nh * 2, device=w.device).index_add(0, K, x)[K]
             new = x / t.clamp(min=1e-6) * Sum.view(-1)[hids[h] * 5 + co]; return torch.where(ok, e, torch.full_like(e, E)), torch.where(ok & (t > 1e-6), w[e] + L[h] * (new - w[e]), torch.where(ok, w[e], torch.zeros_like(x))), cr
 
+        hk = s.hk = N.hk
         def hout(lens, cs, st, jj, recv, w, L, Sum, rep, yf, rate):
-            e, h, ok, cr, tot = walk(lens, cs, st, jj, lens.shape[0]); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long() >> 3; k = ok & rep[r]; S = Sum[r]; on = smax * S.sum(1) - S[:, 2:].sum(1) * smax; return e, w[e] + torch.where(k, L[h] * (on * (yf[r] > rate[r].clamp(min=1.)) - w[e]), torch.zeros_like(on)), cr
+            e, h, ok, cr, tot = walk(lens, cs, st, jj, lens.shape[0]); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long() >> 3; k = ok & rep[r]; S = Sum[r]; on = (smax * S.sum(1) - S[:, 2:].sum(1) * smax) * hk; return e, w[e] + torch.where(k, L[h] * (on * (yf[r] > rate[r].clamp(min=1.)) - w[e]), torch.zeros_like(on)), cr
 
         def sweep(base, ar, m, A, Q, bun, recv, w, tag, start, br, bco, bnear, Sum, cnt, S0, fac, px, py, S1, acc: bool):
             ok = ar < m; e = torch.where(ok, base + ar, torch.full_like(ar, E)); b = bun[e].long(); r8 = recv[e]; r = r8.long() >> 3; ru, co = br[b], bco[b]; x = r * 5 + co; w0, t = w[e], tag[e]; Sv, cv, S0v = Sum.view(-1), cnt.view(-1), S0.view(-1); S, k = Sv[x], cv[x]; z = torch.zeros_like(w0)

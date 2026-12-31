@@ -167,7 +167,7 @@ class Net:
                 return h
             below, farf = half(below), half(farf)
         rin, rout = rep[reach[rep]], rep[~reach[rep]]; iin, iall = id_(INS, IND)[reach[id_(INS, IND)]], id_(INS, IND); ein = er[reach[er]]; hx, hs = np.flatnonzero(hipx), np.flatnonzero((cls == HE) & slf); ou, he = id_(OUT), id_(HE); zi = iall[ox[iall]]
-        A, Kb = c["Ke"] // 3, c["Ke"] - c["Ke"] // 3; kf, kh, kc = Kb // 3 if s.on & {"r0", "r1", "r2"} else Kb // 10, max(1, round(len(he) * c["hipin"] / len(rep))), max(1, Kb // 20); Kn = Kb - kf - kh - kc; ki, Kp = c["Ki"], c["Kp"]; ih = lambda q_: any_of(id_(q_))
+        A, Kb = c["Ke"] // 3, c["Ke"] - c["Ke"] // 3; kf, kh, kc = Kb // 3 if s.on & {"r0", "r1", "r2"} else Kb // 10, max(1, round(len(he) * c["hipin"] / len(rep))), max(1, Kb // 20); Kn = Kb - kf - kh - kc; s.kh = kh; s.hk = min(1., c["hipK"] / kh) if c.get("hipK") else 1.; ki, Kp = c["Ki"], c["Kp"]; ih = lambda q_: any_of(id_(q_))
         # 束：名前・受け手・送り手の引き方・1体の本数・口・規則・組（0 下から・1 それ以外）・近くの束か
         B = s.BUNDLES = [
             ("入口 → 表現", rin, nent, A, 0, "E", 0, 0), ("誤差（下）→ 表現（上）", rout, below, A, 0, "E", 0, 0), ("表現 → 表現（近く）", rep, nrep, Kn, 0, "E", 1, 1), ("表現 → 表現（遠く）", rep, farf, kf, 0, "E", 1, 0),
@@ -327,6 +327,7 @@ class Net:
         ln = torch.zeros(s.n, dtype=torch.long, device=s.dev); ln[h] = (s.hs[1:] - s.hs[:-1])[h]; q, r = s.expand(s.hs[:-1], ln); e = s.hin[q]; co = s.bco[s.bun[e].long()]; sd = torch.searchsorted(s.start, e, right=True) - 1
         x = torch.where(co == 1, s.old50[-1][sd], s.pre50[sd]); t = torch.zeros(s.n * 2, device=s.dev).index_add_(0, r * 2 + co, x); ok = t[r * 2 + co] > 1e-6; new = x / t[r * 2 + co].clamp(min=1e-6) * s.Sum[r, co]; d = torch.where(ok, L[r] * (new - s.w[e]), 0.); s.w[e] += d; s.moved.index_add_(0, s.bun[e].long(), d.abs())
         ln = torch.zeros(s.N, dtype=torch.long, device=s.dev); ln[h] = s.deg[h]; e, sd = s.expand(s.start[:-1], ln); r = (s.recv[e] >> 2).long(); k = s.is_rep[r]; e, sd, r = e[k], sd[k], r[k]; on = s.smax * s.exs(s.Sum)[r] if s.c.get("nearF") else s.smax * s.Sum[r].sum(1) - s.Sum[r, 2:].sum(1) * s.smax
+        if s.hk != 1: on = on * s.hk                                           # hipK：海馬 → 表現 の1本の強さを 本数で割る（基準 hipK 本）。本数が増えても 戻りの合計が同じ（12-31。本番 293本で 合計が 15倍になり 中身が消えた）
         d = L[sd] * (on * (s.yf[r] > s.rate[r].clamp(min=1.)).float() - s.w[e]); s.w[e] += d; s.moved.index_add_(0, s.bun[e].long(), d.abs())
 
     # ---- 40歩で全部の線を1回り：印を重さへ・総量を戻す・弱い線を付け替える ----
