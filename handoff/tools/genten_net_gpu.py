@@ -29,7 +29,7 @@ class Big:
         s.C = (E + N.ROUND - 1) // N.ROUND; s.U, s.UX, s.Q, s.A = z(CYC, n), z(CYC, s.nx), z(s.C), z(1, dt=torch.long); s.ar = torch.arange(s.C, device=dev); s.m = z(1, dt=torch.long)
         # ---- 箱の大きさ：ふだんの率での見込み × room ＋ 6σ ----
         r_ = np.full(NN, 15.); r_[:n] = np.where(np.isin(N.cls, (G.INS, G.IND, G.HS, G.HD, G.S1I, G.S2I, G.S3I)), 4.7, 3.3); r_[n:] = np.where(np.arange(s.nx) < c["ears"], 15., 6.); p = r_ * DT / 1000; dg, dp = N.deg.numpy().astype(float), N.degp.numpy().astype(float)
-        s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); NN2 = 2 * NN; s.deg2 = torch.cat([s.deg - s.degp, s.degp]); s.l1, s.c1, s.l2, s.c2 = z(NN2, dt=s.deg.dtype), z(NN2, dt=torch.long), z(NN, dt=s.deg.dtype), z(NN, dt=torch.long); s.need = z(2, dt=torch.long); s.ci = z(1, dt=torch.long); s.h1, s.hc1, s.h2, s.hc2 = (z(len(hid), dt=torch.long) for _ in range(4)); s.hL = z(len(hid)); s.pick = {}; s.tm = None
+        s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); NN2 = 2 * NN; s.deg2 = torch.cat([s.deg - s.degp, s.degp]); s.l1, s.c1, s.l2, s.c2 = z(NN2, dt=s.deg.dtype), z(NN2, dt=torch.long), z(NN, dt=s.deg.dtype), z(NN, dt=torch.long); s.need = z(2, dt=torch.long); s.ci = z(1, dt=torch.long); s.h1, s.hc1, s.h2, s.hc2 = (z(len(hid), dt=torch.long) for _ in range(4)); s.hL = z(len(hid)); s.pick = {}; s.tm = None; s.guard = None      # guard：画面を止めない守り（genten_guard）。撮る・測る時に1つずつ待って休む
         s.snd = torch.cat([torch.repeat_interleave(torch.arange(NN, dtype=torch.int32), N.deg.cpu().long()), torch.zeros(1, dtype=torch.int32)]).to(dev)      # 線ごとの送り手（付け替えても 送り手は動かない）
         s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap")}
         if compile:
@@ -154,9 +154,10 @@ class Big:
         for i, j in enumerate(s.sz[0]):
             o = g.permutation(len(d2)); m = np.cumsum(d2[o]) <= .75 * j.shape[0]; l = np.zeros_like(d2); l[o[m]] = d2[o[m]]; l = torch.as_tensor(l, device=s.dev); c = l.cumsum(0); T = {}      # 箱の 75% が埋まる数の送り手を くじで撃たせる
             for K in (1, 8, 16, 32, 64):
-                f = lambda: s.k_del(l, c, s.st2, j, s.w, s.recv, s.tag, s.pre_g, s.M, True, K); f(); f(); sy(); t = time.perf_counter()
-                for _ in range(reps): f()
-                sy(); T[K] = (time.perf_counter() - t) / reps * 1000
+                f = lambda: s.k_del(l, c, s.st2, j, s.w, s.recv, s.tag, s.pre_g, s.M, True, K); D = s.guard.do if s.guard else lambda f: (f(), 0.)      # 1つずつ待って休む
+                D(f); D(f); q = []
+                for _ in range(reps): sy(); t = time.perf_counter(); D(lambda: (f(), sy(), q.append(time.perf_counter() - t)))
+                T[K] = float(np.median(q)) * 1000
             s.KD[i] = min(T, key=T.get); out.append(f"{j.shape[0] / 1e4:.0f}万 " + " ".join(f"{K}枚 {t:.2f}" for K, t in T.items()))
         say("  下書きの枚数を測った（ms／周）：" + "・".join(out) + "　⇒ " + "/".join(map(str, s.KD)))
         if path: old[key] = s.KD; json.dump(old, open(path, "w"))
@@ -165,16 +166,18 @@ class Big:
         """m 本が入る いちばん小さい箱の番号（どれにも入らなければ 大。余りは次の周へ）"""
         k = next((i for i, j in enumerate(s.sz[box]) if m <= j.shape[0]), len(s.sz[box]) - 1); s.pick[box, k] = s.pick.get((box, k), 0) + 1; return k
 
+    def read(s): return s.guard.wait(s.need.tolist) if s.guard else s.need.tolist()
+
     def step(s, pin, draw=True):
         learn = bool(s.c["learn"]); k, rd = s.nstep % s.ROUND, s.nstep // s.ROUND; acc = learn and rd % s.NORM == 0
         if not hasattr(s, "tf"): s.tf = torch.tensor([427., 100., 100.], device=s.dev); s.tp.fill_(s.t)
         s.pin.copy_(torch.as_tensor(pin, dtype=torch.float32), non_blocking=False); s.base.fill_(k * s.C); s.m.fill_(min(s.C, s.E - k * s.C)); s.run("pre", learn, draw)
         for _ in range(CYC):
-            a, b = s.need.tolist(); s.run("fire", learn, s.fit(0, a))
+            a, b = s.read(); s.run("fire", learn, s.fit(0, a))
             if learn: s.run("late", s.fit(1, b))
         s.run("post", learn)
         if learn:
-            a, b = s.need.tolist()
+            a, b = s.read()
             if a or b: s.run("hipp", max(s.fit(2, a), s.fit(3, b)))      # 海馬が1つも撃たない歩は 飛ばす
             s.run("last", acc, draw)
             if k == s.ROUND - 1: s.end_round(rd)
@@ -187,11 +190,12 @@ class Big:
         for nm, *a in keys:
             f = lambda: (s.ci.zero_(), getattr(s, nm)(*a)); st = torch.cuda.Stream(); st.wait_stream(torch.cuda.current_stream())
             with torch.cuda.stream(st):
-                for _ in range(3): f()
+                for _ in range(3): s.guard.do(f) if s.guard else f()
             torch.cuda.current_stream().wait_stream(st); g = torch.cuda.CUDAGraph()
             s.ci.zero_()
             with torch.cuda.graph(g): getattr(s, nm)(*a)
             s.gr[(nm, *a)] = g
+            if s.guard: s.guard.do(lambda: None)
         s.restore(keep); s.t, s.nstep = t, ns; s.tp.fill_(s.t)
 
     TS = "recv w tag Sum fac acc rate yf amean pvf pvm ef jm srate pre_g pre50 old50 M ring sf ss S1 S2 crr crl".split()

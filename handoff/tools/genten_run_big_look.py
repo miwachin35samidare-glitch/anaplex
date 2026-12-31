@@ -6,15 +6,15 @@ import os, sys, time
 for k_ in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"): os.environ[k_] = "4"
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import numpy as np, torch
-import genten_net_try as G, genten_net_gpu as B
-sd = int((sys.argv[1:] or ["0"])[0]); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".9")); RP = int(os.environ.get("RP", 4)); HIPK = int(os.environ.get("HIPK", 20)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP
+import genten_guard, genten_net_try as G, genten_net_gpu as B
+sd = int((sys.argv[1:] or ["0"])[0]); SMALL = "SMALL" in os.environ; TOI = int(os.environ.get("TOI", 1)); DUTY = float(os.environ.get("ANAPLEX_DUTY", ".8")); RP = int(os.environ.get("RP", 4)); HIPK = int(os.environ.get("HIPK", 20)); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP
 O = os.path.join(os.path.expanduser("~"), "genten_out", f"{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}{'そろえ' if HIPK else ''}_{sd}"); pt = f"{O}/net.pt"; G.Net.kap *= 1 / 30; torch.set_num_threads(2 if SMALL else 4)
 pA = f"{O}/net_2分.pt"
 for p_ in (pt, pA):
     if not os.path.exists(p_): sys.exit(f"育てた網がありません（{p_}）")
 LOG = open(f"{O}/見る.txt", "a")
 def P(*a): x = " ".join(map(str, a)); print("\r" + x + " " * 12, flush=True); LOG.write(x + "\n"); LOG.flush()
-sync = (lambda: None) if SMALL else torch.cuda.synchronize
+GD = genten_guard.Guard(on=not SMALL); sync = GD.sync
 if not SMALL:
     if not torch.cuda.is_available(): sys.exit("GPU が見えません")
     import torch._inductor.config as _ic; _ic.assert_indirect_indexing = False
@@ -23,7 +23,7 @@ if not SMALL:
 
 def main():
     T0 = time.time(); P(f"== {time.strftime('%m-%d %H:%M')} 育てた網を見る（学ばせない）・{'小さい網' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}・乱数 {sd}"); print("網を組んでいます（1分ほど）", flush=True)
-    N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0, hipK=HIPK, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=5); names = [b[0] for b in N.BUNDLES]; dz = s.c.get("dz", 1.)
+    N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0, hipK=HIPK, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=5); s.guard = GD; names = [b[0] for b in N.BUNDLES]; dz = s.c.get("dz", 1.)
     S0 = N.S0.numpy().copy(); bun = s.bun.long()[:s.E]; rI, wI = s.recv.cpu().clone(), s.w.cpu().clone(); del N.w, N.tag, N.recv, N.bun, N.hin; dA, dB = (torch.load(p_, weights_only=True) for p_ in (pA, pt)); nA, nB = f"{dA['sec'] / 60:.0f}分", f"{dB['sec'] / 60:.0f}分"; s.restore(dA["net"]); keepA = s.state(); rA, wA = s.recv.clone(), s.w.clone(); s.restore(dB["net"]); keep = s.state(); rB, wB = s.recv.clone(), s.w.clone(); P(f"{nA}と {nB}の網を読みました（{time.time() - T0:.0f}秒）")
     E_, V = s.c["ears"], s.c["eyes"]; q = np.random.default_rng(sd + 50); sym = (q.random((8, 40)) < .25).astype(float); seq = q.integers(8, size=(6, 6)); pic = (q.random((6, V)) < .2).astype(float); PIN = {}
     def pin(w, v, j):
@@ -34,16 +34,17 @@ def main():
     s.restore(keep); s.c["learn"] = 0
     # ② 束ごとの重さ
     rep = np.flatnonzero(s.cls == G.REP); isr = torch.as_tensor(s.cls == G.REP, device=s.dev); nb = len(names); inh = torch.as_tensor(np.isin(s.cls, (G.INS, G.IND)), device=s.dev); CH = 1 << 23
-    def by(m, rv, w):
-        o = torch.zeros(nb, device=s.dev, dtype=torch.float64)
-        for a in range(0, s.E, CH): e = slice(a, min(s.E, a + CH)); o.index_add_(0, bun[e], (w[e] * m[rv[e].long() >> 3]).double())
-        return o.cpu().numpy()
+    bn_ = bun.cpu().numpy().astype(np.uint8)
+    def by(m, rv, w):                                                     # 足す先が 30ほどしか無い足し込みは GPU では渋滞して 画面を止める（12-31 22:37）⇒ CPU で数える
+        o = np.zeros(nb); m = m.cpu().numpy()
+        for a in range(0, s.E, CH): e = slice(a, min(s.E, a + CH)); o += np.bincount(bn_[e], w[e].cpu().numpy() * m[rv[e].cpu().numpy() >> 3], nb)
+        return o
     for t_, m in (("表現の体", isr), ("一枚の抑えの体", inh)):
-        o, a, b = by(m, rI.to(s.dev), wI.to(s.dev)), by(m, rA, wA), by(m, rB, wB); P(f"② {t_}へ入る重さ（1体あたり 始め → {nA} → {nB}）：" + "・".join(f"{names[k]} {o[k] / int(m.sum()):.1f}→{a[k] / int(m.sum()):.1f}→{b[k] / int(m.sum()):.1f}" for k in range(nb) if a[k] + b[k] > 0))
+        o, a, b = by(m, rI, wI), by(m, rA, wA), by(m, rB, wB); P(f"② {t_}へ入る重さ（1体あたり 始め → {nA} → {nB}）：" + "・".join(f"{names[k]} {o[k] / int(m.sum()):.1f}→{a[k] / int(m.sum()):.1f}→{b[k] / int(m.sum()):.1f}" for k in range(nb) if a[k] + b[k] > 0))
     Sn = s.Sum.cpu().numpy(); f = lambda c_: "／".join(f"{x:.2f}" for x in np.percentile((Sn[rep, c_] / np.maximum(S0[rep, c_], 1e-9)), (5, 50, 95))); P(f"   総量の目標 ÷ 始め（下から 5%・真ん中・95%）：下から {f(0)}・それ以外 {f(1)}")
     # ③④ 撃ち方
     dp = s.depth[rep] / dz; L_ = s.side[rep] == 0; Z = [("耳のそば", L_ & (dp <= .5)), ("耳側の手前・中", L_ & (dp > .5) & (dp <= 11.5)), ("奥", dp > 11.5), ("目側の手前・中", ~L_ & (dp > .5) & (dp <= 11.5)), ("目のそば", ~L_ & (dp <= .5))]; rt = torch.as_tensor(rep, device=s.dev); hip = torch.as_tensor(s.cls == G.HE, device=s.dev)
-    gx = torch.as_tensor((N.X[rep] * 8 // s.c["W"]).astype(int) + 8 * (N.Y[rep] * 6 // s.c["H"]).astype(int), device=s.dev); gn = torch.zeros(48, device=s.dev).index_add_(0, gx, torch.ones(len(rep), device=s.dev))
+    gx = torch.as_tensor((N.X[rep] * 8 // s.c["W"]).astype(int) + 8 * (N.Y[rep] * 6 // s.c["H"]).astype(int), device=s.dev); go_ = torch.argsort(gx); gn = torch.bincount(gx.cpu(), minlength=48).to(s.dev).float(); ge = gn.cumsum(0).long()
     def cen(C, l, m, v): M = np.stack([((C[l == k] - m) / v).mean(0) for k in range(6)]); return M / (np.linalg.norm(M, axis=1, keepdims=True) + 1e-9)
     def dec(C, l):
         n = 0
@@ -58,8 +59,8 @@ def main():
             for w in o:
                 a = torch.zeros(len(rep), device=s.dev)
                 for k in range(72):
-                    t2 = time.perf_counter(); y = s.step(pin(w, -1, k // 9) if kind == "聞く" else pin(-1, w, k // 9)); z = y[:s.n][rt].clone(); a += z; R.append(z.mean()); A.append(torch.zeros(48, device=s.dev).index_add_(0, gx, z) / gn); HI.append(y[:s.n][hip].mean()); sync()
-                    if not SMALL and DUTY < 1: time.sleep((time.perf_counter() - t2) * (1 / DUTY - 1))
+                    t2 = time.perf_counter(); y = s.step(pin(w, -1, k // 9) if kind == "聞く" else pin(-1, w, k // 9)); z = y[:s.n][rt].clone(); a += z; R.append(z.mean()); A.append(torch.diff(torch.cat([z.new_zeros(1), z[go_].cumsum(0)])[torch.cat([ge.new_zeros(1), ge])]) / gn); HI.append(y[:s.n][hip].mean()); sync()
+                    if not SMALL and DUTY < 1: time.sleep(max(.001, (time.perf_counter() - t2) * (1 / DUTY - 1)))
                 C.append(a)
             res[kind] = (torch.stack(C).cpu().numpy(), o)
         R, A, HI = torch.stack(R).cpu().numpy() * st, torch.stack(A).cpu().numpy() * st, torch.stack(HI).cpu().numpy() * st; (a, la), (b, lb) = res["聞く"], res["見る"]; far = Z[2][1]
@@ -75,7 +76,7 @@ def main():
     for base, bn, rx, wx, xn in ((keep, nB, rA, wA, nA), (keepA, nA, rB, wB, nB)):
         for nm, k in GR:
             s.restore(base); K = torch.zeros(nb, dtype=torch.bool, device=s.dev); K[k] = True
-            for a in range(0, s.E, CH): e = slice(a, min(s.E, a + CH)); m = K[bun[e]]; s.recv[e] = torch.where(m, rx[e], s.recv[e]); s.w[e] = torch.where(m, wx[e], s.w[e])
+            for a in range(0, s.E, CH): e = slice(a, min(s.E, a + CH)); m = K[bun[e]]; s.recv[e] = torch.where(m, rx[e], s.recv[e]); s.w[e] = torch.where(m, wx[e], s.w[e]); GD.do(lambda: None, .5)
             look(f"{bn}の網に {xn}の「{nm}」を入れる")
     P(f"おわり {time.strftime('%H:%M')}（{(time.time() - T0) / 60:.0f}分）。書き先 {O}/見る.txt")
 
