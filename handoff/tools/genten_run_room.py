@@ -96,7 +96,7 @@ def core_tell(cr, log, sec0, net):
 def main():
     P(f"== {time.strftime('%m-%d %H:%M')} 部屋で暮らす・{'小さい網（通しの確かめ）' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}・乱数 {sd}・{MIN:g}分"); T0 = time.time()
     if not SMALL:
-        N = G.Net(G.small(seed=0, **{**FORM})); b = B.Big(N, dev, compile=True, room=5); p0 = B.pins(N, np.random.default_rng(1)); [N.step(p0) for _ in range(8)]; b.capture(learn=(True,), draw=(False,)); ok = B.check(N, b, 30, P); del N, b; torch.cuda.empty_cache()
+        N = G.Net(G.small(seed=0, **{**FORM})); b = B.Big(N, dev, compile=True, room=5); p0 = B.pins(N, np.random.default_rng(1)); [N.step(p0) for _ in range(8)]; b.capture(learn=(True,), draw=(False,)); ok = B.check(N, b, 40, P); del N, b; torch.cuda.empty_cache()
         if not ok: sys.exit("⚠️ GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     print("網を組んでいます（本番は 2〜3分）", flush=True); N = G.Net((G.small if SMALL else G.full)(seed=sd, dev="cpu", **FORM, **({} if SMALL else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not SMALL, room=5 if SMALL else float(ev("ROOM", 5))); p0 = B.pins(N, np.random.default_rng(1))
     for _ in range(8): N.step(p0)
