@@ -21,7 +21,7 @@ static float hp(const Part*q,const float*o,const float*d,const unsigned char*K,i
   if(!inner)return 1e9f;}
  return 1e9f;}
 static inline int hg(const Grp*g,const float*o,const float*d,float best){float x=o[0]-g->c[0],y=o[1]-g->c[1],z=o[2]-g->c[2],b=x*d[0]+y*d[1]+z*d[2],c=x*x+y*y+z*z-g->r*g->r;if(c<0)return 1;float q=b*b-c;return q>0&&b<0&&-b-sqrtf(q)<best;}
-static const Part*gP;static const Grp*gG;static int gN;static const unsigned char*gK;
+static __thread const Part*gP;static __thread const Grp*gG;static __thread int gN;static __thread const unsigned char*gK;      // 糸ごとに別（同時に 2つの絵を描く）
 static int shadeP(const float*o,const float*d,float L){for(int g=0;g<gN;g++)if(hg(gG+g,o,d,L))for(int i=gG[g].i0;i<gG[g].i1;i++)if(hp(gP+i,o,d,gK,0,L,0,0)<L)return 1;return 0;}
 static inline float fr(float x){return x-floorf(x);}
 static inline float ha(float x){return fr(sinf(x*127.1f+3.7f)*4375.85f);}

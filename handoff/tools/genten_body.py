@@ -2,7 +2,7 @@
   B = Body(部屋, 出口の並び outs, 体の数 n, 目の u, v, 耳の数)
   B.sense() ⇒ 目と耳の撃ちの強さ（0〜1）   B.push ⇒ 出口の体への押し [n]（反射から）   B.act(撃ち) ：出口の撃ちを 筋でならして読み、体を動かす
   反射（補助輪。大人になっても残る【み】12-31 13:34）は 体を じかに動かさない。**反射 → 出口の体を撃たせる → 筋 → 体**【C】（泣き・笑い → 声の体 と同じ形、組み表_泣き笑い §13）。だから 反射で動いた時も「いま動かした」の写しが 網へ返り、網の線から来た撃ちは そのまま足し合わさる
-    見る点：動いた所 ＞ 濃淡の強い所（くじ）へ 約1秒に1回 ／ 首：見る点が横へ寄ったら ついて行く・急な音は 大きく聞こえた耳の側へ ／ 歩く：ときどき 見ている方へ ／ 手：けんばんの前で ときどき伸ばす
+    見る点：動いた所（動き続ける物には 慣れる）＞ 濃淡の強い所（くじ）へ 約1秒に1回 ／ 首：見る点が横へ寄ったら ついて行く・急な音は 大きく聞こえた耳の側へ ／ 歩く：ときどき 見ている方へ ／ 手：けんばんの前で ときどき伸ばす
     使うのは 目と耳に届いた物だけ（部屋の中の答え ＝ 物の場所や名前 は見ない）。例外：歩く先が ふさがっているか・手の届く所に けんばんがあるか は 体の感じの代わりに 部屋に聞く
   首が動いた分だけ 目を逆へ回す（前庭の反射）は 体の中。まばたきは 部屋の体が する
   出口の割り当て【C】：見る点 64 ＝ 右・左・上・下 16ずつ ／ 首 64 ＝ 同じ ／ まぶた 16 ＝ 閉じる ／ キー 136 ＝ 前・後・右・左へ歩く 16ずつ・左手・右手 16ずつ・残り 40 は 空き
@@ -58,7 +58,7 @@ def AV_hira(t): return "".join(chr(ord(c) - 96) if "ァ" <= c <= "ン" else c fo
 class Body:
     def __init__(s, room, outs, n, u, v, ears, seed=0, fake=False, gain=1.):
         s.r, s.n = room, n; s.eye, s.ear = M.Eye(u, v), M.Ear(ears); s.g = np.random.default_rng([seed, 303]); s.A = muscle(); s.a0 = min(a for a, _ in outs.values()); s.m = max(b for _, b in outs.values()) - s.a0; s.y, s.v, s.u = (np.zeros(s.m) for _ in range(3)); s.ix = {nm: slice(outs[o][0] - s.a0 + a, outs[o][0] - s.a0 + a + 16) for o, a, nm in CH if o in outs}; s.vo = slice(outs["声"][0] - s.a0, outs["声"][1] - s.a0)
-        s.throat = Throat(fake); s.push = np.zeros(s.m, np.float32); s.gain = gain; s.k = 0; s.tgt = None; s.nx = .5; s.old = None; s.fast = s.slow = np.zeros(2); s.turned = -9.; s.walk, s.nw = None, s.g.uniform(4, 12); s.hand, s.nh = None, 0.; s.cmd = {}; s.f = np.zeros(s.eye.kind.size, np.float32); s.still = 0.; s.log = []
+        s.throat = Throat(fake); s.push = np.zeros(s.m, np.float32); s.gain = gain; s.k = 0; s.tgt = None; s.nx = .5; s.old = None; s.fast = s.slow = np.zeros(2); s.turned = -9.; s.walk, s.nw = None, s.g.uniform(4, 12); s.hand, s.nh = None, 0.; s.cmd = {}; s.f = np.zeros(s.eye.kind.size, np.float32); s.still = 0.; s.used = 0.; s.log = []
         K = np.hypot(s.eye.U, s.eye.V) < 260; s.near = K; s.raw = None
 
     # ---- 感じる ----
@@ -73,8 +73,8 @@ class Body:
         """見る点の行き先：動いた所。無ければ 1秒ほどに1回 濃淡の強い所から くじ"""
         E, t = s.eye, s.r.t; g = s.raw.mean(2); g = E.blur(g / (g.mean() + .02), 2); d = np.abs(g - s.old) if s.old is not None and s.still > .12 else None; s.old = g
         if d is not None:
-            d = np.where(s.near, d, 0); i = int(d.argmax())
-            if d.flat[i] > .22 and np.hypot(E.U.flat[i], E.V.flat[i]) > 25 and t > s.nx - .6: s.goal(i); s.nx = t + s.g.gamma(4, .3); s.log.append((t, "動いた物へ")); return
+            d = np.where(s.near, d, 0); i = int(d.argmax()); m = float(d.flat[i]); q = s.used; s.used += (m - s.used) * (M.DT * 4 / 4.)      # 慣れ：ここ 4秒の いつもの動きの 2倍を越えた時だけ 向く（雨の筋に 目を取られ続けない）
+            if m > max(.22, 2 * q) and np.hypot(E.U.flat[i], E.V.flat[i]) > 25 and t > s.nx - .6: s.goal(i); s.nx = t + s.g.gamma(4, .3); s.log.append((t, "動いた物へ")); return
         if t > s.nx:
             c = np.abs(g - E.blur(g, 9)) * np.where(s.near, 1., .15) * (np.hypot(E.U, E.V) > 20); c = c ** 2 * np.maximum(np.hypot(E.U, E.V), 20) ** .6; p = c.ravel() / (c.sum() + 1e-12); s.goal(int(s.g.choice(p.size, p=p / p.sum()))); s.nx = t + s.g.gamma(4, .3)
     def goal(s, i): D = s.r.rays(s.eye.U.flat[i:i + 1], s.eye.V.flat[i:i + 1])[0]; s.tgt = np.array([np.arctan2(D[1], D[0]), np.arcsin(np.clip(D[2], -1, 1))]); s.tgt[1] = np.clip(s.tgt[1], -1.25, .75)
