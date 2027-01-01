@@ -8,7 +8,7 @@ import os, threading
 import numpy as np
 TW, TH = 128, 160
 PT = np.dtype([("c", "f4", 3), ("R", "f4", 9), ("h", "f4", 3), ("uv", "i4", (6, 4)), ("skin", "i4"), ("flag", "i4")]); GR = np.dtype([("c", "f4", 3), ("r", "f4"), ("i0", "i4"), ("i1", "i4")])
-MOUTH = 14       # 口の高さ（顔 16段の何段目。大きいほど下）
+MOUTH = 13       # 口の高さ（顔 16段の何段目。大きいほど下）
 CUM = (.24, .30, .33, .35, .36); WORDS = ("そうだね", "うんうん", "なあに")
 
 
@@ -40,9 +40,10 @@ class Avatar:
             f[y, 7:9] = c
             if s.smile > .4: f[y - 1, 6] = f[y - 1, 9] = c
         else:
-            n = min(1 + int(round(2 * min(m, 1.))), 16 - (y - 1)); q = (110, 30, 35, 255); f[y - 1:y - 1 + n, 7:9] = q
-            if s.smile > .4 or m > .7: f[y - 1, 6:10] = q
-            if n > 1 and m > .6: f[y - 2 + n, 7:9] = (200, 95, 95, 255)
+            q, g = (110, 30, 35, 255), (200, 95, 95, 255)      # 開いた口：端も下へ開く 半月の形（T の形にしない【み】01-01 17:24）
+            if m < .4: f[y - 1:y + 1, 7:9] = q                 # 小さく
+            elif m < .7: f[y - 1:y + 1, 6:10] = q; f[y, 7:9] = g
+            else: f[y - 1:y + 2, 6:10] = q; f[y + 1, 7:9] = g
         s.K[16:32, 16:32] = f
     def neck(s): return np.array([s.x, s.y, 24 * s.px])
     def headR(s): return ry(s.pitch - s.nod) @ rz(s.yaw)
