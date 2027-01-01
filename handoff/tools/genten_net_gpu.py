@@ -1,7 +1,7 @@
 """genten_net_gpu — 写し genten_net_try を GPU で回す形（計画の段3「器」。12-31【み】14:36「いいけど」）。式は写しと同じで、書き方だけ違う。答えは check() で写しと照らす
   組み立ては CPU の写し（G.Net）に任せ、線と体の値だけを GPU へ移す。1周ぶんを 決まった大きさの箱で書き、torch.compile で核にまとめ、1歩を丸ごとグラフに撮る
   前に測って分かったこと（組み表_原点の形_案 §9-2 の 5）を守る：累積和は コンパイルの外（大きさを固定したコンパイルの中では 64,000個から狂う）・足し込みは 1つの核で1回・素子は fused
-  対応：r0・tg・lf・s1・sp・eq ／ nearP 3・toI 0〜2・entI（案7・案8）。ほか（泣き笑い・海馬の差の書き方 など）は まだ
+  対応：r0・tg・lf・s1・sp・eq・gz（視線の核） ／ nearP 3・toI 0〜2・entI（案7・案8）。ほか（泣き笑い・海馬の差の書き方 など）は まだ
   受け手の番号に 印の選び方も詰める：recv ＝ 体 × 8 ＋ 符（符 & 3 ＝ 足し込む口、符 ＝ 印の表 M の列）。表現の体が一枚から受ける線は 空いている口3 に足す ⇒「一枚からの入り」と「下からの入り」が 1回の足し込みで分かれる
   箱からあふれた送り手は 次の周へ回す（海馬の書き込みの箱だけは 捨てて数える）。くじは 箱 U・UX・Q・A に入れてから使う ⇒ 確かめでは CPU と同じくじを入れる
 """
@@ -33,7 +33,7 @@ class Big:
         # ---- 体 ----
         s.el = GE.Elements(c["npz"], N.typ, dev, seed=c["seed"], compile=False, form="fused", layout="inter", seg=256 if n > 20000 else 64, ports=4); s.el.offset.copy_(N.el.offset)
         for k in ("rate", "yf", "amean", "tg", "srate", "pre_g", "pre50", "old50", "pvf", "pvm", "ef", "sf", "ss"): setattr(s, k, f_(getattr(N, k)))
-        s.is_rep, s.is_err, s.is_out, s.exc, s.homeo, s.is_h = (d(getattr(N, k)) for k in ("is_rep", "is_err", "is_out", "exc", "homeo", "is_h")); s.jm = f_(N.jf[n:]); s.S1, s.S2 = f_(N.S1), f_(N.S2); s.sigid = [d(q) for q in N.sigid]; s.tis = {1: 0., 2: -1.}.get(c.get("toI", 0), 1.)
+        s.is_rep, s.is_err, s.is_out, s.exc, s.homeo, s.is_h = (d(getattr(N, k)) for k in ("is_rep", "is_err", "is_out", "exc", "homeo", "is_h")); s.core = d(N.core) if "gz" in N.on else None; s.jm = f_(N.jf[n:]); s.S1, s.S2 = f_(N.S1), f_(N.S2); s.sigid = [d(q) for q in N.sigid]; s.tis = {1: 0., 2: -1.}.get(c.get("toI", 0), 1.)
         z = lambda *k, dt=torch.float32: torch.zeros(*k, dtype=dt, device=dev); s.M = z(n * 8); s.ring = d(N.ring).clone(); s.spk = z(NN); s.I = z(n * 4); s.crr = z(2 * NN, dt=torch.bool); s.crl = z(NN, dt=torch.bool); s.own = z(n, dt=torch.bool); s.dl = z(n); s.pin = z(s.nx); s.push = z(n); s.t = N.t; s.nstep = N.nstep; s.tp = z(1, dt=torch.long); s.base = z(1, dt=torch.long)
         s.C = (E + N.ROUND - 1) // N.ROUND; s.U, s.UX, s.Q, s.A = z(CYC, n), z(CYC, s.nx), z(s.C), z(1, dt=torch.long); s.ar = torch.arange(s.C, device=dev); s.m = z(1, dt=torch.long)
         # ---- 箱の大きさ：ふだんの率での見込み × room ＋ 6σ ----
@@ -232,6 +232,7 @@ class Big:
     def end_round(s, rd):
         """40歩で1回りの終わり（写しの sweep の終わりと同じ）"""
         f = torch.where(s.homeo, (1 + s.kap * (1 - s.rate / s.tg)).clamp(min=.7), 1.)[:, None]; o = s.Sum[:, :2].clone(); s.Sum[:, :2] = torch.minimum(torch.maximum(o * f, .25 * s.S0[:, :2]), s.sumx * s.S0[:, :2]); s.fac.fill_(1.); s.fac[:, :2] = torch.where(o > 0, s.Sum[:, :2] / o.clamp(min=1e-9), 1.)
+        if rd % s.NORM == 0 and s.core is not None: A = s.acc[:, 0]; s.Sum[:, 0] = torch.where(s.core & (A > 0), torch.minimum(torch.maximum(A, .25 * s.S0[:, 0]), s.sumx * s.S0[:, 0]), s.Sum[:, 0])      # 視線の核：総量 ＝ いまの重さの和
         if rd % s.NORM == 0: s.fac[:, :2] = torch.where(s.acc[:, :2] > 0, s.Sum[:, :2] / s.acc[:, :2].clamp(min=1e-9), 1.); s.acc.zero_()
 
     def put(s, N):
@@ -247,7 +248,7 @@ class Big:
         if s.c["learn"]: m = min(s.C, s.E - (N.nstep % s.ROUND) * s.C); s.A.fill_(int(torch.randint(0, m, (1,), generator=g))); s.Q[:m].copy_(torch.rand(m, generator=g))
 
 
-def s_ok(N): c = N.c; return N.on <= {"r0", "tg", "lf", "s1", "sp", "eq"} and c.get("nearP") == 3 and c["errinh"] == "up" and not any(c.get(k) for k in ("nearF", "inhB", "outE", "outPos", "s1med", "emR")) and c.get("outS", 1) == 1 and c.get("outH", 1) and c.get("outI", 1)
+def s_ok(N): c = N.c; return N.on <= {"r0", "tg", "lf", "s1", "sp", "eq", "gz"} and c.get("nearP") == 3 and c["errinh"] == "up" and not any(c.get(k) for k in ("nearF", "inhB", "outE", "outPos", "s1med", "emR")) and c.get("outS", 1) == 1 and c.get("outH", 1) and c.get("outI", 1)
 
 
 def pins(N, g): E_, V = N.c["ears"], N.c["eyes"]; return torch.tensor(np.r_[2 + 58 * np.repeat(g.random(40) < .25, E_ // 40), 1 + 25 * (g.random(V) < .2)] * DT / 1000, dtype=torch.float32)

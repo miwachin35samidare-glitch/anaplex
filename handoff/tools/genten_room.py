@@ -250,7 +250,7 @@ class Eye:
     体の種類：輪郭の明暗 on/off 7割・明るさ（明・暗）1割5分・色（赤−緑・青−黄）1割5分。まわりの明るさに対する 濃淡で撃つ（明るい部屋でも 暗い部屋でも 同じ物は 同じくらい）"""
     def __init__(s, u, v, R0=40., far=587., na=256, form=None):
         """form：体を 真ん中からの距離へ どう配るか。"広い"＝01-01 に回した形（外へ寄りすぎ。決めの並びの 真ん中の 1/3 しか無い）・"決め"＝【み】12-20 19:58 の並び（1px ×（1＋距離/40px）、300px より外は 距離の2乗で疎に）・"人"＝人の網膜の比（Watson 2014、doi 10.1167/14.7.15、4方向の平均）。体の数は どれも同じ"""
-        s.form = form = form or os.environ.get("EYE", "広い"); R0 = 5.5 if form == "人" else R0      # 5.5px ＝ 1.05度（1px ＝ 0.19度）
+        s.form = form = form or os.environ.get("EYE", "人"); R0 = 5.5 if form == "人" else R0      # 5.5px ＝ 1.05度（1px ＝ 0.19度）
         K = np.log(1 + far / R0); s.nr, s.na = (191 if form == "人" else int(R0 * K) + 1), na; r = R0 * (np.exp(np.linspace(0, K, s.nr)) - 1); th = np.arange(na) / na * 2 * np.pi; s.U, s.V = np.multiply.outer(r, np.cos(th)), np.multiply.outer(r, np.sin(th)); x, y = 2 * np.asarray(u) - 1, 2 * np.asarray(v) - 1
         q = np.maximum(np.hypot(x, y), 1e-9); e = q * np.maximum(np.abs(x), np.abs(y)) / q; s.ri = np.minimum((e * (s.nr - 1)).round().astype(int), s.nr - 1) if form == "広い" else s.rings(r, e ** 2); s.ai = np.round(np.arctan2(y, x) / (2 * np.pi) * na).astype(int) % na; n = len(x)
         s.kind = np.random.default_rng(5).permutation(np.r_[np.arange(int(n * .7)) % 2, 2 + np.arange(int(n * .15)) % 2, 4 + np.arange(n - int(n * .7) - int(n * .15)) % 4])

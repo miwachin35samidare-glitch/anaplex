@@ -33,7 +33,7 @@
 | genten_room.py・.c | **暮らす部屋**（みわ 01-01）。天気・鳥・虫・窓の小鳥・モニターと左右のスピーカー・歩く・首・網の目と耳への変換。CPU だけ。組み表_部屋_案 |
 | genten_avatar.py | **部屋の中の体と返し手**（みわ 01-01）。マイクラのスキンを着る・鏡・まばたき・口・腕・36% の返事・VOICEVOX（無ければ仮の声）。スキンは ~/genten_try/skin/partner.png（公開しない）。組み表_部屋_案 §10 |
 | genten_body.py | **網と体の間**：目と耳の撃ち・反射（出口の体を押す）・出口の撃ち → 筋 → 体・声（前の枝の口 → VOICEVOX）。組み表_部屋_案 §11 |
-| genten_run_room.py | **部屋で暮らさせる**（arkhe 用。python3 genten_run_room.py 10）。学びを止めない。/room で部屋が見える・部屋.mp4・見る.html・結果.txt。SMALL=1 で 小さい網を CPU |
+| genten_run_room.py | 目は人の網膜の比・視線の核つき（組み表_部屋_案 §15・§17）。**部屋で暮らさせる**（arkhe 用。python3 genten_run_room.py 10）。学びを止めない。/room で部屋が見える・部屋.mp4・見る.html・結果.txt。SMALL=1 で 小さい網を CPU |
 | genten_read_room.py | 部屋の 撃ち_…npz を 読み直す（CPU、数秒）。1分ごと・出来事のあとの誤差・奥の形（時間の離れ方をそろえた比べ） |
 | genten_film.py・.html | **発火と視界を見る仕組み**（みわ 01-01 00:30）。回しの道具に F.mark・F.push を足すだけで付く。回している間は http://127.0.0.1:8770、終わったら 見る.html（ブラウザで開く1枚）。genten_run_big には もう付いている。残した網を あとから見る：SEE="網.pt 網.pt" genten_run_big.py。網の答えは 付けても同じ【測】。⚠️ 見せた絵が写るので 録画の回しの物は arkhe の外へ出さない |
 | genten_run_big_look.py | arkhe 用（GPU）。育てた本番の大きさの網を 学ばせずに見る：1歩の時間の内わけ・束ごとの重さ・撃ち方・束を始めに戻す |

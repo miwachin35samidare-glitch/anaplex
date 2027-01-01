@@ -1,5 +1,6 @@
 """genten_net_try — ⚠️ 試すための写し（37_足りないもの の段取り 0）。本体は genten_net.py。cfg["try_"] に入れた項目だけが動き、空なら本体と同じ答え
   a1 驚いたら組み替える：付け替えの見込みに ② を掛ける（組み表 §4-2）
+  gz 視線の核：出口の名前「視線の核」の体だけ、率を目標へ戻す力と 抑えの学びを掛けない（みわ 01-01 22:39。組み表_部屋_案 §17）
   a9 眠気を持つ体：誤差の体から線を受ける興奮の集まり（いつもは静か）。「率を目標へ戻す」いつもの総量の上下で 起きている間に入る線が育ち、撃ち始めると 細る。② が抑えて隠す（落ち着いたら表に出る）
   a7 眠気の体 → 入口の差さる所と出口の近くの抑え（ふつうの線）
   u1 一様な一枚：「下の誤差 → 上の表現」「上の表現 → 誤差（予測）」の上下の決めを外し、一枚のどこからでも くじで引く（本数は同じ）。上下が掘られて出るかを見る
@@ -79,7 +80,7 @@ class Net:
         nh, k = c["hip"], c["sig"]; hi = nh // 10; si = k // 5
         ext = [HE] * (nh - 2 * hi) + [HS] * hi + [HD] * hi
         for e, i_ in ((S1E, S1I), (S2E, S2I), (S3E, S3I)): ext += [e] * (k - si) + [i_] * si
-        s.on = set(c["try_"]); nz = k if "a9" in s.on else 0; nzi = nz // 5; ext += [SLP] * nz + [SLI] * nzi; emo = bool(s.on & {"e1", "e1r", "e2", "e3"}); e3 = "e3" in s.on; ext += ([CRY] * (k // 2) + [LAU] * (k // 2)) if emo else []; ext += ([CRI] * 4 + [LAI] * 4) if e3 else []
+        s.on = set(c["try_"]); nz = k if "a9" in s.on else 0; nzi = nz // 5; ext += [SLP] * nz + [SLI] * nzi; emo = bool(s.on & {"e1", "e1r", "e2", "e3"}); e3 = "e3" in s.on; ext += ([CRY] * (k // 2) + [LAU] * (k // 2)) if emo else []; ext += ([CRI] * 4 + [LAI] * 4) if e3 else []; gz = "gz" in s.on
         no = sum(n for _, n in c["outs"]); cls = np.r_[cls, ext, [OUT] * no].astype(int); n = s.n = len(cls); s.ns = ns
         s.outs = {}; a = n - no
         for nm, m in c["outs"]: s.outs[nm] = (a, a + m); a += m
@@ -180,7 +181,10 @@ class Net:
             ("来た → 信号①", id_(S1E), any_of(id_(EP)), c["Ke"], 0, "E", 0, 0), ("来ない → 信号①の抑え", id_(S1I), any_of(id_(EM)), c["Ke"], 0, "E", 0, 0), ("信号①の抑え → 信号①", id_(S1E), ih(S1I), si, 1, "I", 0, 0),
             ("誤差 → 信号②", id_(S2E, S2I), any_of(er), c["Ke"], 0, "E", 0, 0), ("信号②の抑え → 信号②", id_(S2E), ih(S2I), si, 1, "I", 0, 0), ("表現 → 信号③", id_(S3E, S3I), any_of(rep), c["Ke"], 0, "E", 0, 0), ("信号③の抑え → 信号③", id_(S3E), ih(S3I), si, 1, "I", 0, 0),
             ("信号③ → 出口の近くの抑え", zi, ih(S3E), max(8, c["Ke"] // 8), 0, "E", 1, 0), ("表現 → 出口", ou, any_of(rep), c["Ke"], 0, "O", 0, 0), ("抑え(細) → 出口", ou, any_of(np.intersect1d(zi, id_(INS))), ki, 1, "I", 0, 0), ("抑え(樹) → 出口", ou, any_of(np.intersect1d(zi, id_(IND))), ki, 2, "I", 0, 0)]
-        s.merge = {}
+        s.merge = {}; core = np.zeros(n, bool)
+        if gz:                                                                # 視線の核（上丘の役）：泣き・笑いの集まりと同じく 率を目標へ戻す力・抑えの学びを 掛けない（掛けると 反射が 40秒で弱り、見境なく消える【測】01-01）。一枚の抑えからの線は 始めの強さのまま（黒質網様部の いつもの抑えの代わり【C】）。一枚から育つのは「向けたい所を押す」線だけで、総量は 縛らない（始めの 1/4〜10倍。縛ると 育っても 反射に勝てない【測】01-01）
+            a_, b_ = s.outs["視線の核"]; core[a_:b_] = True; co_ = np.arange(a_, b_)
+            B[:] = [(b[0], ou[~core[ou]], *b[2:]) if b[0] in ("抑え(細) → 出口", "抑え(樹) → 出口") else b for b in B]; B += [(f"抑え({q_}) → 視線の核", co_, any_of(np.intersect1d(zi, id_(k_))), ki, p_, "N", p_ + 1, 0) for q_, k_, p_ in (("細", INS, 1), ("樹", IND, 2))]
         if e3:
             eR = c.get("emR", "O"); cr, la, ci, li = (id_(q_) for q_ in (CRY, LAU, CRI, LAI))
             B += [("泣きどうし", cr, any_of(cr), len(cr) // 2, 0, "N", 0, 0), ("笑いどうし", la, any_of(la), len(la) // 2, 0, "N", 0, 0), ("中の抑え → 泣き", cr, any_of(ci), 4, 1, "N", 2, 0), ("中の抑え → 笑い", la, any_of(li), 4, 1, "N", 2, 0),
@@ -239,9 +243,9 @@ class Net:
         if not c.get("emCopy", 1): cp = [j for j, b_ in enumerate(B) if b_[0].startswith("出口の写し")]; s.br[cp] = 5; s.w[torch.as_tensor(np.isin(bun, cp), device=dev)] = 0.
         hin = np.flatnonzero((br[bun] == 4) & (cls[rcv] == HE)); o_ = np.argsort(rcv[hin], kind="stable"); s.hin = s.i(hin[o_]); s.hs = s.i(np.searchsorted(rcv[hin][o_], np.arange(n + 1)))      # 海馬の体ごとの 入る線の番号
         s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI) if c.get("outE") else (OUT, CRY, LAU, CRI, LAI)) if e3 else (cls == OUT) & (not c.get("outE")), device=dev); s.is_err = torch.as_tensor(isE, device=dev)
-        s.isV = torch.zeros(n, dtype=torch.bool, device=dev); s.isV[slice(*s.outs.get("声", (0, 0)))] = True
+        s.core = torch.as_tensor(core, device=dev); s.isV = torch.zeros(n, dtype=torch.bool, device=dev); s.isV[slice(*s.outs.get("声", (0, 0)))] = True
         s.isO = torch.as_tensor(cls == OUT, device=dev); s.quiet = torch.as_tensor(np.isin(cls, (CRY, LAU)) & (not e3), device=dev); s.free = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3, device=dev); s.kz = s.kap; s.tg = s.f(np.where(np.isin(cls, (CRY, LAU)), s.targetH, np.where(cls == SLP, s.zc['tgt'] if nz else 1., np.where(cls == HE, s.targetH, np.where(inh, s.targetI, s.target))))); s.px, s.py = s.f(np.r_[X, np.full(N - ns, 0.)]), s.f(np.r_[Y, np.full(N - ns, 0.)])
-        s.homeo = torch.as_tensor(~isE & (cls != SLI) & ~((cls == OUT) & (not c.get("outH", 1))) & ~(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3), device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
+        s.homeo = torch.as_tensor(~isE & (cls != SLI) & ~((cls == OUT) & (not c.get("outH", 1))) & ~(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3) & ~core, device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
         # ---- 状態 ----
         z = lambda *k_: torch.zeros(*k_, device=dev); s.I = z(n * 4); s.fired = torch.zeros(N, dtype=torch.bool, device=dev); s.ring = torch.zeros(64, N, dtype=torch.bool, device=dev); s.t = 0; s.srate = z(N) + s.target; s.srate[n:] = 15.
         s.rate = s.tg.clone(); s.yf = z(n); s.amean = z(n) + .3; s.mark = z(n * 4); s.own = torch.zeros(n, dtype=torch.bool, device=dev); s.spk = z(N); s.pre50 = z(N); s.old50 = z(5, N); s.sf, s.ss = z(3) + s.target, z(3) + s.target
@@ -358,6 +362,7 @@ class Net:
             f = s.is_rep; o = s.Sum[f, 4]; a = s.acc[f, 4]; o = torch.where(a > 0, a, o) if rd % s.NORM == 0 else o; h = (1 + s.kap * (1 - s.rate[f] / s.tg[f])).clamp(min=.7); q = torch.minimum(torch.maximum(o * h, .25 * s.S0[f, 4]), s.sumx * s.S0[f, 4]); s.Sum[f, 4] = q; s.fac[f, 4] = torch.where(o > 0, q / o.clamp(min=1e-9), 1.)
         if "e4" in s.on: f = s.isO; s.Sum[f, 1] = s.S0[f, 1]; s.fac[f, 1] = 1.; s.acc[f, 1] = s.S0[f, 1]
         if rd % s.NORM == 0 and s.c.get("outS", 1) in (0, 2): f = s.isV; s.Sum[f, 0] = torch.where(s.acc[f, 0] > 0, torch.minimum(torch.maximum(s.acc[f, 0], .25 * s.S0[f, 0]), s.sumx * s.S0[f, 0]), s.Sum[f, 0])
+        if rd % s.NORM == 0 and "gz" in s.on: f = s.core; s.Sum[f, 0] = torch.where(s.acc[f, 0] > 0, torch.minimum(torch.maximum(s.acc[f, 0], .25 * s.S0[f, 0]), s.sumx * s.S0[f, 0]), s.Sum[f, 0])
         if rd % s.NORM == 0 and "e3" in s.on: f = s.free; s.Sum[f, 1] = torch.where(s.acc[f, 1] > 0, torch.minimum(torch.maximum(s.acc[f, 1], .25 * s.S0[f, 1]), s.sumx * s.S0[f, 1]), s.Sum[f, 1])
 
     def report(s):
