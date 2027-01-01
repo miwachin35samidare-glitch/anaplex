@@ -5,10 +5,14 @@
   窓の外：天気（晴れ・雲・雨・風）は ゆっくり でたらめに移る。鳥は 昼で 雨でない時だけ。虫は 夕方から夜・雨でない時。小鳥は ときどき 窓の縁へ来て さえずる
   モニター：R.monitor ＝ 絵と音を出す物（Pictures.frame(t) ⇒ [h,w,3]・sound(n) ⇒ [n,2]）。File(動画) か、無ければ 真っ黒
   音の大きさ：耳ごとに 音の元までの距離で決まる（近いほど大きい）＋ 頭の陰（反対の耳は 高い音が弱い）。⚠️ 左右の時間差は 入れていない【C】（網の1周 1.067ms より短い）
+  体（アバター、genten_avatar）：首（R.yaw・R.pitch）と体（R.body.byaw）は別。下を見ると 自分の体が見える。鏡（y＝0 の壁）に 自分の顔が映る。自分の頭は じかには見えない
+  触る：R.point(点) で 近い方の腕を伸ばす。R.toy（けんばん。交換式 ＝ 形・触った時・音 を ひと組）は 触れた時に 1度鳴って沈む。緑の玉は 体で押すと転がる。小鳥は 速く近づくと 逃げる
+  話す：R.voice(波形, 出した音) ＝ 自分の口から（すぐ近くなので 大きい）。口が開く。返し手が居れば（R.partner）返事が来る
   ⚠️ 風・雨・鳥・虫は 計算で作った音【C】。本物の録音に替えられる（Src に波形を渡す）
 """
 import ctypes, hashlib, os, subprocess, tempfile, time
 import numpy as np
+import genten_avatar as AV
 SR, HOP, DT = 24000, 256, 256 / 24000; HERE = os.path.dirname(os.path.abspath(__file__))
 BX = np.dtype([("lo", "f4", 3), ("hi", "f4", 3), ("c", "f4", 3), ("tex", "i4")]); SP = np.dtype([("p", "f4", 3), ("r", "f4"), ("c", "f4", 3)])
 SIZE = np.array([5, 4, 2.6], "f4"); WIN = np.array([1.2, 3.2, .9, 2.1], "f4"); SPK = np.array([(4.6, 2.92, .95), (4.6, .47, .95)])       # 左・右のスピーカー（モニターに向いて）
@@ -23,7 +27,24 @@ def lib():
 def furniture():
     a, k = (.5, .35, .2), (.12, .12, .13); return np.array([((4.86, .9, .95), (4.93, 2.5, 1.85), (.05, .05, .06), 1), ((4.6, .6, 0), (4.98, 2.8, .5), (.45, .32, .2), 0), ((4.62, .35, .5), (4.9, .6, 1.1), k, 0), ((4.62, 2.8, .5), (4.9, 3.05, 1.1), k, 0),
         ((1.9, 1.7, .38), (2.9, 2.4, .43), (.7, .5, .3), 0), ((1.95, 1.75, 0), (2., 1.8, .38), a, 0), ((2.8, 1.75, 0), (2.85, 1.8, .38), a, 0), ((1.95, 2.3, 0), (2., 2.35, .38), a, 0), ((2.8, 2.3, 0), (2.85, 2.35, .38), a, 0),
-        ((3.75, 3.5, 0), (4.4, 3.95, 1.7), (.55, .4, .28), 0), ((3.8, 3.47, 1.2), (4., 3.5, 1.55), (.75, .2, .2), 0), ((4.05, 3.47, 1.2), (4.15, 3.5, 1.6), (.2, .35, .7), 0), ((3.3, .15, 0), (3.75, .6, .45), (.85, .55, .2), 0), ((1.15, 3.88, .84), (3.25, 4., .9), (.9, .88, .84), 0)], BX)
+        ((3.75, 3.5, 0), (4.4, 3.95, 1.7), (.55, .4, .28), 0), ((3.8, 3.47, 1.2), (4., 3.5, 1.55), (.75, .2, .2), 0), ((4.05, 3.47, 1.2), (4.15, 3.5, 1.6), (.2, .35, .7), 0), ((3.3, .15, 0), (3.75, .6, .45), (.85, .55, .2), 0), ((2.2, .02, 0), (3.1, .36, .6), (.5, .36, .24), 0), ((1.15, 3.88, .84), (3.25, 4., .9), (.9, .88, .84), 0)], BX)
+
+
+MIR = np.array([.85, 1.95, .25, 1.95], "f4")     # 鏡：y＝0 の壁の x0 x1 z0 z1
+
+
+class Keys:
+    """けんばん（交換式の楽器の 1つめ）：8つの色つきの板。触れると 沈んで鳴る。ほかの楽器は boxes・hit・tick を 同じ形で作って R.toy に入れる"""
+    name = "ピアノ"; HZ = 261.63 * 2. ** (np.array([0, 2, 4, 5, 7, 9, 11, 12]) / 12)
+    def __init__(s): s.dn = np.zeros(8); s.src = Src((2.65, .2, .66)); s.held = [None, None]
+    def center(s, k): return np.array([3.05 - .1 * (k + .5), .2, .665])       # 前に立つと ドが左
+    def boxes(s):
+        c = ((.9, .25, .2), (.95, .55, .15), (.95, .85, .2), (.35, .75, .3), (.25, .7, .8), (.25, .4, .85), (.55, .35, .8), (.95, .5, .7)); return [((2.955 - .1 * k, .06, .6), (3.045 - .1 * k, .34, .665 - .035 * s.dn[k]), c[k], 0) for k in range(8)]
+    def hit(s, tip, hand, log):
+        k = int((3.05 - tip[0]) // .1) if .04 < tip[1] < .4 and .5 < tip[2] < .7 and 2.25 < tip[0] <= 3.05 else None
+        if k is not None and k != s.held[hand]: n = int(SR * 1.1); x = np.arange(n) / SR; f = s.HZ[k]; s.src.add((sum(a * np.sin(2 * np.pi * f * h * x) * np.exp(-x * (3 + 2.5 * h)) for h, a in ((1, .3), (2, .12), (3, .06), (4, .03))) * np.minimum(1, x / .004)).astype(np.float32)); log("けんばん", ("ド", "レ", "ミ", "ファ", "ソ", "ラ", "シ", "高いド")[k])
+        s.held[hand] = k
+    def tick(s, dt): d = np.zeros(8); [d.__setitem__(k, 1.) for k in s.held if k is not None]; s.dn += np.clip(d - s.dn, -dt / .12, dt / .03)
 
 
 class Src:
@@ -92,9 +113,9 @@ class File:
 
 
 class Room:
-    def __init__(s, seed=0, hour=None, monitor=None, L=None):
+    def __init__(s, seed=0, hour=None, monitor=None, L=None, body=None):
         s.g = g = np.random.default_rng([seed, 101]); s.L = L or lib(); s.t, s.k = 0., 0; s.hour0 = hour; s.t_wall = time.time(); s.monitor = monitor or Black(); s.B = furniture(); s.S = np.array([((2.3, 2., .53), .1, (.85, .15, .12)), ((2.65, 2.15, .5), .07, (.95, .8, .2)), ((1.2, 3.1, .18), .18, (.2, .6, .35))], SP)
-        s.x, s.y, s.z, s.yaw, s.pitch, s.gx, s.gy = .8, 2.2, 1.15, -.1, -.08, 0., 0.; s.cloud, s.rain, s.wind = g.uniform(0, .5), 0., g.uniform(.1, .4); s.goal = (s.cloud, 0., s.wind); s.next_w = g.uniform(120, 400); s.gust = 0.; s.sway = 0.
+        s.body = body or AV.ana(); s.partner = None; s.g2 = np.random.default_rng([seed, 102]); s.toy = Keys(); s.gx = s.gy = 0.; s.body.x, s.body.y, s.body.yaw, s.body.byaw, s.body.pitch = .8, 2.2, -.1, -.1, -.08; s.ball = np.zeros(2); s.bsrc = Src((1.2, 3.1, .18)); s.mouths = {}; s.next_bl = 2.; s.want = [None, None]; s.hv = np.zeros(2); s.v = 0.; s.moved = 0.; s.cloud, s.rain, s.wind = g.uniform(0, .5), 0., g.uniform(.1, .4); s.goal = (s.cloud, 0., s.wind); s.next_w = g.uniform(120, 400); s.gust = 0.; s.sway = 0.
         s.out = Src((2.2, 4.3, 1.5)); s.sill = Src((2.2, 4.05, 1.)); s.ins = [Src((x, 4.3, .8)) for x in (.6, 3.8)]; s.spk = [Src(p) for p in SPK]; s.nw, s.nr = Noise(g, 60, 900, -.9), Noise(g, 900, 9000, -.25); s.bird, s.next_b, s.next_v, s.next_i = None, g.uniform(3, 12), g.uniform(30, 90), [g.uniform(0, 4), g.uniform(0, 4)]; s.log = []
         q = np.random.default_rng(5); s.tree = [(np.array([x + q.normal(0, .55), 9 + q.normal(0, .5), z + q.normal(0, .55)]), q.uniform(.35, .7), np.array([.16, .42, .14]) * q.uniform(.8, 1.35)) for x, z in ((-.6, 2.6), (.2, 3.2), (6.2, 2.4)) for _ in range(9)] + [(np.array([x, 9.2, z]), .16, np.array([.35, .25, .17])) for x in (-.2, 6.2) for z in np.arange(-.6, 2.3, .22)]
 
@@ -106,16 +127,52 @@ class Room:
         v = np.array([np.cos(a) * .7, .75, .35 + .75 * up]); v /= np.linalg.norm(v); L = float(np.clip(d * (1 - .45 * s.cloud) + .03, 0, 1)); return c * (1 - .25 * s.rain), np.r_[v, 1.3 * d * max(0, 1 - 1.4 * s.cloud)], L
 
     # ---- 体 ----
-    def turn(s, left=0., up=0.): s.yaw += left; s.pitch = float(np.clip(s.pitch + up, -.7, .6))
+    NAMES = dict(鳥="とり", 雨="あめ", 窓="まど", モニター="テレビ", 玉="ボール", 楽器="ピアノ", 鏡="かがみ")
+    x = property(lambda s: s.body.x, lambda s, v: setattr(s.body, "x", v)); y = property(lambda s: s.body.y, lambda s, v: setattr(s.body, "y", v)); yaw = property(lambda s: s.body.yaw, lambda s, v: (setattr(s.body, "yaw", v), setattr(s.body, "byaw", v))); pitch = property(lambda s: s.body.pitch, lambda s, v: setattr(s.body, "pitch", v)); z = property(lambda s: float(s.body.eye()[2]))
+    def turn(s, left=0., up=0.): s.body.yaw += left; s.body.pitch = float(np.clip(s.body.pitch + up, -1.4, .7))
+    def free(s, a, x, y):
+        q = .22; o = [b for b in (s.body, s.partner.a if s.partner else None) if b is not None and b is not a]
+        return q < x < SIZE[0] - q and q < y < SIZE[1] - q and not any(b["lo"][0] - q < x < b["hi"][0] + q and b["lo"][1] - q < y < b["hi"][1] + q and b["lo"][2] < 1. for b in s.B) and not any(np.hypot(x - b.x, y - b.y) < min(.42, np.hypot(a.x - b.x, a.y - b.y) + 1e-9) for b in o)
+    def move(s, a, dx, dy):
+        x, y = a.x + dx, a.y + dy
+        if s.free(a, x, y): a.x, a.y = x, y
+        elif s.free(a, x, a.y): a.x = x
+        elif s.free(a, a.x, y): a.y = y
+        else: return False
+        e = s.S[2]["p"][:2] - (a.x, a.y); n = np.hypot(*e)          # 玉を押す
+        if n < .36: v = np.hypot(dx, dy) / DT; s.ball += e / (n + 1e-6) * max(0, v * 1.5 - s.ball @ e / (n + 1e-6)); q = s.S[2]["p"][:2] + e / (n + 1e-6) * (.36 - n); s.S[2]["p"][:2] = q if s.room_for(q) else s.S[2]["p"][:2]; s.kick(v)
+        return True
+    def room_for(s, q): return all(.18 < q[k] < SIZE[k] - .18 for k in (0, 1)) and not any(all(c["lo"][j] - .17 < q[j] < c["hi"][j] + .17 for j in (0, 1)) and c["lo"][2] < .34 for c in s.B)
+    def kick(s, v):
+        if s.t - getattr(s, "tk", -9) > .25 and v > .1: n = int(SR * .3); x = np.arange(n) / SR; s.bsrc.add((np.sin(2 * np.pi * (150 * x + 4 * (1 - np.exp(-x * 30)))) * np.exp(-x * 16) * min(.5, .2 + .25 * v)).astype(np.float32)); s.log.append((round(s.t, 2), "玉が鳴った", None))
+        s.tk = s.t
     def walk(s, fwd=0., left=0.):
-        c, q = np.cos(s.yaw), np.sin(s.yaw); x, y = s.x + fwd * c - left * q, s.y + fwd * q + left * c; r = .22; ok = lambda x, y: r < x < SIZE[0] - r and r < y < SIZE[1] - r and not any(b["lo"][0] - r < x < b["hi"][0] + r and b["lo"][1] - r < y < b["hi"][1] + r and b["lo"][2] < 1. for b in s.B)
-        if ok(x, y): s.x, s.y = x, y
-        elif ok(x, s.y): s.x = x
-        elif ok(s.x, y): s.y = y
+        c, q = np.cos(s.yaw), np.sin(s.yaw); x, y = s.x, s.y; s.move(s.body, fwd * c - left * q, fwd * q + left * c); s.moved += np.hypot(s.x - x, s.y - y)
+    def follow(s, a, dt, go):
+        """体は 首についてくる：首が 体から 1.1 より回れば 引っぱられ、歩く時は そろう"""
+        e = (a.yaw - a.byaw + np.pi) % (2 * np.pi) - np.pi; a.yaw = a.byaw + np.clip(e, -1.1, 1.1) if abs(e) < 1.4 else a.byaw + e; a.byaw += np.clip(e * 5, -4, 4) * dt if go else np.sign(e) * max(0, abs(e) - .75) * 6 * dt
+    def stride(s, a, v, dt): a.amp += (min(.55, v * .8) - a.amp) * min(1, dt / .12); a.step += dt * (2.5 + 7 * v)
+    def point(s, p, hand=None):
+        """腕を 点へ伸ばす（None で下ろす）"""
+        if p is None: s.want = [None, None]; return
+        b = s.body; l = (np.array(p)[:2] - (b.x, b.y)) @ np.array([-np.sin(b.byaw), np.cos(b.byaw)]); h = (0 if l > 0 else 1) if hand is None else hand; s.want[h] = np.array(p, float); s.want[1 - h] = None if hand is None else s.want[1 - h]
+    def say(s, a, x, text=None): q = s.mouths.setdefault(id(a), (a, Src(a.eye()))); q[1].add(np.asarray(x, np.float32) * .3); return q
+    def voice(s, x, text="あ"):
+        """自分の声"""
+        s.say(s.body, x, text); s.log.append((round(s.t, 2), "Ana の声", text))
+        if s.partner: s.partner.heard(text, s.t + len(x) / SR)
+    def gaze(s):
+        """いま見ている所（名前の付く物が 見る点の 12度以内にあれば その場所）"""
+        return s._gaze()[1]
+    def seeing(s): q = s._gaze()[0]; return s.NAMES.get(q)
+    def _gaze(s):
+        e = s.body.eye(); d = s.rays(np.zeros(1), np.zeros(1))[0]; L = s.sky()[2]; c = [("モニター", (4.86, 1.7, 1.4), 20) if s.monitor.on > .2 else None, ("玉", s.S[2]["p"], 10), ("玉", s.S[0]["p"], 7), ("楽器", (2.65, .2, .63), 14), ("鏡", (1.4, 0, 1.1), 20), ("雨" if s.rain > .15 else "窓", (2.2, 4., 1.5), 20)]; c = ([("鳥", s.sill.pos, 9)] if s.bird and s.t > s.bird["t0"] + .8 and s.t < s.bird["end"] else []) + [q for q in c if q]; best = (None, None); m = 1.
+        for n, p, w in c: v = np.array(p, float) - e; a = np.degrees(np.arccos(np.clip(v @ d / np.linalg.norm(v), -1, 1))) / w; best, m = ((n, np.array(p, float)), a) if a < m else (best, m)
+        return best
 
     # ---- 1歩 ----
     def tick(s):
-        g = s.g; dt = DT; s.t += dt; s.k += 1; tau = getattr(s, "tau", 60.); s.cloud, s.rain, s.wind = (a + (b - a) * dt / tau for a, b in zip((s.cloud, s.rain, s.wind), s.goal)); L = s.sky()[2]
+        g = s.g; dt = DT; s.t += dt; s.k += 1; s.live(dt); tau = getattr(s, "tau", 60.); s.cloud, s.rain, s.wind = (a + (b - a) * dt / tau for a, b in zip((s.cloud, s.rain, s.wind), s.goal)); L = s.sky()[2]
         if s.t > s.next_w: c = g.random(); s.weather(*((g.uniform(0, .4), 0., g.uniform(.05, .5)) if c < .5 else (g.uniform(.5, .95), 0., g.uniform(.2, .7)) if c < .7 else (g.uniform(.85, 1), g.uniform(.3, 1), g.uniform(.2, 1))), sec=g.uniform(60, 240)); s.next_w = s.t + g.uniform(240, 900)
         s.gust += (-s.gust + g.normal(0, 9)) * dt / 1.6; f = max(0., s.wind * (1 + .5 * s.gust)); s.sway = .9 * s.sway + .1 * f * np.sin(2 * np.pi * .45 * s.t + .6 * np.sin(s.t * .9))
         fine, day = s.rain < .12, L > .2; w = s.nw.take(HOP) * .055 * f + s.nr.take(HOP) * .03 * max(0, s.rain - .03) ** .7
@@ -127,12 +184,35 @@ class Room:
             if s.t > s.next_i[i]:
                 if fine and L < .3: q.add(bell(g) * .05)
                 s.next_i[i] = s.t + g.uniform(2.2, 5)
-        s.visit(g, fine and day); ear = np.zeros((HOP, 2)); m = s.monitor.sound(HOP) * .35 * s.monitor.on
-        for q, x in [(s.out, s.out.take(HOP) + w), (s.sill, s.sill.take(HOP))] + [(q, q.take(HOP)) for q in s.ins] + [(q, m[:, i]) for i, q in enumerate(s.spk)]: ear += s.hear(q, x, glass=q not in s.spk)
+        s.visit(g, fine and day); me = s.mouths.get(id(s.body)); ear = np.zeros((HOP, 2)); m = s.monitor.sound(HOP) * .35 * s.monitor.on
+        for q, x in [(s.out, s.out.take(HOP) + w), (s.sill, s.sill.take(HOP))] + [(q, q.take(HOP)) for q in s.ins] + [(q, m[:, i]) for i, q in enumerate(s.spk)] + [(q, q.take(HOP)) for q in (s.bsrc, s.toy.src)] + [(q, s.talk(a, q)) for a, q in s.mouths.values()]: ear += s.hear(q, x, glass=q in (s.out, s.sill, *s.ins))
         return ear.astype(np.float32)
 
+    def live(s, dt):
+        """体・返し手・玉・楽器の 1歩"""
+        b = s.body; b.t = s.t; s.v += (s.moved / dt - s.v) * .2; s.moved = 0.; s.follow(b, dt, s.v > .15); s.stride(b, s.v, dt); s.next_bl = AV.blink(b, s.t, s.next_bl, s.g2)
+        for h in (0, 1):
+            if s.want[h] is not None: b.reach[h] = s.want[h] if b.reach[h] is None or b.arm[h] < .05 else b.reach[h] + (s.want[h] - b.reach[h]) * min(1, dt / .05)
+            b.arm[h] += np.clip(float(s.want[h] is not None) - b.arm[h], -dt / .25, dt / .2)
+        b.P = b.parts(0, True); b.face()
+        if hasattr(b, "lamp"): b.K[b.lamp][..., :3] = np.array((120, 100, 70)) * (1 - b.glow) + np.array((255, 226, 130)) * b.glow
+        for h in (0, 1): s.toy.hit(b.tip[h] if b.arm[h] > .6 and s.want[h] is not None else np.full(3, 9.), h, lambda n, k: s.log.append((round(s.t, 2), n, k)))
+        s.toy.tick(dt)
+        if s.partner: s.partner.tick(dt); s.partner.a.P = s.partner.a.parts(1)
+        p, v = s.S[2]["p"], s.ball; n = np.hypot(*v)
+        if n > .01:
+            for k in (0, 1):
+                q = p.copy(); q[k] += v[k] * dt; bad = not s.room_for(q)
+                if bad: s.kick(abs(v[k])); v[k] *= -.6
+                else: p[k] = q[k]
+            v *= np.exp(-dt / 1.1)
+        s.bsrc.pos = np.array(p, float); c = s.bird
+        if c and s.v > .45 and c["t0"] + 1.2 < s.t < c["end"] and np.hypot(s.x - s.sill.pos[0], s.y - s.sill.pos[1]) < 1.2: c["end"] = s.t; s.log.append((round(s.t, 2), "小鳥が逃げた", None))
+    def talk(s, a, q):
+        x = q.take(HOP); q.pos = a.neck() + np.array([4.5, 0, 1.5]) * a.px @ a.headR(); e = float(np.sqrt((x ** 2).mean())) / .3; a.mouth += (min(1., e * 6) - a.mouth) * (.5 if e * 6 > a.mouth else .25); return x
+
     def hear(s, q, x, glass):
-        c, n = np.cos(s.yaw), np.sin(s.yaw); r = np.array([n, -c, 0]); h = np.array([s.x, s.y, s.z]); v = q.pos - h; a = float(v @ r / max(np.linalg.norm(v), .1)); o = np.empty((HOP, 2)); G = []; from_ = lambda y, z, k: _lp(y, z, k)
+        c, n = np.cos(s.yaw), np.sin(s.yaw); r = np.array([n, -c, 0]); h = s.body.neck() + np.array([0, 0, .15]); v = q.pos - h; a = float(v @ r / max(np.linalg.norm(v), .1)); o = np.empty((HOP, 2)); G = []; from_ = lambda y, z, k: _lp(y, z, k)
         for e, sg in ((0, -1), (1, 1)):
             d = np.linalg.norm(q.pos - (h + sg * .09 * r)); G.append((.8 if glass else 1.) / max(d, .25) * (1 + .3 * sg * a)); y, q.lp[e] = from_(x, q.lp[e], .27); m = .75 * max(0., -sg * a); o[:, e] = x * (1 - m) + y * m
         q.g = G if q.g is None else q.g; u = np.linspace(0, 1, HOP, endpoint=False)[:, None]; o *= np.array(q.g) * (1 - u) + np.array(G) * u; q.g = G; return o
@@ -156,10 +236,10 @@ class Room:
             s.sill.pos = p; o += [(p, .05, np.array(c)), (p + (-.055 * f, 0, .0), .028, np.array(c) * .7), (p + (.035 * f, -.01, .05 + .008 * sg), .032, np.array(c) * 1.1), (p + (.068 * f, -.012, .052 + .012 * sg), .010, np.array((.95, .6, .15))), (p + (.046 * f, -.04, .06), .0065, np.array((.02, .02, .02))), (p + (0, .02, .02 + w), .035, np.array(c) * .8)] + ([(p + (.066 * f, -.012, .038), .008, np.array((.95, .45, .1)))] if sg else [])
         return np.array([(tuple(p), r, tuple(c)) for p, r, c in o], SP)
 
-    def look(s, D):
-        """D [点, 3] ＝ 光の向き ⇒ 色 [点, 3]（0〜1、明るさのまま）"""
-        c, sun, L = s.sky(); T = s.monitor.frame(s.t); T = np.ascontiguousarray(T); O = s.outside(); D = np.ascontiguousarray(D, "f4"); o = np.empty_like(D); f = lambda x: np.ascontiguousarray(x, "f4"); p = lambda x: x.ctypes.data_as(ctypes.c_void_p); A = [f([s.x, s.y, s.z]), SIZE, WIN, f(sun), f(np.r_[c, s.cloud, s.rain, s.gust, s.t % 1000, L]), f([2.5, 2., 2.5, 1.5 * np.clip((.42 - L) * 6, 0, 1)])]
-        s.L.cast(len(D), p(D), *map(p, A), p(s.B), len(s.B), p(s.S), len(s.S), p(O), len(O), p(T), T.shape[1], T.shape[0], ctypes.c_float(s.monitor.on), p(o)); return np.nan_to_num(o)
+    def look(s, D, eye=None):
+        """D [点, 3] ＝ 光の向き ⇒ 色 [点, 3]（0〜1、明るさのまま）。eye を渡すと 外から見た図（人が見る用。網には渡さない）"""
+        c, sun, L = s.sky(); T = s.monitor.frame(s.t); T = np.ascontiguousarray(T); O = s.outside(); D = np.ascontiguousarray(D, "f4"); o = np.empty_like(D); f = lambda x: np.ascontiguousarray(x, "f4"); p = lambda x: x.ctypes.data_as(ctypes.c_void_p); H = [s.body] + ([s.partner.a] if s.partner else []); P = [getattr(a, "P", None) if getattr(a, "P", None) is not None else a.parts(i, i == 0) for i, a in enumerate(H)]; n = np.cumsum([0] + [len(q) for q in P]); G = np.array([(*a.ball(), n[i], n[i + 1]) for i, a in enumerate(H)], AV.GR); P = np.concatenate(P).copy(); P["flag"] *= eye is None; K = np.ascontiguousarray(np.stack([a.K for a in H])); B = np.concatenate([s.B, np.array(s.toy.boxes(), BX)]); A = [f(s.body.eye() if eye is None else eye), SIZE, WIN, f(sun), f(np.r_[c, s.cloud, s.rain, s.gust, s.t % 1000, L]), f([2.5, 2., 2.5, 1.5 * np.clip((.42 - L) * 6, 0, 1)])]
+        s.L.cast(len(D), p(D), *map(p, A), p(B), len(B), p(s.S), len(s.S), p(O), len(O), p(T), T.shape[1], T.shape[0], ctypes.c_float(s.monitor.on), p(P), p(G), len(G), p(K), p(MIR), p(o)); o = np.nan_to_num(o); d = s.body.lid; return o if d <= 0 or eye is not None else o * (1 - d) + o.mean(0) * np.array([.12, .04, .03]) * d   # まぶたの裏
 
     def rays(s, u, v, f=300.):
         """画素（右 u・下 v）⇒ 光の向き。首の向き ＋ 見る点"""
