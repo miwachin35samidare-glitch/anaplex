@@ -8,6 +8,7 @@ import os, threading
 import numpy as np
 TW, TH = 128, 160
 PT = np.dtype([("c", "f4", 3), ("R", "f4", 9), ("h", "f4", 3), ("uv", "i4", (6, 4)), ("skin", "i4"), ("flag", "i4")]); GR = np.dtype([("c", "f4", 3), ("r", "f4"), ("i0", "i4"), ("i1", "i4")])
+MOUTH = 14       # 口の高さ（顔 16段の何段目。大きいほど下）
 CUM = (.24, .30, .33, .35, .36); WORDS = ("そうだね", "うんうん", "なあに")
 
 
@@ -25,8 +26,8 @@ def sheet(im):
 class Avatar:
     def __init__(s, im, px, extra=(), eyes=((10, 12, 1, 2), (13, 12, 1, 2)), lash=(70, 45, 40), lip=(196, 110, 104)):
         s.K = sheet(im); s.px, s.eyes, s.lash, s.lip = px, eyes, lash, lip; s.extra = []; k = 0
-        for where, at, size, col, mv in extra:                 # 足す部品：頭か胴・場所・大きさ（px）・色（1色か 縦の並び）・動き
-            x = 8 * (k % 16); y = 128 + 8 * (k // 16); c = np.array(col if isinstance(col[0], (tuple, list)) else [col] * 8); c = np.array([c[i * len(c) // 8] for i in range(8)]); s.K[y:y + 8, x:x + 8, :3] = c[:, None] * (1 - .07 * ((np.add.outer(np.arange(8), np.arange(8)) // 2) % 2))[..., None]; s.K[y:y + 8, x:x + 8, 3] = 255; s.extra.append((where, np.array(at, float), np.array(size, float) / 2, np.array([(x, y, 8, 8)] * 4 + [(x, y, 8, 2), (x, y + 6, 8, 2)]), mv, k)); k += 1
+        for where, at, size, col, mv, *q in extra:             # 足す部品：頭か胴・場所・大きさ（px）・色（1色か 縦の並び）・動き・｛yaw 向き, tilt 傾き, glow 光る順番｝
+            x = 8 * (k % 16); y = 128 + 8 * (k // 16); c = np.array(col if isinstance(col[0], (tuple, list)) else [col] * 8); c = np.array([c[i * len(c) // 8] for i in range(8)]); s.K[y:y + 8, x:x + 8, :3] = c[:, None] * (1 - .07 * ((np.add.outer(np.arange(8), np.arange(8)) // 2) % 2))[..., None]; s.K[y:y + 8, x:x + 8, 3] = 255; s.extra.append((where, np.array(at, float), np.array(size, float) / 2, np.array([(x, y, 8, 8)] * 4 + [(x, y, 8, 2), (x, y + 6, 8, 2)]), mv, k, q[0] if q else {})); k += 1
         s.f0 = s.K[16:32, 16:32].copy(); s.x = s.y = s.byaw = s.yaw = s.pitch = 0.; s.step = s.amp = 0.; s.reach = [None, None]; s.arm = np.zeros(2); s.lid = s.mouth = s.smile = s.nod = s.t = s.glow = 0.; s.tip = [np.zeros(3), np.zeros(3)]; s.face()
     def face(s):
         f = s.f0.copy(); sk = s.f0[10, 2].copy()
@@ -34,13 +35,14 @@ class Avatar:
             x, y, w, h = 2 * (x - 8), 2 * (y - 8), 2 * w, 2 * h; n = int(round(h * s.lid))
             if n: f[y:y + n, x:x + w] = sk
             if n >= h - 1: f[y:y + h, x:x + w] = sk; f[y + h - 1, max(x - 1, 0):x + w + 1, :3] = s.lash
-        c = np.array([*s.lip, 255], np.uint8); m = s.mouth
+        c = np.array([*s.lip, 255], np.uint8); m = s.mouth; y = MOUTH
         if m < .15:
-            f[13, 7:9] = c
-            if s.smile > .4: f[12, 6] = f[12, 9] = c
+            f[y, 7:9] = c
+            if s.smile > .4: f[y - 1, 6] = f[y - 1, 9] = c
         else:
-            n = 1 + int(round(2 * min(m, 1.))); q = (110, 30, 35, 255); f[12:12 + n, 7:9] = q
-            if s.smile > .4 or m > .7: f[12, 6:10] = q; f[12 + n - 1 if n > 1 else 12, 7:9] = (200, 95, 95, 255) if n > 2 else q
+            n = min(1 + int(round(2 * min(m, 1.))), 16 - (y - 1)); q = (110, 30, 35, 255); f[y - 1:y - 1 + n, 7:9] = q
+            if s.smile > .4 or m > .7: f[y - 1, 6:10] = q
+            if n > 1 and m > .6: f[y - 2 + n, 7:9] = (200, 95, 95, 255)
         s.K[16:32, 16:32] = f
     def neck(s): return np.array([s.x, s.y, 24 * s.px])
     def headR(s): return ry(s.pitch - s.nod) @ rz(s.yaw)
@@ -56,11 +58,13 @@ class Avatar:
             if s.arm[i] > .01 and s.reach[i] is not None:
                 d = np.array(s.reach[i]) - p; short = max(-3., 10 - np.linalg.norm(d) / px) * s.arm[i]; d = d / (np.linalg.norm(d) + 1e-6) * s.arm[i] + -R[2] * (1 - s.arm[i]); U = -d / np.linalg.norm(d); L = np.cross(U, B[0] + .3 * B[2]); L /= np.linalg.norm(L) + 1e-9; R = np.array([np.cross(L, U), L, U])
             c = p + np.array([0, 0, -4 + short]) * px @ R; s.tip[i] = p + np.array([0, 0, -10 + short]) * px @ R; u = ((32, 48), (48, 48)) if sg > 0 else ((40, 16), (40, 32)); lay(c, R, (2, 2, 6), *u[0], (4, 12, 4), 0, 0); lay(c, R, (2, 2, 6), *u[1], (4, 12, 4), 0, .25)
-        for where, at, h, uv, mv, k in s.extra:
+        for where, at, h, uv, mv, k, q_ in s.extra:
             R, q = (H, n) if where == "頭" else (B, org); a = at.copy()
             if mv: g = mv * (.12 * np.sin(s.t * 1.3 - .5 * mv) + (.3 * np.sin(s.t * 9 - .6 * mv) * s.smile)); a[1] += 2.2 * g; R0 = R; c = q + a * px @ R0; R = rz(.5 * g) @ R0
             else: c = q + a * px @ R
-            o.append((c, R.ravel(), h * px, uv, skin, int(me and where == "頭")))
+            if q_: R = rx(q_.get("roll", 0)) @ ry(q_.get("tilt", 0)) @ rz(q_.get("yaw", 0)) @ R
+            g = int(255 * np.clip(s.glow * (.82 + .18 * np.sin(s.t * 5 - q_["glow"])), 0, 1)) if "glow" in q_ else 0       # 光は 順に流れる
+            o.append((c, R.ravel(), h * px, uv, skin, int(me and where == "頭") + 256 * g))
         return np.array(o, PT)
     def ball(s): return (np.array([s.x, s.y, 17 * s.px]), 21 * s.px)
 
@@ -72,7 +76,7 @@ def dressed(f, px=.05):
     j = os.path.splitext(f)[0] + ".json"; return Avatar(Image.open(f), px, json.load(open(j)) if os.path.exists(j) else ())
 
 
-def _paint(skin, hair, tip, iris, shirt, trim, pants, sock, shoe, mark=None, ribbon=None):
+def _paint(skin, hair, tip, iris, shirt, trim, pants, sock, shoe, mark=None, sleeve=None):
     a = np.zeros((64, 64, 4), np.uint8); g = np.random.default_rng(4)
     def f(x, y, w, h, c, j=.035): n = 1 + g.uniform(-j, j, (h, w, 1)); a[y:y + h, x:x + w, :3] = np.clip(np.array(c) * n, 0, 255); a[y:y + h, x:x + w, 3] = 255
     f(0, 8, 32, 8, hair); f(8, 0, 8, 8, hair); f(16, 0, 8, 8, skin); f(0, 14, 8, 2, tip); f(16, 14, 16, 2, tip); f(9, 10, 6, 6, skin, .01); f(8, 12, 1, 3, skin, .01); f(15, 12, 1, 3, skin, .01)
@@ -82,17 +86,34 @@ def _paint(skin, hair, tip, iris, shirt, trim, pants, sock, shoe, mark=None, rib
     f(16, 20, 24, 12, shirt, .015); f(20, 16, 8, 4, shirt, .015); f(28, 16, 8, 4, pants); f(16, 29, 24, 3, pants); f(20, 20, 8, 1, trim); f(32, 20, 8, 1, trim); f(23, 20, 2, 1, skin, .01)
     if mark: 
         for y, x in mark: a[22 + y, 20 + x, :3] = trim
-    for u, v in ((40, 16), (32, 48)): f(u, v + 4, 16, 12, shirt, .015); f(u + 4, v, 4, 4, shirt, .015); f(u + 8, v, 4, 4, skin, .01); f(u, v + 10, 16, 1, trim); f(u, v + 11, 16, 5, skin, .01)
+    for u, v in ((40, 16), (32, 48)): f(u, v + 4, 16, 12, sleeve or shirt, .015); f(u + 4, v, 4, 4, sleeve or shirt, .015); f(u + 8, v, 4, 4, skin, .01); f(u, v + 10, 16, 1, trim); f(u, v + 11, 16, 5, skin, .01)
     for u, v in ((0, 16), (16, 48)): f(u, v + 4, 16, 3, pants); f(u, v + 7, 16, 2, skin, .01); f(u, v + 9, 16, 4, sock); f(u, v + 13, 16, 3, shoe); f(u + 4, v, 4, 4, pants); f(u + 8, v, 4, 4, shoe)
     return a
 
 
-def ana(px=.0418):
-    """Ana の案【C】：小さい子。紺の髪の先が 水色・白い上着の胸に 撃ちの点々・頭の上の灯りは 撃ちの多さで明るくなる（A.glow 0〜1）"""
-    im = _paint((250, 226, 208), (52, 62, 104), (110, 190, 214), (70, 190, 205), (244, 242, 236), (240, 150, 70), (70, 96, 140), (150, 212, 196), (236, 196, 92), mark=((1, 1), (1, 4), (2, 2), (2, 5), (3, 3), (3, 6), (4, 1), (4, 4)))
-    h, t = (52, 62, 104), (110, 190, 214); e = [("頭", (0, 0, 8.9), (.5, .5, 1.6), h, 0), ("頭", (.5, 0, 10.), (.5, .5, 1.2), t, 0), ("頭", (1., 0, 11.1), (1.3, 1.3, 1.3), (255, 214, 110), 0)]
-    for sg in (1, -1): e += [("頭", (-.6, 4.7 * sg, .6), (3., 1., 3.2), (h, h, t, t), 0)]
-    A = Avatar(im, px, e); A.lamp = (slice(128, 136), slice(16, 24)); return A
+def ana_skin(): return _paint((250, 226, 208), (52, 62, 104), (110, 190, 214), (70, 190, 205), (244, 242, 236), (240, 150, 70), (70, 96, 140), (150, 212, 196), (236, 196, 92), mark=((1, 1), (1, 4), (2, 2), (2, 5), (3, 3), (3, 6), (4, 1), (4, 4)), sleeve=(112, 168, 206))
+
+
+def ana(px=.0418, light="毛先"):
+    """Ana の案【C】：小さい子。紺の髪の先が 水色・白い上着に 青い袖（体と腕の境目が 自分にも見える【み】01-01 17:19）・胸に 撃ちの点々。光る所は 撃ちの多さで明るくなる（A.glow 0〜1）
+    light：髪 ＝ 前髪の先 ／ 輪 ＝ 頭の上の輪 ／ 毛先 ＝ 髪の先ぜんぶ"""
+    h, t, w = (52, 62, 104), (110, 190, 214), (190, 240, 250); G = lambda k, **q: dict(glow=k * .9, **q); e = []
+    side = lambda c, **q: [("頭", (-.6, 4.7 * sg, .6), (3., 1., 3.2), c, 0, *([G(1.)] if q else [])) for sg in (1, -1)]
+    if light == "髪":              # 顔の両わきへ 前から垂れる2本。先へ向けて 光が流れる
+        e += side((h, h, t, t))
+        for sg, y0, n, dy in ((1, 3.1, 6, .17), (-1, 3.5, 4, .2), (-1, .1, 2, 0)):   # 長い房・短い房・真ん中の小さい房
+            z0 = 5.6 + .9 * (n == 2)
+            for k in range(n): q = k - (n - 3) if n > 2 else k + 1; c = (h, h, t, w)[max(0, min(3, q + 1))] if q >= 0 else h; e.append(("頭", (4.75 + .07 * k, sg * (y0 + dy * k), z0 - 1.05 * k), (.7, max(1.35 - .17 * max(0, q), .8), 1.3), c, 0, *([G(k)] if q >= 1 else [])))
+    elif light == "輪":            # 少し後ろへ傾いた 切れ目のある輪
+        e += side((h, h, t, t)); T = .22
+        for k in range(14):
+            if k in (6, 7): continue
+            a = (k + .5) / 14 * 2 * np.pi; e.append(("頭", (4.6 * np.cos(a) * np.cos(T) - 1.2, 4.6 * np.sin(a), 10.6 - 4.6 * np.cos(a) * np.sin(T) * -1), (.8, 2.1, .7), w if k % 2 else t, 0, G(k * .5, yaw=a)))
+    else:                          # 毛先 ぜんぶ
+        P = [(-4.62, y) for y in (3.6, 2.16, .72, -.72, -2.16, -3.6)] + [(x, sg * 4.62) for sg in (1, -1) for x in (-3.3, -1.8, -.3, 1.2, 2.7)] + [(4.7, 3.9), (4.7, -3.9)]
+        for k, (x, y) in enumerate(P):
+            l = (2.6, 3.4, 2.2)[k % 3]; a, b = (.5, 1.35) if abs(x) > 4.5 else (1.4, .5); e += [("頭", (x, y, 1.9 - l * .25), (a, b, l / 2), t, 0, G(k * .6)), ("頭", (x, y, 1.9 - l * .75), (a * .9, b * .9, l / 2), w, 0, G(k * .6 + .8))]
+    return Avatar(ana_skin(), px, e)
 
 
 def plain(px=.05):

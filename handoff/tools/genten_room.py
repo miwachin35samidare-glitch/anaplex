@@ -195,7 +195,6 @@ class Room:
             if s.want[h] is not None: b.reach[h] = s.want[h] if b.reach[h] is None or b.arm[h] < .05 else b.reach[h] + (s.want[h] - b.reach[h]) * min(1, dt / .05)
             b.arm[h] += np.clip(float(s.want[h] is not None) - b.arm[h], -dt / .25, dt / .2)
         b.P = b.parts(0, True); b.face()
-        if hasattr(b, "lamp"): b.K[b.lamp][..., :3] = np.array((120, 100, 70)) * (1 - b.glow) + np.array((255, 226, 130)) * b.glow
         for h in (0, 1): s.toy.hit(b.tip[h] if b.arm[h] > .6 and s.want[h] is not None else np.full(3, 9.), h, lambda n, k: s.log.append((round(s.t, 2), n, k)))
         s.toy.tick(dt)
         if s.partner: s.partner.tick(dt); s.partner.a.P = s.partner.a.parts(1)
@@ -238,7 +237,7 @@ class Room:
 
     def look(s, D, eye=None):
         """D [点, 3] ＝ 光の向き ⇒ 色 [点, 3]（0〜1、明るさのまま）。eye を渡すと 外から見た図（人が見る用。網には渡さない）"""
-        c, sun, L = s.sky(); T = s.monitor.frame(s.t); T = np.ascontiguousarray(T); O = s.outside(); D = np.ascontiguousarray(D, "f4"); o = np.empty_like(D); f = lambda x: np.ascontiguousarray(x, "f4"); p = lambda x: x.ctypes.data_as(ctypes.c_void_p); H = [s.body] + ([s.partner.a] if s.partner else []); P = [getattr(a, "P", None) if getattr(a, "P", None) is not None else a.parts(i, i == 0) for i, a in enumerate(H)]; n = np.cumsum([0] + [len(q) for q in P]); G = np.array([(*a.ball(), n[i], n[i + 1]) for i, a in enumerate(H)], AV.GR); P = np.concatenate(P).copy(); P["flag"] *= eye is None; K = np.ascontiguousarray(np.stack([a.K for a in H])); B = np.concatenate([s.B, np.array(s.toy.boxes(), BX)]); A = [f(s.body.eye() if eye is None else eye), SIZE, WIN, f(sun), f(np.r_[c, s.cloud, s.rain, s.gust, s.t % 1000, L]), f([2.5, 2., 2.5, 1.5 * np.clip((.42 - L) * 6, 0, 1)])]
+        c, sun, L = s.sky(); T = s.monitor.frame(s.t); T = np.ascontiguousarray(T); O = s.outside(); D = np.ascontiguousarray(D, "f4"); o = np.empty_like(D); f = lambda x: np.ascontiguousarray(x, "f4"); p = lambda x: x.ctypes.data_as(ctypes.c_void_p); H = [s.body] + ([s.partner.a] if s.partner else []); P = [getattr(a, "P", None) if getattr(a, "P", None) is not None else a.parts(i, i == 0) for i, a in enumerate(H)]; n = np.cumsum([0] + [len(q) for q in P]); G = np.array([(*a.ball(), n[i], n[i + 1]) for i, a in enumerate(H)], AV.GR); P = np.concatenate(P).copy(); P["flag"] = P["flag"] & (-1 if eye is None else ~1); K = np.ascontiguousarray(np.stack([a.K for a in H])); B = np.concatenate([s.B, np.array(s.toy.boxes(), BX)]); A = [f(s.body.eye() if eye is None else eye), SIZE, WIN, f(sun), f(np.r_[c, s.cloud, s.rain, s.gust, s.t % 1000, L]), f([2.5, 2., 2.5, 1.5 * np.clip((.42 - L) * 6, 0, 1)])]
         s.L.cast(len(D), p(D), *map(p, A), p(B), len(B), p(s.S), len(s.S), p(O), len(O), p(T), T.shape[1], T.shape[0], ctypes.c_float(s.monitor.on), p(P), p(G), len(G), p(K), p(MIR), p(o)); o = np.nan_to_num(o); d = s.body.lid; return o if d <= 0 or eye is not None else o * (1 - d) + o.mean(0) * np.array([.12, .04, .03]) * d   # まぶたの裏
 
     def rays(s, u, v, f=300.):

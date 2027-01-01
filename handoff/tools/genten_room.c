@@ -4,7 +4,7 @@
 #define TH 160   // アバター1人の絵の大きさ（スキン 64×64 の 2倍 ＋ 下に 足した部品の色）
 typedef struct{float lo[3],hi[3],c[3];int tex;} Box;   // tex 0 色・1 モニター
 typedef struct{float p[3],r,c[3];} Sph;
-typedef struct{float c[3],R[9],h[3];int uv[6][4];int skin,flag;} Part;   // 向きのある箱（アバターの部品）。R の行 ＝ 前・左・上。uv の面 ＝ 前・後・左・右・上・下。flag 1 ＝ 自分の頭（鏡の中でだけ見える）
+typedef struct{float c[3],R[9],h[3];int uv[6][4];int skin,flag;} Part;   // 向きのある箱（アバターの部品）。R の行 ＝ 前・左・上。uv の面 ＝ 前・後・左・右・上・下。flag 1 ＝ 自分の頭（鏡の中でだけ見える）・上の桁（÷256）＝ 自分で光る強さ 0〜255
 typedef struct{float c[3],r;int i0,i1;} Grp;                              // アバター1人を包む玉（光が当たらなければ 中は見ない）
 static inline float hb(const Box*b,const float*o,const float*iv,int*ax){float t0=1e-4f,t1=1e9f;int a=0;for(int k=0;k<3;k++){float x=(b->lo[k]-o[k])*iv[k],y=(b->hi[k]-o[k])*iv[k];if(x>y){float q=x;x=y;y=q;}if(x>t0){t0=x;a=k;}if(y<t1)t1=y;}*ax=a;return t0<=t1&&t0>1e-3f?t0:1e9f;}
 static inline float hs(const Sph*s,const float*o,const float*d){float x=o[0]-s->p[0],y=o[1]-s->p[1],z=o[2]-s->p[2],b=x*d[0]+y*d[1]+z*d[2],c=x*x+y*y+z*z-s->r*s->r,q=b*b-c;if(q<0)return 1e9f;q=-b-sqrtf(q);return q>1e-3f?q:1e9f;}
@@ -59,5 +59,6 @@ void cast(int n,const float*dir,const float*eye,const float*R,const float*w,cons
   if(!em){float a=.05f+.62f*e[7]*(1-.35f*e[3]),I[3]={a+.05f*e[0],a+.04f*e[1],a+.05f*e[2]},o[3];for(int k=0;k<3;k++)o[k]=p[k]+N[k]*2e-3f;
    float nl=N[0]*sun[0]+N[1]*sun[1]+N[2]*sun[2];if(nl>0&&sun[3]>.02f&&sun[1]>0){float q=(R[1]-o[1])/sun[1],x=o[0]+q*sun[0],z=o[2]+q*sun[2];if(x>w[0]&&x<w[1]&&z>w[2]&&z<w[3]&&fabsf(x-(w[0]+w[1])/2)>.025f&&!shade(o,sun,q,B,nb,S,ns)){I[0]+=sun[3]*nl;I[1]+=sun[3]*nl*.92f;I[2]+=sun[3]*nl*.75f;}}
    if(lamp[3]>.01f){float L[3],r2=0;for(int k=0;k<3;k++){L[k]=lamp[k]-o[k];r2+=L[k]*L[k];}float r=sqrtf(r2);nl=0;for(int k=0;k<3;k++){L[k]/=r;nl+=N[k]*L[k];}if(nl>0&&!shade(o,L,r,B,nb,S,ns)){float g=lamp[3]*nl/(1+.35f*r2);I[0]+=g;I[1]+=g*.93f;I[2]+=g*.8f;}}
-   for(int k=0;k<3;k++)c[k]*=I[k];}
+   if(jp>=0){float g=(P[jp].flag>>8)/255.f;for(int k=0;k<3;k++)I[k]+=1.15f*g;}
+   for(int k=0;k<3;k++)c[k]=mn(1,c[k]*I[k]);}
   for(int k=0;k<3;k++)out[3*i+k]=c[k]*tint;}}
