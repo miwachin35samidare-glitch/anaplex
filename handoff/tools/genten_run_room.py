@@ -1,5 +1,5 @@
 """genten_run_room — 網を 3Dの部屋の体（Ana）につないで暮らさせる（みわ 01-01。組み表_部屋_案）。学びは 一度も止めない・片方の感覚だけにもしない【み】08:53
-  使い方：python3 genten_run_room.py [分 10] [乱数 0]   SMALL=1 なら 小さい網を CPU で（通しの確かめ）。TOI=0 で 案7・HIPK=0 で 海馬の戻りをそろえない・DAY=13.5 で 時刻を決める（無ければ この PC の時計）・FAKE=1 で VOICEVOX を使わない・HARE=1 で ずっと晴れ
+  使い方：python3 genten_run_room.py [分 10] [乱数 0]   SMALL=1 なら 小さい網を CPU で（通しの確かめ）。TOI=0 で 案7・HIPK=0 で 海馬の戻りをそろえない・DAY=13.5 で 時刻を決める（無ければ この PC の時計）・FAKE=1 で VOICEVOX を使わない・HARE=1 で ずっと晴れ・EYE=人 で 目の体を 人の網膜の比に配る（EYE=決め は 40px の並び。書き先は 別）
   見る：回している間 http://127.0.0.1:8770/room（部屋）・http://127.0.0.1:8770（発火）。終わったら ~/genten_out/room_…/ の 部屋.mp4・見る.html・結果.txt（VIEW=0 で 見る窓を切る）
   時計は 網の側：網の 1歩が 10.67ms より遅ければ 部屋も 同じだけ ゆっくり流れる（音も絵も 網から見れば 実際の速さ）。この PC のスピーカーからは 音を出さない
   守り：GPU は 1歩ごとに待って休む・見張り（genten_guard）・遅くなったら／撃ちが跳ねたら 止まる。終わりの姿は net.pt（もう一度回すと 続きから。FRESH=1 で 始めから）
@@ -12,7 +12,7 @@ import numpy as np, torch
 from concurrent.futures import ThreadPoolExecutor
 import genten_read_room as RR, genten_net_try as G, genten_net_gpu as B, genten_film, genten_room as M, genten_avatar as AV, genten_body as BD
 A = sys.argv[1:] + [None] * 2; MIN, sd = float(A[0] or 10), int(A[1] or 0); ev = os.environ.get; SMALL = "SMALL" in os.environ; TOI, HIPK = int(ev("TOI", 1)), int(ev("HIPK", 20)); DUTY = float(ev("ANAPLEX_DUTY", ".85")); dev = "cpu" if SMALL else "cuda"; st = 1000 / G.STEP
-O = os.path.join(os.path.expanduser("~"), "genten_out", f"room_{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}_{sd}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; torch.set_num_threads(2 if SMALL else 4)
+O = os.path.join(os.path.expanduser("~"), "genten_out", f"room_{'small' if SMALL else 'big'}_{'案8' if TOI else '案7'}_{sd}{'_目' + ev('EYE') if ev('EYE', '広い') != '広い' else ''}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a"); G.Net.kap *= 1 / 30; torch.set_num_threads(2 if SMALL else 4)
 OUT = (("声", 840), ("見る点", 64), ("まぶた", 16), ("首", 64), ("キーとマウス", 136)); FORM = dict(try_=("r0", "tg", "lf", "s1"), nearP=3, toI=TOI, entI=0, hipK=HIPK, outs=OUT)
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 20, flush=True); LOG.write(x + "\n"); LOG.flush()
 try: import PIL.Image, PIL.ImageDraw

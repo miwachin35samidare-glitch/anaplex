@@ -248,10 +248,17 @@ class Room:
 class Eye:
     """目：見る点から離れるほど 間隔が広がる網膜（1px ×（1 ＋ 距離/40px）、587px まで。組み表_原点の形_案 §9）。体は 網の目の場所（u, v）の並びのまま 視野の同じ向きに置く（真ん中 ＝ 見る点）
     体の種類：輪郭の明暗 on/off 7割・明るさ（明・暗）1割5分・色（赤−緑・青−黄）1割5分。まわりの明るさに対する 濃淡で撃つ（明るい部屋でも 暗い部屋でも 同じ物は 同じくらい）"""
-    def __init__(s, u, v, R0=40., far=587., na=256):
-        K = np.log(1 + far / R0); s.nr, s.na = int(R0 * K) + 1, na; r = R0 * (np.exp(np.linspace(0, K, s.nr)) - 1); th = np.arange(na) / na * 2 * np.pi; s.U, s.V = np.multiply.outer(r, np.cos(th)), np.multiply.outer(r, np.sin(th)); x, y = 2 * np.asarray(u) - 1, 2 * np.asarray(v) - 1
-        q = np.maximum(np.hypot(x, y), 1e-9); e = q * np.maximum(np.abs(x), np.abs(y)) / q; s.ri = np.minimum((e * (s.nr - 1)).round().astype(int), s.nr - 1); s.ai = np.round(np.arctan2(y, x) / (2 * np.pi) * na).astype(int) % na; n = len(x)
+    def __init__(s, u, v, R0=40., far=587., na=256, form=None):
+        """form：体を 真ん中からの距離へ どう配るか。"広い"＝01-01 に回した形（外へ寄りすぎ。決めの並びの 真ん中の 1/3 しか無い）・"決め"＝【み】12-20 19:58 の並び（1px ×（1＋距離/40px）、300px より外は 距離の2乗で疎に）・"人"＝人の網膜の比（Watson 2014、doi 10.1167/14.7.15、4方向の平均）。体の数は どれも同じ"""
+        s.form = form = form or os.environ.get("EYE", "広い"); R0 = 5.5 if form == "人" else R0      # 5.5px ＝ 1.05度（1px ＝ 0.19度）
+        K = np.log(1 + far / R0); s.nr, s.na = (191 if form == "人" else int(R0 * K) + 1), na; r = R0 * (np.exp(np.linspace(0, K, s.nr)) - 1); th = np.arange(na) / na * 2 * np.pi; s.U, s.V = np.multiply.outer(r, np.cos(th)), np.multiply.outer(r, np.sin(th)); x, y = 2 * np.asarray(u) - 1, 2 * np.asarray(v) - 1
+        q = np.maximum(np.hypot(x, y), 1e-9); e = q * np.maximum(np.abs(x), np.abs(y)) / q; s.ri = np.minimum((e * (s.nr - 1)).round().astype(int), s.nr - 1) if form == "広い" else s.rings(r, e ** 2); s.ai = np.round(np.arctan2(y, x) / (2 * np.pi) * na).astype(int) % na; n = len(x)
         s.kind = np.random.default_rng(5).permutation(np.r_[np.arange(int(n * .7)) % 2, 2 + np.arange(int(n * .15)) % 2, 4 + np.arange(n - int(n * .7) - int(n * .15)) % 4])
+    def rings(s, r, q):
+        """並びの上の面積の割合 q（0〜1）⇒ 輪。輪ごとの体の数 ＝ 決めた密度 × 輪の面積"""
+        if s.form == "人": d = np.degrees(np.arctan(r / 300)); P = ((.9851, 1.058, 22.14), (.9935, 1.035, 16.35), (.9729, 1.084, 7.633), (.996, .9932, 12.13)); D = np.mean([(a * (1 + d / b) ** -2 + (1 - a) * np.exp(-d / c)) for a, b, c in P], 0) / (1 + d / 41.03) * np.gradient(d, r) * np.sin(np.radians(d)); D[0] = 0
+        else: D = (1 + r / 40) ** -2. * np.minimum(1, 300 / np.maximum(r, 1)) ** 2 * r
+        n = D * np.gradient(r); c = np.cumsum(n) / n.sum(); return np.minimum(np.searchsorted(c, np.clip(q, 0, 1)), s.nr - 1)
     def blur(s, z, k):
         """並びの上で ならす（離れた所ほど 広く ならすのと同じ）"""
         c = np.cumsum(np.concatenate([z[:, -k:], z, z[:, :k]], 1), 1); c = np.concatenate([np.zeros_like(c[:, :1]), c], 1); z = (c[:, 2 * k + 1:] - c[:, :-2 * k - 1]) / (2 * k + 1); c = np.concatenate([np.repeat(z[:1], k, 0), z, np.repeat(z[-1:], k, 0)]); c = np.concatenate([np.zeros_like(c[:1]), np.cumsum(c, 0)]); return (c[2 * k + 1:] - c[:-2 * k - 1]) / (2 * k + 1)
@@ -281,9 +288,14 @@ def _lp(x, z, k):
 class EyeView:
     """人が見るための絵：目に届いた光（seen）と、目の体の撃ちから 絵に戻した物（back）。どちらも 網には渡さない"""
     def __init__(s, E, w=240, h=150, k=2.6):
-        y, x = np.mgrid[0:h, 0:w]; X, Y = (x + .5 - w / 2) * k, (y + .5 - h / 2) * k; r = np.hypot(X, Y); K = np.log(1 + 587. / 40); s.E, s.w, s.h = E, w, h; s.i = np.minimum(np.round(np.log(1 + r / 40) / K * (E.nr - 1)).astype(int), E.nr - 1); s.j = np.round(np.arctan2(Y, X) / (2 * np.pi) * E.na).astype(int) % E.na; s.n = [np.maximum(E.blur(s.grid(E.kind == q, 1.), 1), 1e-6) for q in range(8)]
+        y, x = np.mgrid[0:h, 0:w]; X, Y = (x + .5 - w / 2) * k, (y + .5 - h / 2) * k; r = np.hypot(X, Y); ring = np.hypot(E.U, E.V)[:, 0]; s.E, s.w, s.h = E, w, h; s.i = np.clip(np.round(np.interp(r, ring, np.arange(E.nr))).astype(int), 0, E.nr - 1); s.j = np.round(np.arctan2(Y, X) / (2 * np.pi) * E.na).astype(int) % E.na; s.n = [[E.blur(s.grid(E.kind == q, 1.), k) for k in (1, 2, 4, 8, 16)] for q in range(8)]
     def grid(s, m, v): g = np.zeros((s.E.nr, s.E.na), np.float32); np.add.at(g, (s.E.ri[m], s.E.ai[m]), v if np.isscalar(v) else v[m]); return g
     def seen(s, raw): return (np.clip(raw[s.i, s.j], 0, 1) ** (1 / 1.9) * 255).astype(np.uint8)
     def back(s, f):
         """明るさの体・色の体・輪郭の体の撃ちを それぞれの場所で ならし、明るさ＋色＋輪郭 に足し合わせる（まわりの明るさ そのものは 目が捨てるので 灰色を土台にする）"""
-        B = s.E.blur; g = [B(s.grid(s.E.kind == q, f), 1) / s.n[q] for q in range(8)]; b = (g[2] - g[3]) * .6 + (g[0] - g[1]) * .25; rg, by = (g[4] - g[5]) * .5, (g[6] - g[7]) * .5; G = 1 + b; c = np.stack([G + rg / 2 - by / 3, G - rg / 2 - by / 3, G + by * 2 / 3], -1); return (np.clip(c * .32, 0, 1)[s.i, s.j] ** (1 / 1.9) * 255).astype(np.uint8)
+        B = s.E.blur; g = []
+        for q in range(8):      # 体が まばらな所は まわりの広い範囲から
+            z = s.grid(s.E.kind == q, f); o = None
+            for k, c in zip((16, 8, 4, 2, 1), s.n[q][::-1]): x = B(z, k) / np.maximum(c, 1e-6); o = x if o is None else np.where(c * (2 * k + 1) ** 2 > 1.5, x, o)
+            g.append(o)
+        b = (g[2] - g[3]) * .6 + (g[0] - g[1]) * .25; rg, by = (g[4] - g[5]) * .5, (g[6] - g[7]) * .5; G = 1 + b; c = np.stack([G + rg / 2 - by / 3, G - rg / 2 - by / 3, G + by * 2 / 3], -1); return (np.clip(c * .32, 0, 1)[s.i, s.j] ** (1 / 1.9) * 255).astype(np.uint8)
