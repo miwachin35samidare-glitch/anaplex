@@ -54,3 +54,4 @@ genten_net_try_（carve・dig・life・feel・cry・cry3・cry_why・reply・run
 ## data/ の名前
 
 arkhe_○_月日.txt ＝ arkhe の出力、container_○_月日.txt ＝ 容器の出力。genten の付く物が この枝。
+| genten_keep_room.py | **前半に出た奥の形が 後半まで残ったか**（撃ち_…秒から.npz を読むだけ）。組み表_部屋_案 §19 |

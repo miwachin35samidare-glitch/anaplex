@@ -1,0 +1,53 @@
+"""genten_keep_room — 前半に出た 奥の形が 後半まで残ったか（みわ 01-02 01:58「OK進めて」。勝ち負けを この一点に置く）。撃ち_…秒から.npz を読むだけ（CPU で 1分以内。網は動かさない）
+  python3 genten_keep_room.py 撃ち_0秒から.npz [ほかの npz …]
+  形：出来事から 0.77秒の 奥の体ごとの撃ちの数（√）から、前後 60秒に来た ほかの出来事の平均を引いた物（genten_read_room と同じ）
+  見る数：同じ出来事どうしの似方 − 別の出来事との似方 を、①前半の中 ②後半の中 ③前半と後半の間 で出す
+  残った割合 ＝ ③ ÷ √(①×②)。1 なら 同じ形のまま・0 なら すっかり別の形に替わった。①か②が でたらめの上限を越えない出来事は 読まない（元の形が無い）
+  範囲 ＝ 出来事を 引き直した 400回の 5〜95%。比べ ＝ 2分の中で 名前を混ぜ直した 400回。作り物（各8通り）で確かめた【計算】：中身なし ⇒ 読めた 0／8・残る ⇒ .92〜1.00・半分 ⇒ 約 .5・すっかり替わる ⇒ −.02〜.06
+  「何もない時」が わずかに ＋ になるのは 漏れではない：出来事が無い という形が ほかの出来事と違うだけ（作り物でも そう出る）
+  ⚠️ 同じ音に 同じように応えるだけでも 残った と出る（学んだ中身か、生まれつきの応え方かは これでは分けられない）"""
+import sys
+import numpy as np
+S = 93.75
+
+
+def shape(X, t, near=60.):
+    X = np.sqrt(X.astype(np.float32)); D = np.abs(t[:, None] - t[None]); K = ((D < near) & (D > 1.5)).astype(np.float32); ok = K.sum(1) >= 4; Z = X - (K @ X) / np.maximum(K.sum(1), 1)[:, None]; n = np.linalg.norm(Z, axis=1, keepdims=True); return Z / (n + 1e-9), ok & (n[:, 0] > 0), D
+
+
+def keep(X, t, w, cut, seed=0, n=400, start=0.):
+    """⇒ {出来事: dict(①②③ と その でたらめの上限, 残った割合, 5%, 95%, 回数)}"""
+    g = np.random.default_rng(seed); Z, ok, D = shape(X, t); i = ok & (t >= start); Z, D, t, w = Z[i], D[np.ix_(i, i)], t[i], w[i]; C = Z @ Z.T; C[D < 1.5] = np.nan; e, l = np.flatnonzero(t < cut), np.flatnonzero(t >= cut);
+
+    def mean(a, b):
+        M = C[np.ix_(a, b)]; return np.nanmean(M) if len(a) and len(b) and np.isfinite(M).any() else np.nan
+
+    def three(v, a, E, L):
+        Ea, Eo, La, Lo = E[v[E] == a], E[v[E] != a], L[v[L] == a], L[v[L] != a]; return np.array([mean(Ea, Ea) - mean(Ea, Eo), mean(La, La) - mean(La, Lo), mean(Ea, La) - (mean(Ea, Lo) + mean(Eo, La)) / 2])
+    blk = (t // 120).astype(int); out = {}
+
+    def one(v, a):
+        if (v[e] == a).sum() < 4 or (v[l] == a).sum() < 4: return None
+        x = three(v, a, e, l); z = []
+        for _ in range(n):
+            u = v.copy()
+            for k in set(blk): j = np.flatnonzero(blk == k); u[j] = u[g.permutation(j)]
+            z.append(three(u, a, e, l))
+        r = []
+        for _ in range(n):
+            E, L = (np.r_[g.choice(h[v[h] == a], (v[h] == a).sum()), h[v[h] != a]] for h in (e, l)); y = three(v, a, E, L); r.append(y[2] / np.sqrt(y[0] * y[1]) if y[0] > 0 and y[1] > 0 else np.nan)
+        up = np.nanpercentile(z, 97.5, axis=0); lo, hi = np.nanpercentile(r, [5, 95]) if np.isfinite(r).any() else (np.nan, np.nan); return dict(x=x, up=up, keep=x[2] / np.sqrt(x[0] * x[1]) if x[0] > 0 and x[1] > 0 else np.nan, lo=lo, hi=hi, n=(int((v[e] == a).sum()), int((v[l] == a).sum())), read=bool(x[0] > up[0] and x[1] > up[1]))
+    for a in sorted(set(w)):
+        r = one(w, a)
+        if r: out[str(a)] = r
+    return out
+
+
+def tell(f, say=print):
+    d = np.load(f, allow_pickle=True); t = d["t"] / S; T = len(d["L"]) / S; X = d["X"]; say(f"== {f.split('/')[-2] if '/' in f else ''}  {T / 60:.0f}分・奥の体 {X.shape[1]:,}・出来事 {len(t)}")
+    for start, cut, nm in ((0., T / 2, "前半 と 後半"), (0., T * .3, "はじめ3割 と その先（初めから有る形か）"), (T * .3, T * .65, "3割〜6割半 と その先（撃ちが上がったあと）")):
+        say(f"■ {nm}（{start:.0f}〜{cut:.0f}秒 と {cut:.0f}〜{T:.0f}秒）：①前の中・②後の中・③前と後の間（でたらめの上限）⇒ 残った割合［5〜95%］")
+        for a, r in keep(X, t, d["w"].astype(str), cut, start=start).items(): say(f"  {a}（{r['n'][0]}・{r['n'][1]}回）：" + "・".join(f"{x:+.3f}（{u:+.3f}）{'○' if x > u else ''}" for x, u in zip(r["x"], r["up"])) + (f" ⇒ {r['keep']:.2f}［{r['lo']:.2f}〜{r['hi']:.2f}］" if r["read"] else " ⇒ 元の形が無いので 読まない"))
+
+
+if __name__ == "__main__": [tell(f) for f in sys.argv[1:]]
