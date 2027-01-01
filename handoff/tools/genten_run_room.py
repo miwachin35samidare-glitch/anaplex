@@ -145,5 +145,6 @@ def main():
     ex.shutdown(wait=True); done += k / st; torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt); cam.close(); P(f"おわり {time.strftime('%H:%M')}。書き先 {O}（結果.txt・部屋{tail}.mp4・見る{tail}.html {F.save():.0f}MB）")
 
 
-try: main()
-except RuntimeError as e: P("⚠️", str(e)[:1500]); sys.exit(1)
+if __name__ == "__main__":
+    try: main()
+    except RuntimeError as e: P("⚠️", str(e)[:1500]); sys.exit(1)
