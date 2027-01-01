@@ -14,7 +14,7 @@ input[type=range]{flex:1;min-width:120px;accent-color:var(--on)}.key{display:fle
 <header><h1 id="ti">読み込んでいます</h1><span class="dim" id="sub"></span></header>
 <main>
 <aside>
- <section><h2>視界</h2><div class="eyes"><div><canvas id="e1" class="pix"></canvas><div class="dim">見せている絵</div></div><div><canvas id="e2" class="pix"></canvas><div class="dim">網に届く絵</div></div></div><div class="dim num" id="con" style="margin-top:6px"></div></section>
+ <section><h2>視界</h2><div class="eyes"><div><canvas id="e1" class="pix"></canvas><div class="dim" id="l1">見せている絵</div></div><div><canvas id="e2" class="pix"></canvas><div class="dim" id="l2">網に届く絵</div></div></div><div class="dim num" id="con" style="margin-top:6px"></div></section>
  <section><h2>耳</h2><canvas id="ear" class="pix" style="height:120px"></canvas><div class="dim">下が低い音、上が高い音。横が時間</div></section>
 </aside>
 <section>
@@ -51,7 +51,7 @@ function sheet(cv,c){if(!c)return;const{W,H}=D;off.width=W;off.height=H;const g=
  x.strokeStyle="rgba(255,255,255,.32)";x.lineWidth=1;x.stroke(outline(z));
  const cx=Array(7).fill(0),cy=Array(7).fill(0),cn=Array(7).fill(0);for(let i=0;i<reg.length;i++){const r=reg[i];cx[r]+=i%W;cy[r]+=i/W|0;cn[r]++}
  x.font='600 13px "Noto Sans CJK JP",sans-serif';x.textAlign="center";x.lineJoin="round";for(const r of w>420?[0,3,6]:[3]){if(!cn[r])continue;const t=D.names[r],X=cx[r]/cn[r]*z,Y=cy[r]/cn[r]*z+4;x.strokeStyle="rgba(15,16,20,.85)";x.lineWidth=4;x.strokeText(t,X,Y);x.fillStyle="#fff";x.fillText(t,X,Y)}}
-function eye(c){const s=c&&scn[c.sc[Math.min(k,c.n-1)]];if(!s)return;const{gw,gh}=D,e=Float32Array.from(s.subarray(40),v=>v/255*D.EH);let key=c.sc[Math.min(k,c.n-1)],bl=seen.get(e.length+":"+key+":"+(c.seq||0));
+function eye(c){const s=c&&scn[c.sc[Math.min(k,c.n-1)]];if(!s)return;const{gw,gh,cw,ch}=D;if(cw&&s.length===40+6*cw*ch){$("e1").parentElement.parentElement.style.gridTemplateColumns="1fr";for(const[i,o]of[["e1",40],["e2",40+3*cw*ch]]){const q=$(i);q.width=cw;q.height=ch;q.style.aspectRatio=cw+"/"+ch;const g=q.getContext("2d"),im=g.createImageData(cw,ch);for(let j=0;j<cw*ch;j++)im.data.set([s[o+3*j],s[o+3*j+1],s[o+3*j+2],255],4*j);g.putImageData(im,0,0)}$("l1").textContent="Anaの目に届いた光";$("l2").textContent="目が網へ送る分から戻した絵";$("con").textContent="下は、網が受け取っている分だけで描いた絵。一様な所は目が捨てるので灰色になる";return}const e=Float32Array.from(s.subarray(40),v=>v/255*D.EH);let key=c.sc[Math.min(k,c.n-1)],bl=seen.get(e.length+":"+key+":"+(c.seq||0));
  if(!bl){bl=blur(e,gw,gh,D.sig);if(seen.size>60)seen.clear();seen.set(e.length+":"+key+":"+(c.seq||0),bl)}
  for(const[i,v]of[["e1",e],["e2",bl]]){const q=$(i);q.width=gw;q.height=gh;q.style.aspectRatio=gw+"/"+gh;const g=q.getContext("2d"),im=g.createImageData(gw,gh);for(let j=0;j<v.length;j++){const a=Math.min(255,v[j]/D.EH*255);im.data.set([a,a,a,255],4*j)}g.putImageData(im,0,0)}
  let m=0,z=0;for(const v of bl)m+=v;m/=bl.length;for(const v of bl)z+=(v-m)**2;const q=Math.sqrt(z/bl.length)/Math.max(m,1e-6);$("con").textContent=m<1.5?"いまは 絵を見せていない":`届く絵の濃淡 ${q.toFixed(2)}${q<.15?"（薄い。ほとんど灰色）":""}`}

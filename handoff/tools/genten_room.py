@@ -276,3 +276,14 @@ def _lp(x, z, k):
     """1次の低い音だけ通す（scipy は使わない。arkhe の scipy は numpy と合わず 読めない、60 環境）"""
     if (k, len(x)) not in _LP: p = (1 - k) ** np.arange(len(x) + 1.); _LP[k, len(x)] = ((k * p[:-1])[:80], p[1:])
     h, p = _LP[k, len(x)]; y = np.convolve(x, h)[:len(x)] + z * p; return y, float(y[-1])
+
+
+class EyeView:
+    """人が見るための絵：目に届いた光（seen）と、目の体の撃ちから 絵に戻した物（back）。どちらも 網には渡さない"""
+    def __init__(s, E, w=240, h=150, k=2.6):
+        y, x = np.mgrid[0:h, 0:w]; X, Y = (x + .5 - w / 2) * k, (y + .5 - h / 2) * k; r = np.hypot(X, Y); K = np.log(1 + 587. / 40); s.E, s.w, s.h = E, w, h; s.i = np.minimum(np.round(np.log(1 + r / 40) / K * (E.nr - 1)).astype(int), E.nr - 1); s.j = np.round(np.arctan2(Y, X) / (2 * np.pi) * E.na).astype(int) % E.na; s.n = [np.maximum(E.blur(s.grid(E.kind == q, 1.), 1), 1e-6) for q in range(8)]
+    def grid(s, m, v): g = np.zeros((s.E.nr, s.E.na), np.float32); np.add.at(g, (s.E.ri[m], s.E.ai[m]), v if np.isscalar(v) else v[m]); return g
+    def seen(s, raw): return (np.clip(raw[s.i, s.j], 0, 1) ** (1 / 1.9) * 255).astype(np.uint8)
+    def back(s, f):
+        """明るさの体・色の体・輪郭の体の撃ちを それぞれの場所で ならし、明るさ＋色＋輪郭 に足し合わせる（まわりの明るさ そのものは 目が捨てるので 灰色を土台にする）"""
+        B = s.E.blur; g = [B(s.grid(s.E.kind == q, f), 1) / s.n[q] for q in range(8)]; b = (g[2] - g[3]) * .6 + (g[0] - g[1]) * .25; rg, by = (g[4] - g[5]) * .5, (g[6] - g[7]) * .5; G = 1 + b; c = np.stack([G + rg / 2 - by / 3, G - rg / 2 - by / 3, G + by * 2 / 3], -1); return (np.clip(c * .32, 0, 1)[s.i, s.j] ** (1 / 1.9) * 255).astype(np.uint8)

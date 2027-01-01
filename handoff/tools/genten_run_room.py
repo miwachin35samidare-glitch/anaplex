@@ -1,5 +1,5 @@
 """genten_run_room — 網を 3Dの部屋の体（Ana）につないで暮らさせる（みわ 01-01。組み表_部屋_案）。学びは 一度も止めない・片方の感覚だけにもしない【み】08:53
-  使い方：python3 genten_run_room.py [分 10] [乱数 0]   SMALL=1 なら 小さい網を CPU で（通しの確かめ）。TOI=0 で 案7・HIPK=0 で 海馬の戻りをそろえない・DAY=13.5 で 時刻を決める（無ければ この PC の時計）・FAKE=1 で VOICEVOX を使わない
+  使い方：python3 genten_run_room.py [分 10] [乱数 0]   SMALL=1 なら 小さい網を CPU で（通しの確かめ）。TOI=0 で 案7・HIPK=0 で 海馬の戻りをそろえない・DAY=13.5 で 時刻を決める（無ければ この PC の時計）・FAKE=1 で VOICEVOX を使わない・HARE=1 で ずっと晴れ
   見る：回している間 http://127.0.0.1:8770/room（部屋）・http://127.0.0.1:8770（発火）。終わったら ~/genten_out/room_…/ の 部屋.mp4・見る.html・結果.txt（VIEW=0 で 見る窓を切る）
   時計は 網の側：網の 1歩が 10.67ms より遅ければ 部屋も 同じだけ ゆっくり流れる（音も絵も 網から見れば 実際の速さ）。この PC のスピーカーからは 音を出さない
   守り：GPU は 1歩ごとに待って休む・見張り（genten_guard）・遅くなったら／撃ちが跳ねたら 止まる。終わりの姿は net.pt（もう一度回すと 続きから。FRESH=1 で 始めから）
@@ -94,26 +94,29 @@ def main():
     ok = B.check(N, s, 3, P)
     if not ok: sys.exit("⚠️ GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
     s.put(N); [v.zero_() for v in s.cntr.values()]; dz = s.c.get("dz", 1.); ent = N.ent; e = next(e for e in ent if e["name"] == "目"); u, v = np.asarray(e["u"]), np.asarray(e["v"]); del N.w, N.tag, N.recv, N.bun, N.hin
-    R = M.Room(sd, hour=float(ev("DAY")) if ev("DAY") else None); R.next_v = R.g.uniform(10, 30); body = BD.Body(R, s.outs, s.n, u, v, s.c["ears"], seed=sd, fake="FAKE" in os.environ); R.partner = AV.Partner(R, seed=sd, voice=AV.Voice(url="http://127.0.0.1:1") if "FAKE" in os.environ else None)
+    R = M.Room(sd, hour=float(ev("DAY")) if ev("DAY") else None); R.next_v = R.g.uniform(10, 30); HARE = ev('HARE', '0') != '0'
+    if HARE: R.cloud, R.rain, R.wind = .2, 0., .2; R.goal = (.2, 0., .2); R.next_w = 1e9      # 晴れのまま（雨で声が埋もれたのか 網が崩れたのかを 分ける）
+    body = BD.Body(R, s.outs, s.n, u, v, s.c["ears"], seed=sd, fake="FAKE" in os.environ); R.partner = AV.Partner(R, seed=sd, voice=AV.Voice(url="http://127.0.0.1:1") if "FAKE" in os.environ else None)
     P(f"体 {s.n:,}・線 {s.E:,}本・組み立て {time.time() - T0:.0f}秒・Ana の声 {'VOICEVOX' if body.throat.vv else '仮の音（' + body.throat.why + '）'}・返し手の声 {'VOICEVOX' if R.partner.v.ok else '仮の音'}・返し手の見た目 {'もらったスキン' if R.partner.a.extra or os.environ.get('ANAPLEX_SKIN') else '仮'}")
     pt = f"{O}/net.pt"; done = 0.
     if os.path.exists(pt) and "FRESH" not in os.environ: d = torch.load(pt, weights_only=True); s.restore(d["net"]); done = d["sec"]; P(f"前の続き（{done / 60:.1f}分 暮らした網）から")
-    F = genten_film.Film(s, f"{O}/見る.html", f"部屋で暮らす・{'小さい網' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}・乱数 {sd}（{time.strftime('%m-%d %H:%M')}）", port=int(ev("VIEW", 8770)), dz=dz, ents=ent); cam = Cam(R, f"{O}/部屋.mp4"); rd = Read(s, N, dz)
+    tail = f"_{done:.0f}秒から" if done else ""      # 続きの時は 前の記録を消さない
+    F = genten_film.Film(s, f"{O}/見る{tail}.html", f"部屋で暮らす・{'小さい網' if SMALL else '本番の大きさ'}・{'案8' if TOI else '案7'}・乱数 {sd}（{time.strftime('%m-%d %H:%M')}）", port=int(ev("VIEW", 8770)), dz=dz, ents=ent); F.eye = M.EyeView(body.eye); cam = Cam(R, f"{O}/部屋{tail}.mp4"); rd = Read(s, N, dz)
     if F.url: F.pages.update({"/room": lambda: (PAGE.encode(), "text/html; charset=utf-8"), "/room.jpg": lambda: (cam.jpg, "image/jpeg")}); P(f"見る（この PC の中だけ）：部屋 {F.url}/room ・発火 {F.url}")
-    a0 = body.a0; oi = slice(a0, a0 + body.m); ear = torch.zeros(s.c["ears"], device=s.dev); eye = torch.zeros(s.c["eyes"], device=s.dev); Hz = G.DT / 1000; n = int(MIN * 60 * st); move = []; rain = []; see = []; lid = np.zeros(2); foot = 0.; xy = (R.x, R.y); lines = []; nlog = 0; nb = 0; TM = np.zeros(4); hot = 0; acc = 0.; t1 = time.time(); H = []; rep = rd.ix[0]; said = []; gz = 0.; p = pv = None; ex = ThreadPoolExecutor(1); nx = body.sense(); fu = None
+    nq = 300; a0 = body.a0; oi = slice(a0, a0 + body.m); ear = torch.zeros(s.c["ears"], device=s.dev); eye = torch.zeros(s.c["eyes"], device=s.dev); Hz = G.DT / 1000; n = int(MIN * 60 * st); move = []; rain = []; see = []; lid = np.zeros(2); foot = 0.; xy = (R.x, R.y); lines = []; nlog = 0; nb = 0; TM = np.zeros(4); hot = 0; acc = 0.; t1 = time.time(); H = []; rep = rd.ix[0]; said = []; gz = 0.; p = pv = None; ex = ThreadPoolExecutor(1); nx = body.sense(); fu = None
     try:
         for k in range(n):
-            z0 = time.perf_counter(); ef, af = nx; push = body.drive(); cam.step(k, body.sound, lines); fu = ex.submit(body.sense); z1 = time.perf_counter();      # 次の1歩の 部屋・目・耳は 網が回っている間に作る（体の動きが 目と耳へ届くのが 1歩 遅れる）
-            p = torch.cat([(2 + 58 * torch.from_numpy(af)) * Hz, (1 + 25 * torch.from_numpy(ef)) * Hz]).to(s.dev); pv = p if k % 4 == 0 else pv; s.push[oi] = torch.from_numpy(push).to(s.dev)
+            z0 = time.perf_counter(); ef, af = nx; raw = body.raw; push = body.drive(); cam.step(k, body.sound, lines); fu = ex.submit(body.sense); z1 = time.perf_counter();      # 次の1歩の 部屋・目・耳は 網が回っている間に作る（体の動きが 目と耳へ届くのが 1歩 遅れる）
+            p = torch.cat([(2 + 58 * torch.from_numpy(af)) * Hz, (1 + 25 * torch.from_numpy(ef)) * Hz]).to(s.dev); pv, rv = (p, raw) if k % 4 == 0 else (pv, rv); s.push[oi] = torch.from_numpy(push).to(s.dev)
             if k % 72 == 0: F.mark(" ".join(x[1] for x in R.log[nlog:][-2:]) or "部屋で暮らす", done + k / st, k // 72 % 20 == 0)
-            y = s.step(p); z2 = time.perf_counter(); F.push(y, pv); o = y[oi].cpu().numpy(); z3_ = time.perf_counter(); nx = fu.result(); z4 = time.perf_counter(); rain.append(R.rain); w = body.act(o); move.append(0 if body.still > .1 else 1); see.append(R.seeing(True) if k % 8 == 0 else see[-1]); lid += (R.shut > .5, R.body.lid > .5); foot += np.hypot(R.x - xy[0], R.y - xy[1]); xy = (R.x, R.y)
+            y = s.step(p); z2 = time.perf_counter(); F.push(y, pv, rv); o = y[oi].cpu().numpy(); z3_ = time.perf_counter(); nx = fu.result(); z4 = time.perf_counter(); rain.append(R.rain); w = body.act(o); move.append(0 if body.still > .1 else 1); see.append(R.seeing(True) if k % 8 == 0 else see[-1]); lid += (R.shut > .5, R.body.lid > .5); foot += np.hypot(R.x - xy[0], R.y - xy[1]); xy = (R.x, R.y)
             tags = []
             for q in R.log[nlog:]:
                 if q[1] in ("返し手", "Ana の声", "けんばん", "玉が鳴った", "外でさえずり", "窓の小鳥がさえずる"): tags.append(q[1]); lines.append(f"{int(R.t // 60)}:{R.t % 60:04.1f} {'返し手「' + q[2][0] + '」' if q[1] == '返し手' else 'Ana「' + q[2] + '」' if q[1] == 'Ana の声' else q[1]}")
             nlog = len(R.log)
             for q in body.log[nb:]: tags.append(q[1])
             nb = len(body.log)
-            if k % 560 == 300: tags.append("何もない時")
+            if k == nq: tags.append("何もない時"); nq = k + int(R.g.integers(300, 820))
             rd.step(k, y, tags); z3 = time.perf_counter(); m = R.body; r_ = float(y[rep].mean()) * st if k % 8 == 0 else None
             if r_ is not None: acc += (r_ - acc) * .1; m.glow = float(np.clip(acc / 8, 0, 1))      # 毛先の光 ＝ 表現の体の撃ち（8Hz で いちばん明るい）
             TM += (z1 - z0, z2 - z1, z3 - z2 - (z4 - z3_), z4 - z3_); H.append(z2 - z1)
@@ -126,7 +129,7 @@ def main():
     from collections import Counter; E_ = Counter(x[1] for x in R.log); P("  出来事：" + "・".join(f"{a} {b}回" for a, b in E_.most_common())); P("  反射：" + "・".join(f"{a} {b}回" for a, b in Counter(x[1] for x in body.log).items()) + f"・Ana が言った音 {' '.join(str(x[2]) for x in R.log if x[1] == 'Ana の声')[:160]}・声の遅れ {body.throat.late}回")
     P(f"  体：歩いた {foot:.1f}m・目や首を動かしていた {np.mean(move):.0%}・目を閉じていた {lid[1] / max(k, 1):.0%}（うち 網が自分で {lid[0] / max(k, 1):.0%}、残りは まばたき）・見ていた物 " + "・".join(f"{a or 'ほか'} {b / max(len(see), 1):.0%}" for a, b in Counter(see).most_common()))
     if rd.L: rd.tell(done, move, rain)
-    ex.shutdown(wait=True); done += k / st; torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt); cam.close(); P(f"おわり {time.strftime('%H:%M')}。書き先 {O}（結果.txt・部屋.mp4・見る.html {F.save():.0f}MB）")
+    ex.shutdown(wait=True); done += k / st; torch.save(dict(net=s.state(), sec=done), pt + "_"); os.replace(pt + "_", pt); cam.close(); P(f"おわり {time.strftime('%H:%M')}。書き先 {O}（結果.txt・部屋{tail}.mp4・見る{tail}.html {F.save():.0f}MB）")
 
 
 try: main()
