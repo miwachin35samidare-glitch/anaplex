@@ -7,7 +7,7 @@
   軽さ：1歩ごとは GPU の中で写すだけ。72歩に1度まとめて取り出す。網のくじ・学びには触らない（付けても 答えは同じ）
   ⚠️ 見る.html には 見せた絵や動画が そのまま写る ⇒ 録画を見せた回しの物は arkhe の外へ出さない（公開 repo・貼り付けも）
 """
-import base64, json, os, threading, zlib
+import base64, json, os, threading, time, zlib
 import numpy as np, torch
 HERE = os.path.dirname(os.path.abspath(__file__)); EH, AH = 30., 70.      # 絵・音の明るさの上（Hz）
 
@@ -22,7 +22,7 @@ class Film:
         s.E, s.V = c["ears"], c["eyes"]; e = next(e for e in (ents or net.ent) if e["name"] == "目"); u, v = np.asarray(e["u"]), np.asarray(e["v"]); x0, x1, y0, y1 = e["rect"]; a, b = (x1 - x0) * s.W, (y1 - y0) * s.H; asp = c.get("eyeAsp"); a, b = (asp, 1.) if asp else (a, b); m = 128 / max(a, b); s.gw, s.gh = max(8, round(a * m)), max(8, round(b * m)); s.rect = e["rect"]; s.sig = max(2., c["near"] / 4) / ((x1 - x0) * s.W) * s.gw
         if s.V > 2 * s.gw * s.gh: s.px = np.minimum((v * s.gh).astype(int), s.gh - 1) * s.gw + np.minimum((u * s.gw).astype(int), s.gw - 1); s.pn = np.bincount(s.px, minlength=s.gw * s.gh); s.near = None
         else: gy, gx = np.divmod(np.arange(s.gw * s.gh), s.gw); s.near = np.stack([(((gx[i] + .5) / s.gw - u) ** 2 * a * a + ((gy[i] + .5) / s.gh - v) ** 2 * b * b).argmin() for i in range(len(gx))])
-        s.lab = None; s.i = 0; s.ps = []; s.seq = 0; s.live = None; s.eye = None; s.raw = {}; s.pages = {}; s.lock = threading.Lock(); s.url = None
+        s.lab = None; s.i = 0; s.ps = []; s.seq = 0; s.asked = 0.; s.live = None; s.eye = None; s.raw = {}; s.pages = {}; s.lock = threading.Lock(); s.url = None
         if port: s.serve(port)
 
     def put(s, b): z = zlib.compress(b, 6); s.blob.append(z); return len(s.blob) - 1
@@ -50,11 +50,12 @@ class Film:
         if not s.i: s.ps = []; return
         label, sec, keep, kind = s.lab; n, s.i = s.i, 0; a = s.buf[:n].cpu().numpy(); ps, s.ps = s.ps, []; raw, s.raw = s.raw, {}; r = a[:, :s.ns]; q = r[:, s.rep]; f = q.sum(1) / q.shape[1] * s.st; hz = [round(float(x), 2) for x in np.bincount(s.reg[s.rep], q.sum(0), 7) / s.nr / n * s.st]
         h = dict(t=round(sec, 1), hz=hz, m=round(float(f.mean()), 2), top=round(float(f.max()), 1), hip=round(float(a[:, s.hip].mean() * s.st), 2), k=kind, c=-1)
-        if keep or s.url: C = s.clip(r, ps, label, sec, kind, n, keep, raw)
+        seen = s.url and time.time() - s.asked < 15                          # 残さない場面は 見ている人がいる時だけ作る
+        if keep or seen: C = s.clip(r, ps, label, sec, kind, n, keep, raw)
         with s.lock:
             if keep: h["c"] = len(s.clips); s.clips.append({**{k_: v_ for k_, v_ in C.items() if k_ != "tmp"}, "z": s.put(C["z"])})
             s.hist.append(h)
-            if s.url: s.seq += 1; s.live = {**C, "seq": s.seq, "h": h}
+            if seen: s.seq += 1; s.live = {**C, "seq": s.seq, "h": h}
 
     def clip(s, r, ps, label, sec, kind, n, keep=True, raw={}):
         t, i = np.nonzero(r); o = np.argsort(t * (s.W * s.H) + s.pos[i], kind="stable"); t, i = t[o], i[o]; p = s.pos[i]; out = bytearray()      # 歩ごとに 撃った体の番地の差（1バイト。255 ＝ まだ続く）
@@ -91,6 +92,7 @@ class Film:
                 if u == "/": b, ty = F.html("null").encode(), "text/html; charset=utf-8"
                 elif u == "/film": b = F.pack()
                 elif u == "/live":
+                    F.asked = time.time()
                     with F.lock: v = F.live; a = int((q.path.split("?") + ["0"])[1] or 0); r = v is not None and v["seq"] != a; sc = {i: base64.b64encode(v["tmp"][i] if i in v["tmp"] else F.blob[F.scenes[i]]).decode() for i in set(v["sc"])} if r else None
                     b = json.dumps({**{k_: x_ for k_, x_ in v.items() if k_ != "tmp"}, "z": base64.b64encode(v["z"]).decode(), "S": sc} if r else {}, ensure_ascii=False).encode(); ty = "application/json"
                 elif u in F.pages: b, ty = F.pages[u]()                  # 道具が足した頁（部屋の様子など）

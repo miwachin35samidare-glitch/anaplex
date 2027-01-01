@@ -15,9 +15,9 @@ def shape(X, t, near=60.):
     X = np.sqrt(X.astype(np.float32)); D = np.abs(t[:, None] - t[None]); K = ((D < near) & (D > 1.5)).astype(np.float32); ok = K.sum(1) >= 4; Z = X - (K @ X) / np.maximum(K.sum(1), 1)[:, None]; n = np.linalg.norm(Z, axis=1, keepdims=True); return Z / (n + 1e-9), ok & (n[:, 0] > 0), D
 
 
-def keep(X, t, w, cut, seed=0, n=400, start=0.):
+def keep(X, t, w, A, B, seed=0, n=400):
     """⇒ {出来事: dict(①②③ と その でたらめの上限, 残った割合, 5%, 95%, 回数)}"""
-    g = np.random.default_rng(seed); Z, ok, D = shape(X, t); i = ok & (t >= start); Z, D, t, w = Z[i], D[np.ix_(i, i)], t[i], w[i]; C = Z @ Z.T; C[D < 1.5] = np.nan; e, l = np.flatnonzero(t < cut), np.flatnonzero(t >= cut);
+    g = np.random.default_rng(seed); Z, ok, D = shape(X, t); i = ok & (((t >= A[0]) & (t < A[1])) | ((t >= B[0]) & (t < B[1]))); Z, D, t, w = Z[i], D[np.ix_(i, i)], t[i], w[i]; C = Z @ Z.T; C[D < 1.5] = np.nan; e, l = np.flatnonzero(t < A[1]), np.flatnonzero(t >= B[0])
 
     def mean(a, b):
         M = C[np.ix_(a, b)]; return np.nanmean(M) if len(a) and len(b) and np.isfinite(M).any() else np.nan
@@ -43,11 +43,25 @@ def keep(X, t, w, cut, seed=0, n=400, start=0.):
     return out
 
 
-def tell(f, say=print):
-    d = np.load(f, allow_pickle=True); t = d["t"] / S; T = len(d["L"]) / S; X = d["X"]; say(f"== {f.split('/')[-2] if '/' in f else ''}  {T / 60:.0f}分・奥の体 {X.shape[1]:,}・出来事 {len(t)}")
-    for start, cut, nm in ((0., T / 2, "前半 と 後半"), (0., T * .3, "はじめ3割 と その先（初めから有る形か）"), (T * .3, T * .65, "3割〜6割半 と その先（撃ちが上がったあと）")):
-        say(f"■ {nm}（{start:.0f}〜{cut:.0f}秒 と {cut:.0f}〜{T:.0f}秒）：①前の中・②後の中・③前と後の間（でたらめの上限）⇒ 残った割合［5〜95%］")
-        for a, r in keep(X, t, d["w"].astype(str), cut, start=start).items(): say(f"  {a}（{r['n'][0]}・{r['n'][1]}回）：" + "・".join(f"{x:+.3f}（{u:+.3f}）{'○' if x > u else ''}" for x, u in zip(r["x"], r["up"])) + (f" ⇒ {r['keep']:.2f}［{r['lo']:.2f}〜{r['hi']:.2f}］" if r["read"] else " ⇒ 元の形が無いので 読まない"))
+def load(fs):
+    """同じ網の 続きの記録を 時刻の順につなぐ（時刻は ファイル名の「N秒から」）"""
+    o = []
+    for f in sorted(fs, key=sec): d = np.load(f, allow_pickle=True); o.append((sec(f), d["X"], d["t"] / S + sec(f), d["w"].astype(str), len(d["L"]) / S))
+    return np.concatenate([x[1] for x in o]), np.concatenate([x[2] for x in o]), np.concatenate([x[3] for x in o]), o[-1][0] + o[-1][4]
 
 
-if __name__ == "__main__": [tell(f) for f in sys.argv[1:]]
+def sec(f): return float(f.split("撃ち_")[-1].split("秒")[0])
+
+
+def tell(fs, say=print):
+    X, t, w, T = load(fs); say(f"== {fs[0].split('/')[-2] if '/' in fs[0] else ''}  {T / 60:.0f}分（{len(fs)}つの記録）・奥の体 {X.shape[1]:,}・出来事 {len(t)}"); m = lambda a: f"{a / 60:.3g}"
+    W = [((0., T / 2), (T / 2, T)), ((0., T * .3), (T * .3, T)), ((T * .3, T * .65), (T * .65, T))] if T < 900 else [((300., 600.), (600., 1200.)), ((300., 600.), (1200., T)), ((600., 1200.), (1200., T)), ((0., 180.), (1200., T))]
+    for A, B in W:
+        say(f"■ {m(A[0])}〜{m(A[1])}分 と {m(B[0])}〜{m(B[1])}分：①前の中・②後の中・③前と後の間（でたらめの上限）⇒ 残った割合［5〜95%］")
+        for a, r in keep(X, t, w, A, B).items(): say(f"  {a}（{r['n'][0]}・{r['n'][1]}回）：" + "・".join(f"{x:+.3f}（{u:+.3f}）{'○' if x > u else ''}" for x, u in zip(r["x"], r["up"])) + (f" ⇒ {r['keep']:.2f}［{r['lo']:.2f}〜{r['hi']:.2f}］" if r["read"] else " ⇒ 前か後に 形が出ていないので 割合は出さない"))
+
+
+if __name__ == "__main__":
+    by = {}
+    for f in sys.argv[1:]: by.setdefault("/".join(f.split("/")[:-1]), []).append(f)
+    for fs in by.values(): tell(fs)
