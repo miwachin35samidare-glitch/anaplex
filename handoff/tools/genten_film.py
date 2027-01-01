@@ -21,7 +21,7 @@ class Film:
         s.E, s.V = c["ears"], c["eyes"]; e = next(e for e in (ents or net.ent) if e["name"] == "目"); u, v = np.asarray(e["u"]), np.asarray(e["v"]); x0, x1, y0, y1 = e["rect"]; a, b = (x1 - x0) * s.W, (y1 - y0) * s.H; asp = c.get("eyeAsp"); a, b = (asp, 1.) if asp else (a, b); m = 128 / max(a, b); s.gw, s.gh = max(8, round(a * m)), max(8, round(b * m)); s.rect = e["rect"]; s.sig = max(2., c["near"] / 4) / ((x1 - x0) * s.W) * s.gw
         if s.V > 2 * s.gw * s.gh: s.px = np.minimum((v * s.gh).astype(int), s.gh - 1) * s.gw + np.minimum((u * s.gw).astype(int), s.gw - 1); s.pn = np.bincount(s.px, minlength=s.gw * s.gh); s.near = None
         else: gy, gx = np.divmod(np.arange(s.gw * s.gh), s.gw); s.near = np.stack([(((gx[i] + .5) / s.gw - u) ** 2 * a * a + ((gy[i] + .5) / s.gh - v) ** 2 * b * b).argmin() for i in range(len(gx))])
-        s.lab = None; s.i = 0; s.ps = []; s.seq = 0; s.live = None; s.lock = threading.Lock(); s.url = None
+        s.lab = None; s.i = 0; s.ps = []; s.seq = 0; s.live = None; s.pages = {}; s.lock = threading.Lock(); s.url = None
         if port: s.serve(port)
 
     def put(s, b): z = zlib.compress(b, 6); s.blob.append(z); return len(s.blob) - 1
@@ -34,10 +34,11 @@ class Film:
         s.buf[s.i].copy_(y[:s.n]); s.ps.append(p); s.i += 1
         if s.i == s.L: s.flush()
 
-    def scene(s, p):
+    def scene(s, p, tmp=None):
         """入口の見込み p から 見せている絵と音の高さの並びを描く（同じ物は1度だけ）"""
         p = p.detach().cpu().numpy() * s.kHz; ear = p[:s.E].reshape(40, -1).mean(1) if s.E % 40 == 0 else np.interp(np.arange(40), np.arange(s.E) * 40 / s.E, p[:s.E]); e = p[s.E:s.E + s.V]; g = e[s.near] if s.near is not None else np.bincount(s.px, e, s.gw * s.gh) / np.maximum(s.pn, 1)
         b = np.r_[np.clip(ear / AH, 0, 1), np.clip(g / EH, 0, 1)]; b = (b * 255).round().astype(np.uint8).tobytes(); k = hash(b)
+        if tmp is not None and k not in s.sid: i = -1 - k % (1 << 40); tmp[i] = zlib.compress(b, 1); return i      # 残さない場面の絵は いまを見るだけに使って 捨てる（部屋では 絵が毎回ちがう）
         if k not in s.sid: s.scenes.append(s.put(b)); s.sid[k] = len(s.scenes) - 1
         return s.sid[k]
 
@@ -45,22 +46,22 @@ class Film:
         if not s.i: s.ps = []; return
         label, sec, keep, kind = s.lab; n, s.i = s.i, 0; a = s.buf[:n].cpu().numpy(); ps, s.ps = s.ps, []; r = a[:, :s.ns]; q = r[:, s.rep]; f = q.sum(1) / q.shape[1] * s.st; hz = [round(float(x), 2) for x in np.bincount(s.reg[s.rep], q.sum(0), 7) / s.nr / n * s.st]
         h = dict(t=round(sec, 1), hz=hz, m=round(float(f.mean()), 2), top=round(float(f.max()), 1), hip=round(float(a[:, s.hip].mean() * s.st), 2), k=kind, c=-1)
-        if keep or s.url: C = s.clip(r, ps, label, sec, kind, n)
+        if keep or s.url: C = s.clip(r, ps, label, sec, kind, n, keep)
         with s.lock:
-            if keep: h["c"] = len(s.clips); s.clips.append({**C, "z": s.put(C["z"])})
+            if keep: h["c"] = len(s.clips); s.clips.append({**{k_: v_ for k_, v_ in C.items() if k_ != "tmp"}, "z": s.put(C["z"])})
             s.hist.append(h)
             if s.url: s.seq += 1; s.live = {**C, "seq": s.seq, "h": h}
 
-    def clip(s, r, ps, label, sec, kind, n):
+    def clip(s, r, ps, label, sec, kind, n, keep=True):
         t, i = np.nonzero(r); o = np.argsort(t * (s.W * s.H) + s.pos[i], kind="stable"); t, i = t[o], i[o]; p = s.pos[i]; out = bytearray()      # 歩ごとに 撃った体の番地の差（1バイト。255 ＝ まだ続く）
         e = np.searchsorted(t, np.arange(n + 1)); D = []; m = []
         for k in range(n):
             d = np.diff(np.r_[0, p[e[k]:e[k + 1]]]); q, w = np.divmod(d, 255); x = np.full(int(q.sum()) + len(d), 255, np.uint8); x[np.cumsum(q + 1) - 1] = w; D.append(x); m.append(len(x))
-        seen = {}; sc = []
+        seen = {}; sc = []; tmp = None if keep else {}
         for x in ps[:n]:
-            if id(x) not in seen: seen[id(x)] = s.scene(x)
+            if id(x) not in seen: seen[id(x)] = s.scene(x, tmp)
             sc.append(seen[id(x)])
-        return dict(label=label, t=round(sec, 1), k=kind, n=n, m=m, sc=sc, z=np.concatenate(D).tobytes() if D else b"")
+        return dict(label=label, t=round(sec, 1), k=kind, n=n, m=m, sc=sc, z=np.concatenate(D).tobytes() if D else b"", tmp=tmp or {})
 
     # ---- 出す ----
     def head(s): return dict(title=s.title, W=s.W, H=s.H, names=s.names, maps=s.maps, gw=s.gw, gh=s.gh, sig=s.sig, EH=EH, AH=AH, step=1000 / s.st, clips=s.clips, hist=s.hist, scenes=s.scenes)
@@ -86,8 +87,9 @@ class Film:
                 if u == "/": b, ty = F.html("null").encode(), "text/html; charset=utf-8"
                 elif u == "/film": b = F.pack()
                 elif u == "/live":
-                    with F.lock: v = F.live; a = int((q.path.split("?") + ["0"])[1] or 0); r = v is not None and v["seq"] != a; sc = {i: base64.b64encode(F.blob[F.scenes[i]]).decode() for i in set(v["sc"])} if r else None
-                    b = json.dumps({**v, "z": base64.b64encode(v["z"]).decode(), "S": sc} if r else {}, ensure_ascii=False).encode(); ty = "application/json"
+                    with F.lock: v = F.live; a = int((q.path.split("?") + ["0"])[1] or 0); r = v is not None and v["seq"] != a; sc = {i: base64.b64encode(v["tmp"][i] if i in v["tmp"] else F.blob[F.scenes[i]]).decode() for i in set(v["sc"])} if r else None
+                    b = json.dumps({**{k_: x_ for k_, x_ in v.items() if k_ != "tmp"}, "z": base64.b64encode(v["z"]).decode(), "S": sc} if r else {}, ensure_ascii=False).encode(); ty = "application/json"
+                elif u in F.pages: b, ty = F.pages[u]()                  # 道具が足した頁（部屋の様子など）
                 else: b, code = b"", 404
                 try: q.send_response(code); q.send_header("Content-Type", ty); q.send_header("Content-Length", str(len(b))); q.send_header("Cache-Control", "no-store"); q.end_headers(); q.wfile.write(b)
                 except (BrokenPipeError, ConnectionResetError): pass

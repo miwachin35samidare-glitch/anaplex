@@ -141,14 +141,13 @@ def moras(t):
     return o
 def beep(text, sr=24000, f0=330., seed=0):
     """仮の声（VOICEVOX が無い時）：声帯の音に 母音の響きを掛けるだけ"""
-    from scipy.signal import lfilter
     g = np.random.default_rng(seed); M = moras(text) or [("", "あ")]; out = []; ph = 0.
     for k, (c, v) in enumerate(M):
         n = int(sr * (.17 if k == len(M) - 1 else .125)); x = np.arange(n) / n
         if not v: out.append(np.zeros(n)); continue
         f = f0 * (1.12 - .22 * (k + x) / len(M)) * (1 + .012 * np.sin(2 * np.pi * 5.5 * np.arange(n) / sr)); p = ph + np.cumsum(f) / sr; ph = p[-1]; y = 2 * (p % 1) - 1 + g.normal(0, .05, n)
         y = np.diff(y, prepend=y[0]) * .3 + y * .5; z = 0
-        for F, bw, a in ((FORM[v][0], 90, 1.), (FORM[v][1], 130, .6), (3300, 200, .25)): r = np.exp(-np.pi * bw / sr); z = z + a * (1 - r) * lfilter([1.], [1, -2 * r * np.cos(2 * np.pi * F / sr), r * r], y)
+        for F, bw, a in ((FORM[v][0], 90, 1.), (FORM[v][1], 130, .6), (3300, 200, .25)): r = np.exp(-np.pi * bw / sr); e_ = np.exp(-2j * np.pi * np.fft.rfftfreq(2 * n, 1 / sr) / sr); z = z + a * (1 - r) * np.fft.irfft(np.fft.rfft(y, 2 * n) / (1 - 2 * r * np.cos(2 * np.pi * F / sr) * e_ + r * r * e_ ** 2), 2 * n)[:n]
         e = np.minimum(1, np.minimum(x / .12, (1 - x) / (.35 if k == len(M) - 1 else .08) + .25)); m = int(sr * (.03 if c and c in "かたぱだばがら" else .055 if c and c in "さざは" else 0)); z = z * np.clip(e, 0, 1)
         if m: q = g.normal(0, 1, m) * np.hanning(m); z[:m] *= .15; z[:m] += .05 * np.diff(q, prepend=0) * (1.6 if c in "さざた" else .9)
         if c and c in "なま": z[:int(sr * .05)] *= .4
@@ -188,7 +187,11 @@ class Partner:
             w = s.todo[1]; x = s.v.make(w); r.say(a, x, w); r.log.append((round(t, 2), "返し手", (w, round(s.todo[2], 2)))); s.todo = None; s.sm = t + len(x) / 24000 + 1.5; s.nodt = t
         d = np.hypot(me.x - a.x, me.y - a.y)
         if s.goal is None and d > 1.5 and (s.todo or g.random() < dt / 6): q = np.arctan2(a.y - me.y, a.x - me.x); s.goal = np.array([me.x + .95 * np.cos(q), me.y + .95 * np.sin(q)]); s.gt = t
-        elif s.goal is None and d < .6: q = np.arctan2(a.y - me.y, a.x - me.x); s.goal = np.array([a.x + .5 * np.cos(q), a.y + .5 * np.sin(q)]); s.gt = t
+        elif s.goal is None and d < .7:                        # 近すぎたら 空いている方へ 下がる
+            q = np.arctan2(a.y - me.y, a.x - me.x)
+            for w in (0, .6, -.6, 1.2, -1.2, 1.8, -1.8):
+                e = np.array([me.x + 1.0 * np.cos(q + w), me.y + 1.0 * np.sin(q + w)])
+                if r.free(a, *e) and r.free(a, *((e + (a.x, a.y)) / 2)): s.goal = e; s.gt = t; break
         v = 0.
         if s.goal is not None:
             e = s.goal - (a.x, a.y); n = np.hypot(*e)

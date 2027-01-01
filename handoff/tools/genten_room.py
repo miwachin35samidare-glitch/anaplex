@@ -115,7 +115,7 @@ class File:
 class Room:
     def __init__(s, seed=0, hour=None, monitor=None, L=None, body=None):
         s.g = g = np.random.default_rng([seed, 101]); s.L = L or lib(); s.t, s.k = 0., 0; s.hour0 = hour; s.t_wall = time.time(); s.monitor = monitor or Black(); s.B = furniture(); s.S = np.array([((2.3, 2., .53), .1, (.85, .15, .12)), ((2.65, 2.15, .5), .07, (.95, .8, .2)), ((1.2, 3.1, .18), .18, (.2, .6, .35))], SP)
-        s.body = body or AV.ana(); s.partner = None; s.g2 = np.random.default_rng([seed, 102]); s.toy = Keys(); s.gx = s.gy = 0.; s.body.x, s.body.y, s.body.yaw, s.body.byaw, s.body.pitch = .8, 2.2, -.1, -.1, -.08; s.ball = np.zeros(2); s.bsrc = Src((1.2, 3.1, .18)); s.mouths = {}; s.next_bl = 2.; s.want = [None, None]; s.hv = np.zeros(2); s.v = 0.; s.moved = 0.; s.cloud, s.rain, s.wind = g.uniform(0, .5), 0., g.uniform(.1, .4); s.goal = (s.cloud, 0., s.wind); s.next_w = g.uniform(120, 400); s.gust = 0.; s.sway = 0.
+        s.body = body or AV.ana(); s.partner = None; s.g2 = np.random.default_rng([seed, 102]); s.toy = Keys(); s.gx = s.gy = 0.; s.body.x, s.body.y, s.body.yaw, s.body.byaw, s.body.pitch = .8, 2.2, -.1, -.1, -.08; s.ball = np.zeros(2); s.bsrc = Src((1.2, 3.1, .18)); s.mouths = {}; s.next_bl = 2.; s.want = [None, None]; s.hv = np.zeros(2); s.v = 0.; s.moved = 0.; s.shut = 0.; s.cloud, s.rain, s.wind = g.uniform(0, .5), 0., g.uniform(.1, .4); s.goal = (s.cloud, 0., s.wind); s.next_w = g.uniform(120, 400); s.gust = 0.; s.sway = 0.
         s.out = Src((2.2, 4.3, 1.5)); s.sill = Src((2.2, 4.05, 1.)); s.ins = [Src((x, 4.3, .8)) for x in (.6, 3.8)]; s.spk = [Src(p) for p in SPK]; s.nw, s.nr = Noise(g, 60, 900, -.9), Noise(g, 900, 9000, -.25); s.bird, s.next_b, s.next_v, s.next_i = None, g.uniform(3, 12), g.uniform(30, 90), [g.uniform(0, 4), g.uniform(0, 4)]; s.log = []
         q = np.random.default_rng(5); s.tree = [(np.array([x + q.normal(0, .55), 9 + q.normal(0, .5), z + q.normal(0, .55)]), q.uniform(.35, .7), np.array([.16, .42, .14]) * q.uniform(.8, 1.35)) for x, z in ((-.6, 2.6), (.2, 3.2), (6.2, 2.4)) for _ in range(9)] + [(np.array([x, 9.2, z]), .16, np.array([.35, .25, .17])) for x in (-.2, 6.2) for z in np.arange(-.6, 2.3, .22)]
 
@@ -164,9 +164,9 @@ class Room:
     def gaze(s):
         """いま見ている所（名前の付く物が 見る点の 12度以内にあれば その場所）"""
         return s._gaze()[1]
-    def seeing(s): q = s._gaze()[0]; return s.NAMES.get(q)
+    def seeing(s, all=False): q = s._gaze()[0]; return q if all else s.NAMES.get(q)
     def _gaze(s):
-        e = s.body.eye(); d = s.rays(np.zeros(1), np.zeros(1))[0]; L = s.sky()[2]; c = [("モニター", (4.86, 1.7, 1.4), 20) if s.monitor.on > .2 else None, ("玉", s.S[2]["p"], 10), ("玉", s.S[0]["p"], 7), ("楽器", (2.65, .2, .63), 14), ("鏡", (1.4, 0, 1.1), 20), ("雨" if s.rain > .15 else "窓", (2.2, 4., 1.5), 20)]; c = ([("鳥", s.sill.pos, 9)] if s.bird and s.t > s.bird["t0"] + .8 and s.t < s.bird["end"] else []) + [q for q in c if q]; best = (None, None); m = 1.
+        e = s.body.eye(); d = s.rays(np.zeros(1), np.zeros(1))[0]; L = s.sky()[2]; c = [("相手", s.partner.a.eye(), 11) if s.partner else None, ("モニター", (4.86, 1.7, 1.4), 20) if s.monitor.on > .2 else None, ("玉", s.S[2]["p"], 10), ("玉", s.S[0]["p"], 7), ("楽器", (2.65, .2, .63), 14), ("鏡", (1.4, 0, 1.1), 20), ("雨" if s.rain > .15 else "窓", (2.2, 4., 1.5), 20)]; c = ([("鳥", s.sill.pos, 9)] if s.bird and s.t > s.bird["t0"] + .8 and s.t < s.bird["end"] else []) + [q for q in c if q]; best = (None, None); m = 1.
         for n, p, w in c: v = np.array(p, float) - e; a = np.degrees(np.arccos(np.clip(v @ d / np.linalg.norm(v), -1, 1))) / w; best, m = ((n, np.array(p, float)), a) if a < m else (best, m)
         return best
 
@@ -190,7 +190,7 @@ class Room:
 
     def live(s, dt):
         """体・返し手・玉・楽器の 1歩"""
-        b = s.body; b.t = s.t; s.v += (s.moved / dt - s.v) * .2; s.moved = 0.; s.follow(b, dt, s.v > .15); s.stride(b, s.v, dt); s.next_bl = AV.blink(b, s.t, s.next_bl, s.g2)
+        b = s.body; b.t = s.t; s.v += (s.moved / dt - s.v) * .2; s.moved = 0.; s.follow(b, dt, s.v > .15); s.stride(b, s.v, dt); s.next_bl = AV.blink(b, s.t, s.next_bl, s.g2); b.lid = max(b.lid, s.shut)      # shut：網が自分で閉じる（まぶたの出口）
         for h in (0, 1):
             if s.want[h] is not None: b.reach[h] = s.want[h] if b.reach[h] is None or b.arm[h] < .05 else b.reach[h] + (s.want[h] - b.reach[h]) * min(1, dt / .05)
             b.arm[h] += np.clip(float(s.want[h] is not None) - b.arm[h], -dt / .25, dt / .2)
@@ -208,7 +208,7 @@ class Room:
         s.bsrc.pos = np.array(p, float); c = s.bird
         if c and s.v > .45 and c["t0"] + 1.2 < s.t < c["end"] and np.hypot(s.x - s.sill.pos[0], s.y - s.sill.pos[1]) < 1.2: c["end"] = s.t; s.log.append((round(s.t, 2), "小鳥が逃げた", None))
     def talk(s, a, q):
-        x = q.take(HOP); q.pos = a.neck() + np.array([4.5, 0, 1.5]) * a.px @ a.headR(); e = float(np.sqrt((x ** 2).mean())) / .3; a.mouth += (min(1., e * 6) - a.mouth) * (.5 if e * 6 > a.mouth else .25); return x
+        x = q.take(HOP); q.pos = a.neck() + np.array([4.5, 0, 1.5]) * a.px @ a.headR(); e = float(np.sqrt((x ** 2).mean())) / .3; a.peak = max(getattr(a, 'peak', .05) * .9995, e, .05); m = min(1., (e / a.peak) ** .8); a.mouth += (m - a.mouth) * (.6 if m > a.mouth else .4); return x      # 声の大きさ ÷ その人の いつもの大きい声
 
     def hear(s, q, x, glass):
         c, n = np.cos(s.yaw), np.sin(s.yaw); r = np.array([n, -c, 0]); h = s.body.neck() + np.array([0, 0, .15]); v = q.pos - h; a = float(v @ r / max(np.linalg.norm(v), .1)); o = np.empty((HOP, 2)); G = []; from_ = lambda y, z, k: _lp(y, z, k)
@@ -271,9 +271,8 @@ class Ear:
     def fire(s): z = np.clip((s.mel - s.lo) / (s.hi - s.lo), 0, 1.2); return np.clip((z[s.side, s.band] - s.th) / .2, 0, 1).astype(np.float32)
 
 
-try:
-    from scipy.signal import lfilter
-    def _lp(x, z, k): y, f = lfilter([k], [1, k - 1], x, zi=[z * (1 - k)]); return y, float(y[-1])
-except Exception:
-    def _lp(x, z, k):
-        n = len(x); j = np.arange(n + 1.); p = (1 - k) ** j; h = k * p[:n]; y = np.convolve(x, h[:80])[:n] + z * p[1:]; return y, float(y[-1])
+_LP = {}
+def _lp(x, z, k):
+    """1次の低い音だけ通す（scipy は使わない。arkhe の scipy は numpy と合わず 読めない、60 環境）"""
+    if (k, len(x)) not in _LP: p = (1 - k) ** np.arange(len(x) + 1.); _LP[k, len(x)] = ((k * p[:-1])[:80], p[1:])
+    h, p = _LP[k, len(x)]; y = np.convolve(x, h)[:len(x)] + z * p; return y, float(y[-1])

@@ -34,7 +34,7 @@ class Big:
         s.el = GE.Elements(c["npz"], N.typ, dev, seed=c["seed"], compile=False, form="fused", layout="inter", seg=256 if n > 20000 else 64, ports=4); s.el.offset.copy_(N.el.offset)
         for k in ("rate", "yf", "amean", "tg", "srate", "pre_g", "pre50", "old50", "pvf", "pvm", "ef", "sf", "ss"): setattr(s, k, f_(getattr(N, k)))
         s.is_rep, s.is_err, s.is_out, s.exc, s.homeo, s.is_h = (d(getattr(N, k)) for k in ("is_rep", "is_err", "is_out", "exc", "homeo", "is_h")); s.jm = f_(N.jf[n:]); s.S1, s.S2 = f_(N.S1), f_(N.S2); s.sigid = [d(q) for q in N.sigid]; s.tis = {1: 0., 2: -1.}.get(c.get("toI", 0), 1.)
-        z = lambda *k, dt=torch.float32: torch.zeros(*k, dtype=dt, device=dev); s.M = z(n * 8); s.ring = d(N.ring).clone(); s.spk = z(NN); s.I = z(n * 4); s.crr = z(2 * NN, dt=torch.bool); s.crl = z(NN, dt=torch.bool); s.own = z(n, dt=torch.bool); s.dl = z(n); s.pin = z(s.nx); s.t = N.t; s.nstep = N.nstep; s.tp = z(1, dt=torch.long); s.base = z(1, dt=torch.long)
+        z = lambda *k, dt=torch.float32: torch.zeros(*k, dtype=dt, device=dev); s.M = z(n * 8); s.ring = d(N.ring).clone(); s.spk = z(NN); s.I = z(n * 4); s.crr = z(2 * NN, dt=torch.bool); s.crl = z(NN, dt=torch.bool); s.own = z(n, dt=torch.bool); s.dl = z(n); s.pin = z(s.nx); s.push = z(n); s.t = N.t; s.nstep = N.nstep; s.tp = z(1, dt=torch.long); s.base = z(1, dt=torch.long)
         s.C = (E + N.ROUND - 1) // N.ROUND; s.U, s.UX, s.Q, s.A = z(CYC, n), z(CYC, s.nx), z(s.C), z(1, dt=torch.long); s.ar = torch.arange(s.C, device=dev); s.m = z(1, dt=torch.long)
         # ---- 箱の大きさ：ふだんの率での見込み × room ＋ 6σ ----
         r_ = np.full(NN, 15.); r_[:n] = np.where(np.isin(N.cls, (G.INS, G.IND, G.HS, G.HD, G.S1I, G.S2I, G.S3I)), 4.7, 3.3); r_[n:] = np.where(np.arange(s.nx) < c["ears"], 15., 6.); p = r_ * DT / 1000; dg, dp = N.deg.numpy().astype(float), N.degp.numpy().astype(float)
@@ -117,7 +117,7 @@ class Big:
     def fire(s, learn, k):
         n = s.n; o = s.k_del(s.l1, s.c1, s.st2, s.sz[0][k], s.w, s.recv, s.tag, s.pre_g, s.M, learn, s.KD[k]); s.crr.copy_(o[2]); s.cntr["lines"] += o[3]; s.cntr["carry"] += o[2].sum()
         if learn: s.tag.index_put_((o[1],), o[4])
-        el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); b = s.k_body(o[0], s.U.index_select(0, s.ci)[0], s.UX.index_select(0, s.ci)[0], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, learn); s.el.cur.copy_(b[0]); s.el.trk.copy_(b[1]); new = b[2]
+        el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); I = o[0]; I.view(n, 4)[:, 0] += s.push; b = s.k_body(I, s.U.index_select(0, s.ci)[0], s.UX.index_select(0, s.ci)[0], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, learn); s.el.cur.copy_(b[0]); s.el.trk.copy_(b[1]); new = b[2]
         if learn:
             for q, v in zip(("rate", "yf", "amean", "pvf", "pvm", "ef", "jm", "srate", "pre_g", "pre50", "M"), b[3:14]): getattr(s, q).copy_(v)
             s.dl.copy_(b[14])
