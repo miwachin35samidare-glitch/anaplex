@@ -15,7 +15,7 @@ def shape(X, t, near=60.):
     X = np.sqrt(X.astype(np.float32)); D = np.abs(t[:, None] - t[None]); K = ((D < near) & (D > 1.5)).astype(np.float32); ok = K.sum(1) >= 4; Z = X - (K @ X) / np.maximum(K.sum(1), 1)[:, None]; n = np.linalg.norm(Z, axis=1, keepdims=True); return Z / (n + 1e-9), ok & (n[:, 0] > 0), D
 
 
-def keep(X, t, w, A, B, seed=0, n=400):
+def keep(X, t, w, A, B, seed=0, n=400, only=None):
     """⇒ {出来事: dict(①②③ と その でたらめの上限, 残った割合, 5%, 95%, 回数)}"""
     g = np.random.default_rng(seed); Z, ok, D = shape(X, t); i = ok & (((t >= A[0]) & (t < A[1])) | ((t >= B[0]) & (t < B[1]))); Z, D, t, w = Z[i], D[np.ix_(i, i)], t[i], w[i]; C = Z @ Z.T; C[D < 1.5] = np.nan; e, l = np.flatnonzero(t < A[1]), np.flatnonzero(t >= B[0])
 
@@ -37,7 +37,7 @@ def keep(X, t, w, A, B, seed=0, n=400):
         for _ in range(n):
             E, L = (np.r_[g.choice(h[v[h] == a], (v[h] == a).sum()), h[v[h] != a]] for h in (e, l)); y = three(v, a, E, L); r.append(y[2] / np.sqrt(y[0] * y[1]) if y[0] > 0 and y[1] > 0 else np.nan)
         up = np.nanpercentile(z, 97.5, axis=0); lo, hi = np.nanpercentile(r, [5, 95]) if np.isfinite(r).any() else (np.nan, np.nan); return dict(x=x, up=up, keep=x[2] / np.sqrt(x[0] * x[1]) if x[0] > 0 and x[1] > 0 else np.nan, lo=lo, hi=hi, n=(int((v[e] == a).sum()), int((v[l] == a).sum())), read=bool(x[0] > up[0] and x[1] > up[1]))
-    for a in sorted(set(w)):
+    for a in ([only] if only else sorted(set(w))):
         r = one(w, a)
         if r: out[str(a)] = r
     return out
@@ -59,6 +59,19 @@ def tell(fs, say=print):
     for A, B in W:
         say(f"■ {m(A[0])}〜{m(A[1])}分 と {m(B[0])}〜{m(B[1])}分：①前の中・②後の中・③前と後の間（でたらめの上限）⇒ 残った割合［5〜95%］")
         for a, r in keep(X, t, w, A, B).items(): say(f"  {a}（{r['n'][0]}・{r['n'][1]}回）：" + "・".join(f"{x:+.3f}（{u:+.3f}）{'○' if x > u else ''}" for x, u in zip(r["x"], r["up"])) + (f" ⇒ {r['keep']:.2f}［{r['lo']:.2f}〜{r['hi']:.2f}］" if r["read"] else " ⇒ 前か後に 形が出ていないので 割合は出さない"))
+
+    if T >= 900:
+        say("■ 5分ごとに区切って：形の強さ（＊＝でたらめの上限越え）と、どの5分どうしが どれだけ同じか（1 ＝ 同じ・0 ＝ 別）"); V = [(q * 300., (q + 1) * 300.) for q in range(int(T // 300 + .1))]
+        for a in sorted(set(w)):
+            G = {(i, j): keep(X, t, w, V[i], V[j], n=100, only=a).get(a) for i in range(len(V)) for j in range(i + 1, len(V))}; st = {}
+            for (i, j), r in G.items():
+                if r: st[i] = (r["x"][0], r["x"][0] > r["up"][0]); st[j] = (r["x"][1], r["x"][1] > r["up"][1])
+            if sum(v[1] for v in st.values()) < 3: continue
+            say(f"  {a}：強さ " + "・".join(f"{5 * i}〜{5 * i + 5}分 {st[i][0]:+.3f}{'＊' if st[i][1] else ''}" for i in sorted(st))); ok = {k: r for k, r in G.items() if r and r["read"]}
+            for i in range(len(V)):
+                o = [f"{5 * j}〜{5 * j + 5}分 {ok[i, j]['keep']:.2f}" for j in range(i + 1, len(V)) if (i, j) in ok]
+                if o: say(f"    {5 * i}〜{5 * i + 5}分 と：" + "・".join(o))
+            z = {}; [z.setdefault(j - i, []).append(r["keep"]) for (i, j), r in ok.items()]; say("    離れた時間ごとの平均：" + "・".join(f"{5 * k}分 {np.mean(v):.2f}（{len(v)}組）" for k, v in sorted(z.items())))
 
 
 if __name__ == "__main__":

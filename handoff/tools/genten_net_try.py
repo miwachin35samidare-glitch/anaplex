@@ -182,7 +182,7 @@ class Net:
             ("誤差 → 信号②", id_(S2E, S2I), any_of(er), c["Ke"], 0, "E", 0, 0), ("信号②の抑え → 信号②", id_(S2E), ih(S2I), si, 1, "I", 0, 0), ("表現 → 信号③", id_(S3E, S3I), any_of(rep), c["Ke"], 0, "E", 0, 0), ("信号③の抑え → 信号③", id_(S3E), ih(S3I), si, 1, "I", 0, 0),
             ("信号③ → 出口の近くの抑え", zi, ih(S3E), max(8, c["Ke"] // 8), 0, "E", 1, 0), ("表現 → 出口", ou, any_of(rep), c["Ke"], 0, "O", 0, 0), ("抑え(細) → 出口", ou, any_of(np.intersect1d(zi, id_(INS))), ki, 1, "I", 0, 0), ("抑え(樹) → 出口", ou, any_of(np.intersect1d(zi, id_(IND))), ki, 2, "I", 0, 0)]
         s.merge = {}; core = np.zeros(n, bool)
-        if gz:                                                                # 視線の核（上丘の役）：泣き・笑いの集まりと同じく 率を目標へ戻す力・抑えの学びを 掛けない（掛けると 反射が 40秒で弱り、見境なく消える【測】01-01）。一枚の抑えからの線は 始めの強さのまま（黒質網様部の いつもの抑えの代わり【C】）。一枚から育つのは「向けたい所を押す」線だけで、総量は 縛らない（始めの 1/4〜10倍。縛ると 育っても 反射に勝てない【測】01-01）
+        if gz:                                                                # 視線の核（上丘の役）：泣き・笑いの集まりと同じく 率を目標へ戻す力・抑えの学びを 掛けない（掛けると 反射が 40秒で弱り、見境なく消える【測】01-01）。一枚の抑えからの線は 始めの強さのまま（黒質網様部の いつもの抑えの代わり【C】）。一枚から育つのは「向けたい所を押す」線だけ。総量は 始めのまま縛る（01-01 夜に 外したら、30分で 2〜5倍にふくらみ 目が 1秒に 2〜3回 跳び続けた。12-28 の声の体と同じ失敗。組み表_泣き笑い §25・部屋_案 §20）
             a_, b_ = s.outs["視線の核"]; core[a_:b_] = True; co_ = np.arange(a_, b_)
             B[:] = [(b[0], ou[~core[ou]], *b[2:]) if b[0] in ("抑え(細) → 出口", "抑え(樹) → 出口") else b for b in B]; B += [(f"抑え({q_}) → 視線の核", co_, any_of(np.intersect1d(zi, id_(k_))), ki, p_, "N", p_ + 1, 0) for q_, k_, p_ in (("細", INS, 1), ("樹", IND, 2))]
         if e3:
@@ -362,7 +362,6 @@ class Net:
             f = s.is_rep; o = s.Sum[f, 4]; a = s.acc[f, 4]; o = torch.where(a > 0, a, o) if rd % s.NORM == 0 else o; h = (1 + s.kap * (1 - s.rate[f] / s.tg[f])).clamp(min=.7); q = torch.minimum(torch.maximum(o * h, .25 * s.S0[f, 4]), s.sumx * s.S0[f, 4]); s.Sum[f, 4] = q; s.fac[f, 4] = torch.where(o > 0, q / o.clamp(min=1e-9), 1.)
         if "e4" in s.on: f = s.isO; s.Sum[f, 1] = s.S0[f, 1]; s.fac[f, 1] = 1.; s.acc[f, 1] = s.S0[f, 1]
         if rd % s.NORM == 0 and s.c.get("outS", 1) in (0, 2): f = s.isV; s.Sum[f, 0] = torch.where(s.acc[f, 0] > 0, torch.minimum(torch.maximum(s.acc[f, 0], .25 * s.S0[f, 0]), s.sumx * s.S0[f, 0]), s.Sum[f, 0])
-        if rd % s.NORM == 0 and "gz" in s.on: f = s.core; s.Sum[f, 0] = torch.where(s.acc[f, 0] > 0, torch.minimum(torch.maximum(s.acc[f, 0], .25 * s.S0[f, 0]), s.sumx * s.S0[f, 0]), s.Sum[f, 0])
         if rd % s.NORM == 0 and "e3" in s.on: f = s.free; s.Sum[f, 1] = torch.where(s.acc[f, 1] > 0, torch.minimum(torch.maximum(s.acc[f, 1], .25 * s.S0[f, 1]), s.sumx * s.S0[f, 1]), s.Sum[f, 1])
 
     def report(s):

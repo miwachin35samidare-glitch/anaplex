@@ -232,7 +232,6 @@ class Big:
     def end_round(s, rd):
         """40歩で1回りの終わり（写しの sweep の終わりと同じ）"""
         f = torch.where(s.homeo, (1 + s.kap * (1 - s.rate / s.tg)).clamp(min=.7), 1.)[:, None]; o = s.Sum[:, :2].clone(); s.Sum[:, :2] = torch.minimum(torch.maximum(o * f, .25 * s.S0[:, :2]), s.sumx * s.S0[:, :2]); s.fac.fill_(1.); s.fac[:, :2] = torch.where(o > 0, s.Sum[:, :2] / o.clamp(min=1e-9), 1.)
-        if rd % s.NORM == 0 and s.core is not None: A = s.acc[:, 0]; s.Sum[:, 0] = torch.where(s.core & (A > 0), torch.minimum(torch.maximum(A, .25 * s.S0[:, 0]), s.sumx * s.S0[:, 0]), s.Sum[:, 0])      # 視線の核：総量 ＝ いまの重さの和
         if rd % s.NORM == 0: s.fac[:, :2] = torch.where(s.acc[:, :2] > 0, s.Sum[:, :2] / s.acc[:, :2].clamp(min=1e-9), 1.); s.acc.zero_()
 
     def put(s, N):

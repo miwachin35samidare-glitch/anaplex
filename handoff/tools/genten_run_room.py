@@ -89,7 +89,7 @@ def core_tell(cr, log, sec0, net):
     for q in range(4):
         x, y = a[m // 4 * q:m // 4 * (q + 1)], b[m // 4 * q:m // 4 * (q + 1)]; t0, t1 = (m / 4 * (q + k) / st for k in (0, 1)); g = [w for t, w in log if t0 <= t < t1]
         P(f"  {t0 + sec0:.0f}〜{t1 + sec0:.0f}秒 押しごとの撃ち " + "・".join(f"{lo:g}〜 {y[(x >= lo) & (x < hi)].mean() * st / 2:.0f}Hz" for lo, hi in zip(E, E[1:]) if ((x >= lo) & (x < hi)).sum() > 50) + "／ 目を跳ばした " + "・".join(f"{w} {g.count(w)}回" for w in sorted(set(g))))
-    a_, b_ = net.outs["視線の核"]; r = (net.Sum[a_:b_, 0] / net.S0[a_:b_, 0]).cpu().numpy(); P(f"  一枚から核への線の総量（始め ＝ 1。4 ほどで 反射に勝てる【測】小さい網）：中央 {np.median(r):.2f}・いちばん大きい {r.max():.2f}・小さい {r.min():.2f}")
+    a_, b_ = net.outs["視線の核"]; r = (net.Sum[a_:b_, 0] / net.S0[a_:b_, 0]).cpu().numpy(); P(f"  一枚から核への線の総量（始め ＝ 1。縛っているので ほぼ動かないはず）：中央 {np.median(r):.2f}・いちばん大きい {r.max():.2f}・小さい {r.min():.2f}")
     np.savez_compressed(f"{O}/核_{sec0:.0f}秒から.npz", push=a.astype(np.float16), spk=b.astype(np.uint8), t=np.array([t for t, _ in log]), w=np.array([w for _, w in log]))
 
 
