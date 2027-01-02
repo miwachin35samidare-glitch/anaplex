@@ -5,6 +5,7 @@
   黙った線：付け替えた興奮の線を 平均の半分でなく 太さ 0 から始める（付け替えは止めない。組み表_部屋_案 §31）
   どれも 同じ1分を 2回ずつ流す。MINS＝20・SETTLE＝10 で 分を変えられる"""
 import os, sys
+os.environ["SPREAD"] = "0"      # もとの網は いつも そろえて育てた方。端末に SPREAD=1 が残っていると 別の網を読んで止まった（01-02 21:44）
 A = sys.argv[1:] + [None] * 2; SD_, ARM = int(A[0] or 1), (A[1] or "付け替え,散らし").split(","); sys.argv = ["x", "20", str(SD_)]
 import time, numpy as np, torch, genten_same_room as SR, genten_measure as MS
 from genten_keep_like import like
@@ -35,7 +36,7 @@ def rates(x): r = x.mean(0) / .768; return f"平均 {r.mean():.2f}・まん中 {
 
 
 def main():
-    t0 = time.time(); P(f"== {time.strftime('%m-%d %H:%M')} 1つずつ変えて比べる（{'・'.join(ARM)}）・乱数 {SD_}"); l = SR.Lab(); s = l.s; c = l.cut; z = torch.load(f"{O}/写し.pt", weights_only=False); assert z["sec"] == l.sec, "もとの網が 流し直しの時と 違う長さ"; tape = z["tape"]; del z["half"]; f = np.load(f"{O}/似かた.npz"); B0 = {str(k): x for k, x in zip(f["names"], f["X"])}; pre = [B0["前"], B0["前（もう一度）"]]
+    t0 = time.time(); [os.path.exists(f"{O}/{q}") or sys.exit(f"⚠️ {O}/{q} が無いので 始められません（網はまだ触っていません）") for q in ("写し.pt", "似かた.npz")]; P(f"== {time.strftime('%m-%d %H:%M')} 1つずつ変えて比べる（{'・'.join(ARM)}）・乱数 {SD_}"); l = SR.Lab(); s = l.s; c = l.cut; z = torch.load(f"{O}/写し.pt", weights_only=False); assert z["sec"] == l.sec, "もとの網が 流し直しの時と 違う長さ"; tape = z["tape"]; del z["half"]; f = np.load(f"{O}/似かた.npz"); B0 = {str(k): x for k, x in zip(f["names"], f["X"])}; pre = [B0["前"], B0["前（もう一度）"]]
     def show(nm, a, b): P(f"  {nm}：" + " ｜ ".join(f"{g} {kept(None, [x[:, c[j]:c[j + 1]] for x in a], [x[:, c[j]:c[j + 1]] for x in b])}" for j, g in enumerate(l.NM)))
     P("■ いまの形（前に測った物）"); show("20分", pre, [B0["後"], B0["後（もう一度）"]]); show("そのうち 初めの10分", pre, [B0["半ば"]]); show("あとの10分", [B0["半ば"]], [B0["後"], B0["後（もう一度）"]])
     two = lambda nm, st_: [(s.restore(st_), l.replay(tape, f"{nm} {i + 1}回目"))[1] for i in (0, 1)]
