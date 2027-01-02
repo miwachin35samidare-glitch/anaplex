@@ -16,7 +16,7 @@ def inputs():
     return T
 
 
-def rel(q): return f"{q[0]:+.2f}±{q[1]:.2f}" if min(q[2], q[3]) > .2 else "読めない"
+def rel(q): return f"{q[0]:+.2f}±{q[1]:.2f}" if min(q[2], q[3]) > .3 else f"読めない（そろい {q[2]:.2f}・{q[3]:.2f}）"
 
 
 def main():
@@ -26,14 +26,13 @@ def main():
     if os.path.exists(p := f"{H}/変えた形_散らし.npz"): X = np.load(p)["X"]; N["途中で散らし 42分"] = [X[0], X[1]]; N["途中で散らし 62分"] = [X[2], X[3]]
     N["始めから散らし 30分"] = g("散らして育てた網")
     for j, nm in enumerate(("奥", "耳側", "目側")):
-        Q = {k: M.Net([x[:, c[j]:c[j + 1]] for x in v]) for k, v in N.items()}; b = Q["育つ前"].G; P(f"■ {nm}"); P("  ① 応えの強さ・学んだ分（育つ前の表で言えない分）・音の似方／絵の似方")
+        X_ = {k: [x[:, c[j]:c[j + 1]] for x in v] for k, v in N.items()}; Q = {k: M.table(x) for k, x in X_.items()}; b = Q["育つ前"]; P(f"■ {nm}"); P("  ① 応えの強さ・表のそろい・学んだ分（育つ前の表で言えない分）・音の似方／絵の似方")
         for k, a in Q.items():
-            ok = np.mean([M.corr(M.tri(x), M.tri(y)) for x, y in a.H]); p = M.parts(a, T)
-            if ok < .2: P(f"    {k}：強さ {M.strength(a.X):.2f}・表が 定まらないので ほかは読めない（そろい {ok:.2f}）"); continue
-            P(f"    {k}：強さ {M.strength(a.X):.2f}・学んだ分 {'-' if k == '育つ前' else f'{M.learned(a, b):.0%}'}・音 {p['音']:+.2f}／絵 {p['絵']:+.2f}")
+            ok = M.rel(*M.split(a)); p = M.parts(a, T)
+            P(f"    {k}：強さ {M.strength(X_[k]):.2f}・そろい {ok:.2f}" + (f"・学んだ分 {'-' if k == '育つ前' else f'{M.learned(a, b):.0%}'}・音 {p['音']:+.2f}／絵 {p['絵']:+.2f}" if ok > .3 else "（ほかは読めない）"))
         P("  ② 20分の前と後：形・関係・学びの関係")
-        for x, y in (("そろえ 32分", "そろえ 52分"), ("そろえ 32分", "付け替え止め 52分"), ("途中で散らし 42分", "途中で散らし 62分"), ("そろえ 32分", "始めから散らし 30分"), ("育つ前", "そろえ 32分")):
-            if x in Q and y in Q: f0, r, l = M.form(Q[x].X, Q[y].X), M.relation(Q[x], Q[y]), M.relation(Q[x], Q[y], b) if x != "育つ前" else None; P(f"    {x} → {y}：形 {f0[0]:+.2f}±{f0[1]:.2f}・関係 {rel(r)}" + (f"・学びの関係 {rel(l)}（表のそろい {l[2]:.2f}・{l[3]:.2f}）" if l else f"（表のそろい {r[2]:.2f}・{r[3]:.2f}）"))
+        for x, y in (("そろえ 32分", "そろえ 52分"), ("そろえ 32分", "付け替え止め 52分"), ("途中で散らし 42分", "途中で散らし 62分"), ("そろえ 32分", "始めから散らし 30分"), ("育つ前", "そろえ 32分"), ("育つ前", "そろえ 52分")):
+            if x in Q and y in Q: f0 = M.form(X_[x], X_[y]); P(f"    {x} → {y}：形 {f0[0]:+.2f}±{f0[1]:.2f}・関係 {rel(M.relation(Q[x], Q[y]))}" + (f"・学びの関係 {rel(M.relation(Q[x], Q[y], b))}" if x != "育つ前" else ""))
     P(f"おわり。書き先 {H}_散/物差し.txt")
 
 
