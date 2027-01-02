@@ -15,46 +15,63 @@ O = os.path.join(os.path.dirname(RR.O), f"same_{'small' if S else 'big'}_{SD}");
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 12, flush=True); LOG.write(x + "\n"); LOG.flush()
 
 
+class Lab:
+    """網を組み、もとの網（room_…/net.pt）を old に持つ。live＝部屋で暮らす・replay＝書き留めた1分を流す"""
+    NM = ["奥", "耳側", "目側"]
+    def __init__(l):
+        print("網を組んでいます（1〜3分）", flush=True)
+        N = G.Net((G.small if S else G.full)(seed=SD, dev="cpu", **RR.FORM, **({} if S else dict(lean=1, dz=3.5)))); s = l.s = B.Big(N, dev, compile=not S, room=5); p0 = B.pins(N, np.random.default_rng(1)); [N.step(p0) for _ in range(8)]
+        if not S: s.tune(os.path.join(os.path.dirname(RR.O), "big_下書き.json"), say=print); s.capture(learn=(True,), draw=(False, True))
+        if not B.check(N, s, 3, P): sys.exit("⚠️ GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
+        s.put(N); e = next(e for e in N.ent if e["name"] == "目"); l.u, l.v = np.asarray(e["u"]), np.asarray(e["v"]); d = np.asarray(N.depth[:N.ns]) / s.c.get("dz", 1.); side = np.asarray(N.side[:N.ns]); rep = np.asarray(N.cls)[:N.ns] == G.REP; l.gp = [torch.as_tensor(np.flatnonzero(rep & m), device=s.dev) for m in (d > 11.5, (d <= 11.5) & (side == 0), (d <= 11.5) & (side == 1))]; l.names = list(N.names); l.allr = torch.cat(l.gp); l.cut = np.cumsum([0] + [len(g) for g in l.gp]); del N.w, N.tag, N.recv, N.bun, N.hin
+        pt = f"{RR.O}/net.pt"; l.sec = 0.
+        if os.path.exists(pt): z = torch.load(pt, weights_only=True); s.restore(z["net"]); l.sec = z["sec"]; del z
+        P(f"  もとの網：{l.sec / 60:.1f}分 暮らした物" if l.sec else "  ⚠️ 暮らした網が無いので 始めから"); l.old = s.state(); l.world()
+    def world(l):
+        """部屋を 始めから（同じ乱数なので、どの試しも 同じ部屋から始まる）"""
+        R = l.R = M.Room(SD + 10, hour=14.); R.next_v = R.g.uniform(10, 30); R.cloud, R.rain, R.wind = .2, 0., .2; R.goal = (.2, 0., .2); R.next_w = 1e9; s = l.s
+        b = l.body = BD.Body(R, s.outs, s.n, l.u, l.v, s.c["ears"], seed=SD + 10, fake=FAKE); R.partner = AV.Partner(R, seed=SD + 10, voice=AV.Voice(url="http://127.0.0.1:1") if FAKE else None); b.core.th = 55. if S else 40.; l.oi = slice(b.a0, b.a0 + b.m); l.nx = b.sense()
+    def step(l, ef, af, push):
+        Hz = G.DT / 1000; s = l.s; s.push[l.oi] = torch.from_numpy(push).to(s.dev); return s.step(torch.cat([(2 + 58 * torch.from_numpy(af)) * Hz, (1 + 25 * torch.from_numpy(ef.astype(np.float32))) * Hz]).to(s.dev))
+    def live(l, minutes, rec=0, mid=None, nm="暮らし"):
+        """⇒ 書き留めた歩・その間の撃ち・出来事。mid(k) は 毎歩よぶ"""
+        s, R, body = l.s, l.R, l.body; n = int(minutes * 60 * st); tape, tags, cut = [], [], Cut(l); ex = ThreadPoolExecutor(1); last = eh = None; t = time.time(); n0 = nl = len(R.log); acc = 0.; hot = 0; c0 = {k: int(v) for k, v in s.cntr.items()}; r0 = R.t
+        for k in range(n):
+            ef, af = l.nx; push = body.drive().astype(np.float32).copy(); fu = ex.submit(body.sense)
+            if k < rec: eh = eh if ef is last else ef.astype(np.float16); last = ef; tape.append((eh, af.copy(), push))
+            y = l.step(ef, af, push); cut.add(y) if k < rec else None; o = y[l.oi].cpu().numpy(); l.nx = fu.result(); body.act(o)
+            if k < rec: tags += [(k, q[1], str(q[2][0]) if q[1] == "返し手" else str(q[2]) if q[1] == "Ana の声" else "") for q in R.log[nl:]]
+            nl = len(R.log)
+            if k % 8 == 0: acc += (float(y[l.gp[0]].mean()) * st - acc) * .1
+            if k % 94 == 93:
+                bar(nm, k, n, t); hot = hot + 1 if acc > 40 or acc != acc else 0
+                if hot >= 5: raise RuntimeError(f"奥の体が 5秒より長く {acc:.0f}Hz を越えたので止めました")
+            if mid: mid(k, n)
+        ex.shutdown(wait=True); c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; from collections import Counter; q = Counter((x[1], int(x[0] >= r0 + minutes * 30)) for x in R.log[n0:]); P(f"  {minutes:g}分 暮らした。1歩 {(time.time() - t) / n * 1000:.1f}ms・海馬の取りこぼし {c['lost']:,}・付け替え {c['swap'] / 1e6:.1f}百万本・出来事（前半／後半）" + "・".join(f"{a} {q[a, 0]}／{q[a, 1]}" for a in sorted({a for a, _ in q}))); return tape, np.stack(cut.X) if cut.X else None, tags
+    def replay(l, tape, nm):
+        cut = Cut(l); t = time.time()
+        for k, x in enumerate(tape):
+            cut.add(l.step(*x))
+            if k % 94 == 93: bar(nm, k, len(tape), t)
+        return np.stack(cut.X)
+
+
+class Cut:
+    """0.77秒ごとの 体ごとの撃ちの数"""
+    def __init__(c, l): c.a = l.allr; c.b = torch.zeros(len(c.a), device=l.s.dev); c.X = []; c.k = 0
+    def add(c, y):
+        c.b += y[c.a]; c.k += 1
+        if c.k % W == 0: c.X.append(c.b.clamp(max=255).to(torch.uint8).cpu().numpy()); c.b.zero_()
+
+
+def bar(nm, k, n, t): print(f"\r  {nm} {(k + 1) / st / 60:.1f}／{n / st / 60:.1f}分・1歩 {(time.time() - t) / (k + 1) * 1000:.0f}ms・この段 あと 約{(n - k) * (time.time() - t) / (k + 1) / 60:.0f}分   ", end="", flush=True)
+
+
 def main():
-    t0 = time.time(); P(f"== {time.strftime('%m-%d %H:%M')} 同じ1分を流し直す・{'小さい網' if S else '本番の大きさ'}・乱数 {SD}・暮らし {LIFE:g}分"); print("網を組んでいます（1〜3分）", flush=True)
-    N = G.Net((G.small if S else G.full)(seed=SD, dev="cpu", **RR.FORM, **({} if S else dict(lean=1, dz=3.5)))); s = B.Big(N, dev, compile=not S, room=5); p0 = B.pins(N, np.random.default_rng(1)); [N.step(p0) for _ in range(8)]
-    if not S: s.tune(os.path.join(os.path.dirname(RR.O), "big_下書き.json"), say=print); s.capture(learn=(True,), draw=(False, True))
-    if not B.check(N, s, 3, P): sys.exit("⚠️ GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
-    s.put(N); e = next(e for e in N.ent if e["name"] == "目"); u, v = np.asarray(e["u"]), np.asarray(e["v"]); d = np.asarray(N.depth[:N.ns]) / s.c.get("dz", 1.); side = np.asarray(N.side[:N.ns]); rep = np.asarray(N.cls)[:N.ns] == G.REP; NM = ["奥", "耳側", "目側"]; gp = [torch.as_tensor(np.flatnonzero(rep & m), device=s.dev) for m in (d > 11.5, (d <= 11.5) & (side == 0), (d <= 11.5) & (side == 1))]; names = list(N.names); allr = torch.cat(gp); del N.w, N.tag, N.recv, N.bun, N.hin
-    pt = f"{RR.O}/net.pt"; sec = 0.
-    if os.path.exists(pt): z = torch.load(pt, weights_only=True); s.restore(z["net"]); sec = z["sec"]; del z
-    P(f"  もとの網：{sec / 60:.1f}分 暮らした物" if sec else "  ⚠️ 暮らした網が無いので 始めから"); old = s.state(); Hz = G.DT / 1000
-    R = M.Room(SD + 10, hour=14.); R.next_v = R.g.uniform(10, 30); R.cloud, R.rain, R.wind = .2, 0., .2; R.goal = (.2, 0., .2); R.next_w = 1e9
-    body = BD.Body(R, s.outs, s.n, u, v, s.c["ears"], seed=SD + 10, fake=FAKE); R.partner = AV.Partner(R, seed=SD + 10, voice=AV.Voice(url="http://127.0.0.1:1") if FAKE else None); body.core.th = 55. if S else 40.; oi = slice(body.a0, body.a0 + body.m)
-    pin = lambda ef, af: torch.cat([(2 + 58 * torch.from_numpy(af)) * Hz, (1 + 25 * torch.from_numpy(ef.astype(np.float32))) * Hz]).to(s.dev)
-
-    def step(ef, af, push): s.push[oi] = torch.from_numpy(push).to(s.dev); return s.step(pin(ef, af))
-
-    def bar(nm, k, n, t): print(f"\r  {nm} {(k + 1) / st / 60:.1f}／{n / st / 60:.1f}分・1歩 {(time.time() - t) / (k + 1) * 1000:.0f}ms・この段 あと 約{(n - k) * (time.time() - t) / (k + 1) / 60:.0f}分   ", end="", flush=True)
-
-    class Cut:
-        """0.77秒ごとの 体ごとの撃ちの数"""
-        def __init__(c): c.b = torch.zeros(len(allr), device=s.dev); c.X = []; c.k = 0
-        def add(c, y):
-            c.b += y[allr]; c.k += 1
-            if c.k % W == 0: c.X.append(c.b.clamp(max=255).to(torch.uint8).cpu().numpy()); c.b.zero_()
-
-    fl, ft = f"{O}/後.pt", f"{O}/写し.pt"; X = {}
+    t0 = time.time(); P(f"== {time.strftime('%m-%d %H:%M')} 同じ1分を流し直す・{'小さい網' if S else '本番の大きさ'}・乱数 {SD}・暮らし {LIFE:g}分"); l = Lab(); s, old, sec, names = l.s, l.old, l.sec, l.names; fl, ft = f"{O}/後.pt", f"{O}/写し.pt"; X = {}
     if os.path.exists(fl) and os.path.exists(ft) and "FRESH" not in os.environ and torch.load(ft, weights_only=False)["sec"] == sec: z = torch.load(ft, weights_only=False); tape, half, X["前"], tags, LF = z["tape"], z["half"], z["X"], z["tags"], z["life"]; late = torch.load(fl, weights_only=True)["net"]; P(f"  前に暮らした {LF:g}分の続きを使う（暮らしは飛ばす）")
     else:
-        LF = LIFE; n = int(LIFE * 60 * st); tape, tags, cut, half = [], [], Cut(), None; ex = ThreadPoolExecutor(1); nx = body.sense(); last = eh = None; t = time.time(); nl = 0; acc = 0.; hot = 0; c0 = {k: int(v) for k, v in s.cntr.items()}
-        for k in range(n):
-            ef, af = nx; push = body.drive().astype(np.float32).copy(); fu = ex.submit(body.sense)
-            if k < TAPE: eh = eh if ef is last else ef.astype(np.float16); last = ef; tape.append((eh, af.copy(), push))
-            y = step(ef, af, push); cut.add(y) if k < TAPE else None; o = y[oi].cpu().numpy(); nx = fu.result(); body.act(o)
-            if k < TAPE: tags += [(k, q[1], str(q[2][0]) if q[1] == "返し手" else str(q[2]) if q[1] == "Ana の声" else "") for q in R.log[nl:]]
-            nl = len(R.log)
-            if k % 8 == 0: acc += (float(y[gp[0]].mean()) * st - acc) * .1
-            if k % 94 == 93:
-                bar("暮らし", k, n, t); hot = hot + 1 if acc > 40 or acc != acc else 0
-                if hot >= 5: raise RuntimeError(f"奥の体が 5秒より長く {acc:.0f}Hz を越えたので止めました")
-            if k == n // 2: half = s.state()
-        ex.shutdown(wait=True); X["前"] = np.stack(cut.X); late = s.state(); c = {k: int(v) - c0[k] for k, v in s.cntr.items()}; from collections import Counter; q = Counter((x[1], int(x[0] >= LIFE * 30)) for x in R.log); P(f"  {LIFE:g}分 暮らした。1歩 {(time.time() - t) / n * 1000:.1f}ms・海馬の取りこぼし {c['lost']:,}・出来事（前半／後半）" + "・".join(f"{a} {q[a, 0]}／{q[a, 1]}" for a in sorted({a for a, _ in q})))
+        LF = LIFE; H = []; tape, X["前"], tags = l.live(LIFE, TAPE, lambda k, n: H.append(s.state()) if k == n // 2 else None); half = H[0]; late = s.state()
         for f, z in ((fl, dict(net=late, sec=sec + LIFE * 60)), (ft, dict(tape=tape, half=half, X=X["前"], tags=tags, life=LIFE, sec=sec))): torch.save(z, f + "_"); os.replace(f + "_", f)
     P(f"  流し直す1分の中身：" + "・".join(f"{a} {sum(x[1] == a for x in tags)}回" for a in ("返し手", "Ana の声", "外でさえずり", "窓の小鳥がさえずる", "けんばん", "玉が鳴った") if any(x[1] == a for x in tags)) + f"（返し手の言葉 {' '.join(x[2] for x in tags if x[1] == '返し手')}）")
     f = lambda *q: [i for i, a in enumerate(names) if a in q]; side_ = f("表現 → 表現（近く）", "表現 → 表現（遠く）"); wheel = side_ + f("入口 → 抑え", "表現 → 抑え", "抑え(細) → 一枚", "抑え(樹) → 一枚"); up = f("入口 → 表現", "誤差（下）→ 表現（上）", "入口 → 誤差（実際）", "表現 → 誤差（実際）", "表現（上）→ 誤差（予測）"); assert len(side_) == 2 and len(wheel) == 6 and len(up) == 5
@@ -65,12 +82,8 @@ def main():
             h = torch.zeros(256, dtype=torch.bool, device=s.dev); h[list(q)] = True; h = h[s.bun.long()]
             for k in ("recv", "w", "tag"): a = getattr(s, k); a[:len(h)] = torch.where(h[:len(a)], old[k].to(s.dev)[:len(h)], a[:len(h)])
             del h
-        cut = Cut(); t = time.time()
-        for k, (ef, af, pu) in enumerate(tape):
-            cut.add(step(ef, af, pu))
-            if k % 94 == 93: bar(f"流し直し {i + 1}／{len(JOB)}「{nm}」", k, len(tape), t)
-        X[nm] = np.stack(cut.X)
-    np.savez_compressed(f"{O}/似かた.npz", names=list(X), X=np.stack([X[a] for a in X]), cut=np.cumsum([len(g) for g in gp]), tags=np.array([f"{a[0]}|{a[1]}|{a[2]}" for a in tags])); tell(X, np.cumsum([0] + [len(g) for g in gp]), NM, LF); P(f"おわり {(time.time() - t0) / 60:.0f}分。書き先 {O}")
+        X[nm] = l.replay(tape, f"流し直し {i + 1}／{len(JOB)}「{nm}」")
+    np.savez_compressed(f"{O}/似かた.npz", names=list(X), X=np.stack([X[a] for a in X]), cut=l.cut[1:], tags=np.array([f"{a[0]}|{a[1]}|{a[2]}" for a in tags])); tell(X, l.cut, l.NM, LF); P(f"おわり {(time.time() - t0) / 60:.0f}分。書き先 {O}")
 
 
 def tell(X, c, NM, life, say=P):
