@@ -10,7 +10,7 @@ import numpy as np, torch
 import genten_run_room as RR, genten_net_gpu as B, genten_net_try as G, genten_room as M, genten_avatar as AV, genten_body as BD
 from concurrent.futures import ThreadPoolExecutor
 from genten_keep_like import like
-S, dev, st = RR.SMALL, RR.dev, RR.st; TAPE = int(float(os.environ.get("TAPE", 60)) * st); W = 72; FAKE = "FAKE" in os.environ
+S, dev, st = RR.SMALL, RR.dev, RR.st; TAPE = int(float(os.environ.get("TAPE", 60)) * st); W = 72; YOUNG = False; FAKE = "FAKE" in os.environ
 O = os.path.join(os.path.dirname(RR.O), f"same_{'small' if S else 'big'}_{SD}{'_散' if RR.SPREAD else ''}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a")
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 12, flush=True); LOG.write(x + "\n"); LOG.flush()
 
@@ -24,6 +24,7 @@ class Lab:
         if not S: s.tune(os.path.join(os.path.dirname(RR.O), "big_下書き.json"), say=print); s.capture(learn=(True,), draw=(False, True))
         if not B.check(N, s, 3, P): sys.exit("⚠️ GPU の答えが写しと合いません。ここまでの字をそのまま貼ってください")
         s.put(N); e = next(e for e in N.ent if e["name"] == "目"); l.u, l.v = np.asarray(e["u"]), np.asarray(e["v"]); d = np.asarray(N.depth[:N.ns]) / s.c.get("dz", 1.); side = np.asarray(N.side[:N.ns]); rep = np.asarray(N.cls)[:N.ns] == G.REP; l.gp = [torch.as_tensor(np.flatnonzero(rep & m), device=s.dev) for m in (d > 11.5, (d <= 11.5) & (side == 0), (d <= 11.5) & (side == 1))]; l.names = list(N.names); l.allr = torch.cat(l.gp); l.cut = np.cumsum([0] + [len(g) for g in l.gp]); del N.w, N.tag, N.recv, N.bun, N.hin
+        l.young = s.state() if YOUNG else None
         pt = f"{RR.O}/net.pt"; l.sec = 0.
         if os.path.exists(pt): z = torch.load(pt, weights_only=True); s.restore(z["net"]); l.sec = z["sec"]; del z
         P(f"  もとの網：{l.sec / 60:.1f}分 暮らした物" if l.sec else "  ⚠️ 暮らした網が無いので 始めから"); l.old = s.state(); l.world()
