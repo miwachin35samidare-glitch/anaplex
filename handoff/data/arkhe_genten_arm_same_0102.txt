@@ -1,0 +1,53 @@
+$ D=~/genten_try; git -C $D pull -q && python3 $D/handoff/tools/genten_arm_same.py 1
+E-001h rocSHMEM Could not open libnuma. Returning	NUMAWrapper@src/gda/numa_wrapper.cpp:48
+== 01-02 13:54 1つずつ変えて比べる（付け替え・散らし）・乱数 1
+網を組んでいます（1〜3分）
+  下書きの枚数（前に測った物）：64/64/64/64/64/64
+  ○ 写しと照らした 3歩：撃ちの違い 0／14,415・いちばん大きい違い 重さ 3e-07・印 1e-06・相手 0e+00・総量 0e+00・総量の倍 0e+00・総量の数え 1e-06・率 2e-07・一枚からの入り 5e-07・下からの入り 7e-07・信号 0e+00 ／ 届けた線 10,314,867・もう一度訪ねた 687,945・付け替え 1,284・箱あふれ 0・海馬の取りこぼし 0
+  もとの網：31.9分 暮らした物
+■ いまの形（前に測った物）
+  20分：奥 0.38［0.27〜0.48］（前どうし 0.43・後どうし 0.51） ｜ 耳側 0.57［0.48〜0.65］（前どうし 0.37・後どうし 0.42） ｜ 目側 0.72［0.67〜0.78］（前どうし 0.59・後どうし 0.61）
+  そのうち 初めの10分：奥 0.71［0.59〜0.84］（前どうし 0.43・後どうし 0.43） ｜ 耳側 0.72［0.61〜0.86］（前どうし 0.37・後どうし 0.37） ｜ 目側 0.89［0.83〜0.95］（前どうし 0.59・後どうし 0.59）
+  あとの10分：奥 0.70［0.61〜0.80］（前どうし 0.51・後どうし 0.51） ｜ 耳側 0.77［0.67〜0.88］（前どうし 0.42・後どうし 0.42） ｜ 目側 0.88［0.83〜0.94］（前どうし 0.61・後どうし 0.61）
+■ 付け替えだけ止める（20分）
+  20分 暮らした。1歩 19.8ms・海馬の取りこぼし 139,268・付け替え 0.0百万本・出来事（前半／後半）Ana の声 324／236・外でさえずり 54／59・小鳥が窓へ来た 6／5・小鳥が逃げた 1／0・窓の小鳥がさえずる 21／19・返し手 91／82
+  20分：奥 0.63［0.52〜0.74］（前どうし 0.43・後どうし 0.39） ｜ 耳側 0.85［0.76〜0.96］（前どうし 0.37・後どうし 0.33） ｜ 目側 0.87［0.82〜0.91］（前どうし 0.59・後どうし 0.60）
+  撃ち：奥 前 平均 3.16・まん中 3.14Hz・1Hz未満 0%・5Hz以上 0% → 後 平均 3.17・まん中 3.24Hz・1Hz未満 0%・5Hz以上 0% ｜ 耳側 前 平均 3.16・まん中 3.16Hz・1Hz未満 0%・5Hz以上 0% → 後 平均 3.05・まん中 3.04Hz・1Hz未満 0%・5Hz以上 1% ｜ 目側 前 平均 3.17・まん中 3.19Hz・1Hz未満 0%・5Hz以上 0% → 後 平均 3.18・まん中 3.19Hz・1Hz未満 0%・5Hz以上 0%
+  （ここまでで 40分）
+■ 撃ちの目標を 体ごとに散らす（慣らし 10分 → 20分）
+  目標：平均 3.30・まん中 2.04Hz・1Hz未満 24%・1〜5 58%・5〜10 13%・10以上 6%（人 29・54・14・3%）
+  10分 暮らした。1歩 20.4ms・海馬の取りこぼし 89,882・付け替え 182.6百万本・出来事（前半／後半）Ana の声 110／67・外でさえずり 27／29・小鳥が窓へ来た 2／5・窓の小鳥がさえずる 11／20・返し手 33／26
+  散らして暮らす 1.9／20.0分・1歩 19ms・この段 あと 約33分   Queue error: HSA_STATUS_ERROR_EXCEPTION: An HSAIL operation resulted in a hardware exception.
+VGPU=0x221a3050 SWq=0x7d255c3a7000, HWq=0x7d2248c00000, id=1
+	Dispatch Header =0xd02 (type=2, barrier=1, acquire=2, release=1), setup=3
+	grid=[110464, 1, 1], workgroup=[128, 1, 1]
+	private_seg_size=0, group_seg_size=0
+	kernel_obj=0x7d2148845c40, kernarg_address=0x0x7d2457fc1000
+	completion_signal=0x0, correlation_id=0
+	rptr=189202826, wptr=189202901
+:0:rocdevice.cpp            :4216: 144629924764 us:  Callback: Queue 0x7d2248c00000 aborting with error : HSA_STATUS_ERROR_EXCEPTION: An HSAIL operation resulted in a hardware exception. code: 0x1016 [host: 伏せた, GPU index: 0, kernel: void at::native::index_elementwise_kernel<128, 4, at::native::gpu_index_kernel<at::native::index_put_kernel_impl<at::native::OpaqueType<4> >(at::TensorIterator&, c10::ArrayRef<long>, c10
+~/genten_try/handoff/tools/genten_guard.py:50: UserWarning: uncheckedSetDevice() ignoring error: CUDA error: unspecified launch failure
+Search for `hipErrorLaunchFailure' in https://rocm.docs.amd.com/projects/HIP/en/latest/index.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing AMD_SERIALIZE_KERNEL=3
+Device-side assertion tracking was not enabled by user.
+Exception raised from SetDevice at /__w/pytorch/pytorch/c10/hip/HIPFunctions.cpp:334 (most recent call first):
+<omitting python frames>
+ (Triggered internally at /__w/pytorch/pytorch/c10/hip/impl/HIPGuardImpl.h:70.)
+  return f(x, *a, **kw)
+⚠️ CUDA error: unspecified launch failure
+Search for `hipErrorLaunchFailure' in https://rocm.docs.amd.com/projects/HIP/en/latest/index.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing AMD_SERIALIZE_KERNEL=3
+Device-side assertion tracking was not enabled by user.
+[W102 14:57:09.138994715 HIPGraph.cpp:405] Warning: CUDA warning: unspecified launch failure (function reset)
+terminate called after throwing an instance of 'c10::AcceleratorError'
+  what():  CUDA error: unspecified launch failure
+Search for `hipErrorLaunchFailure' in https://rocm.docs.amd.com/projects/HIP/en/latest/index.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing AMD_SERIALIZE_KERNEL=3
+Device-side assertion tracking was not enabled by user.
+Exception raised from ~CUDAGraph at /__w/pytorch/pytorch/aten/src/ATen/hip/HIPGraph.cpp:438 (most recent call first):
+<omitting python frames>
+
+中止 (コアダンプ)

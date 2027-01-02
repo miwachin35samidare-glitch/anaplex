@@ -40,7 +40,7 @@ class Big:
         r_ = np.full(NN, 15.); r_[:n] = np.where(np.isin(N.cls, (G.INS, G.IND, G.HS, G.HD, G.S1I, G.S2I, G.S3I)), 4.7, 3.3); r_[n:] = np.where(np.arange(s.nx) < c["ears"], 15., 6.); p = r_ * DT / 1000; dg, dp = N.deg.numpy().astype(float), N.degp.numpy().astype(float)
         s.bx = (p, dg, dp, hid); s.gr = {}; s.box(room); NN2 = 2 * NN; s.deg2 = torch.cat([s.deg - s.degp, s.degp]); s.l1, s.c1, s.l2, s.c2 = z(NN2, dt=s.deg.dtype), z(NN2, dt=torch.long), z(NN, dt=s.deg.dtype), z(NN, dt=torch.long); s.need = z(2, dt=torch.long); s.ci = z(1, dt=torch.long); s.h1, s.hc1, s.h2, s.hc2 = (z(len(hid), dt=torch.long) for _ in range(4)); s.hL = z(len(hid)); s.pick = {}; s.tm = None; s.duty = float(os.environ.get("ANAPLEX_DUTY", .85)); s.dt = 0.; s.guard = the_guard() if s.dev.type == "cuda" else None      # 画面を止めない守り（genten_guard）。GPU なら 必ず立つ。1歩・撮る・測る のどれも 1つずつ待って休む
         s.snd = torch.cat([torch.repeat_interleave(torch.arange(NN, dtype=torch.int32), N.deg.cpu().long()), torch.zeros(1, dtype=torch.int32)]).to(dev)      # 線ごとの送り手（付け替えても 送り手は動かない）
-        s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap")}
+        s.cntr = {k: z(1, dt=torch.long) for k in ("lines", "late", "carry", "lost", "swap", "bad")}      # bad ＝ 範囲の外へ出た線の番号（01-02 14:57 に arkhe の GPU が ここの書き込みで落ちた。ふつうは 0）
         if compile:
             import torch._dynamo.config as dc                                    # 同じ形の核を 小さい網・本番の大きさの両方で作るので、作り直しの上限を上げる（越えると 黙って遅い形へ落ちる）
             for k_ in ("recompile_limit", "cache_size_limit"):
@@ -67,8 +67,8 @@ class Big:
 
         # 足し込みの下書き KD 枚（前の網の版82・103c と同じ手。同じ所へ同時に足す渋滞を避ける）。torch は 線 ÷ 足す先 が 4以上の時だけ 自分で分けるので、小さい箱は渋滞したまま 1周 5.9ms かかった（12-31 19:29。12-23 の「小さい箱に分けると遅い」も同じ元とみられる）
         def deliver(lens, cs, st, jj, w, recv, tag, pre_g, M, learn: bool, KD: int):
-            e, q, ok, cr, tot = walk(lens, cs, st, jj, 2 * NN); e = torch.where(ok, e, torch.full_like(e, E)); r = recv[e].long(); I = torch.zeros(KD * n * 4, device=w.device).index_add(0, (jj & (KD - 1)) * (n * 4) + (r >> 3) * 4 + (r & 3), w[e] * ok).view(KD, n * 4).sum(0)
-            return (I, e, cr, tot, tag[e] + pre_g[q % NN] * M[r] * ok) if learn else (I, e, cr, tot)
+            e, q, ok, cr, tot = walk(lens, cs, st, jj, 2 * NN); e = torch.where(ok, e, torch.full_like(e, E)); bad = ((e < 0) | (e > E)).sum(); e = e.clamp(0, E); r = recv[e].long(); I = torch.zeros(KD * n * 4, device=w.device).index_add(0, (jj & (KD - 1)) * (n * 4) + (r >> 3) * 4 + (r & 3), w[e] * ok).view(KD, n * 4).sum(0)
+            return (I, e, cr, tot, tag[e] + pre_g[q % NN] * M[r] * ok, bad) if learn else (I, e, cr, tot, None, bad)
 
         def late(lens, cs, st, jj, recv, tag, d):
             e, q, ok, cr, tot = walk(lens, cs, st, jj, NN); e = torch.where(ok, e, torch.full_like(e, E)); return e, cr, tot, tag[e] + d[recv[e].long() >> 3] * ok
@@ -115,7 +115,7 @@ class Big:
         s.spk.zero_(); s.ci.zero_(); s.prep(learn)
 
     def fire(s, learn, k):
-        n = s.n; o = s.k_del(s.l1, s.c1, s.st2, s.sz[0][k], s.w, s.recv, s.tag, s.pre_g, s.M, learn, s.KD[k]); s.crr.copy_(o[2]); s.cntr["lines"] += o[3]; s.cntr["carry"] += o[2].sum()
+        n = s.n; o = s.k_del(s.l1, s.c1, s.st2, s.sz[0][k], s.w, s.recv, s.tag, s.pre_g, s.M, learn, s.KD[k]); s.crr.copy_(o[2]); s.cntr["lines"] += o[3]; s.cntr["bad"] += o[5]; s.cntr["carry"] += o[2].sum()
         if learn: s.tag.index_put_((o[1],), o[4])
         el = (s.el.offset, s.el.dq, s.el.dth, s.el.groups, s.el.d0, s.el.err); I = o[0]; I.view(n, 4)[:, 0] += s.push; b = s.k_body(I, s.U.index_select(0, s.ci)[0], s.UX.index_select(0, s.ci)[0], s.pin, s.el.cur, s.el.trk, el, s.is_rep, s.is_err, s.is_out, s.exc, s.tg, s.S2, s.rate, s.yf, s.amean, s.pvf, s.pvm, s.ef, s.jm, s.srate, s.pre50, learn); s.el.cur.copy_(b[0]); s.el.trk.copy_(b[1]); new = b[2]
         if learn:

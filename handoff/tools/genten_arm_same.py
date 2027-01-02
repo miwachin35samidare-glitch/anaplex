@@ -7,7 +7,7 @@ import os, sys
 A = sys.argv[1:] + [None] * 2; SD_, ARM = int(A[0] or 1), (A[1] or "付け替え,散らし").split(","); sys.argv = ["x", "20", str(SD_)]
 import time, numpy as np, torch, genten_same_room as SR
 from genten_keep_like import like
-P, O, MINS, SET = SR.P, SR.O, float(os.environ.get("MINS", 20)), float(os.environ.get("SETTLE", 10))
+P, O, MINS, SET, STEPM = SR.P, SR.O, float(os.environ.get("MINS", 20)), float(os.environ.get("SETTLE", 10)), float(os.environ.get("STEPM", 5))
 
 
 def spread(n, mean, seed, sig=1.0):
@@ -20,6 +20,14 @@ def kept(Y, a, b):
     AA, BB = (like(*q) if len(q) > 1 else None for q in (a, b)); AB = np.mean([like(p, q) for p in a for q in b], 0); AA = BB if AA is None else AA; BB = AA if BB is None else BB; n = len(AB); I = np.random.default_rng(0).integers(0, n, (2000, n)); z = AB[I].mean(1) / np.sqrt(np.maximum(AA[I].mean(1) * BB[I].mean(1), 1e-9)); return f"{AB.mean() / np.sqrt(max(AA.mean() * BB.mean(), 1e-9)):.2f}［{np.percentile(z, 5):.2f}〜{np.percentile(z, 95):.2f}］（前どうし {AA.mean():.2f}・後どうし {BB.mean():.2f}）"
 
 
+def go(l, minutes, nm, f, st0=None):
+    """5分ごとに網を残しながら暮らす。前の続きがあれば そこから（部屋は 始めからになる）"""
+    s = l.s; done = 0.
+    if os.path.exists(f): d = torch.load(f, weights_only=True); s.restore(d["net"]); done = d["min"]; P(f"  「{nm}」は 前に {done:g}分 済んでいる。続きから"); del d
+    while done < minutes - 1e-6: m = min(STEPM, minutes - done); l.live(m, nm=f"{nm}（{done:g}〜{done + m:g}分）"); done += m; torch.save(dict(net=s.state(), min=done), f + "_"); os.replace(f + "_", f)
+    return s.state()
+
+
 def rates(x): r = x.mean(0) / .768; return f"平均 {r.mean():.2f}・まん中 {np.median(r):.2f}Hz・1Hz未満 {(r < 1).mean():.0%}・5Hz以上 {(r >= 5).mean():.0%}"
 
 
@@ -30,10 +38,10 @@ def main():
     two = lambda nm, st_: [(s.restore(st_), l.replay(tape, f"{nm} {i + 1}回目"))[1] for i in (0, 1)]
     for a in ARM:
         t1 = time.time(); s.restore(l.old); l.world(); tg = s.tg.clone(); s.still()
-        if a == "付け替え": P(f"■ 付け替えだけ止める（{MINS:g}分）"); s.still(noswap=l.names); l.live(MINS, nm="付け替えを止めて暮らす"); e = s.state(); X = [*pre, *two("止めた網へ流す", e)]
+        if a == "付け替え": P(f"■ 付け替えだけ止める（{MINS:g}分）"); s.still(noswap=l.names); F = [f"{O}/途中_付け替え.pt"]; e = go(l, MINS, "付け替えを止めて暮らす", F[0]); X = [*pre, *two("止めた網へ流す", e)]
         else:
-            P(f"■ 撃ちの目標を 体ごとに散らす（慣らし {SET:g}分 → {MINS:g}分）"); r = torch.nonzero(s.is_rep)[:, 0]; q = spread(len(r), float(s.tg[r].mean()), SD_); s.tg[r] = torch.as_tensor(q, device=s.dev); P(f"  目標：平均 {q.mean():.2f}・まん中 {np.median(q):.2f}Hz・1Hz未満 {(q < 1).mean():.0%}・1〜5 {((q >= 1) & (q < 5)).mean():.0%}・5〜10 {((q >= 5) & (q < 10)).mean():.0%}・10以上 {(q >= 10).mean():.0%}（人 29・54・14・3%）"); l.live(SET, nm="慣らし"); e0 = s.state(); l.live(MINS, nm="散らして暮らす"); e = s.state(); X = [*two("慣らした網へ流す", e0), *two("後の網へ流す", e)]
-        show(f"{MINS:g}分", X[:2], X[2:]); P("  撃ち：" + " ｜ ".join(f"{g} 前 {rates(X[0][:, c[j]:c[j + 1]])} → 後 {rates(X[2][:, c[j]:c[j + 1]])}" for j, g in enumerate(l.NM))); np.savez_compressed(f"{O}/変えた形_{a}.npz", X=np.stack(X), cut=c[1:]); s.still(); s.tg.copy_(tg); P(f"  （ここまでで {(time.time() - t1) / 60:.0f}分）")
+            P(f"■ 撃ちの目標を 体ごとに散らす（慣らし {SET:g}分 → {MINS:g}分）"); r = torch.nonzero(s.is_rep)[:, 0]; q = spread(len(r), float(s.tg[r].mean()), SD_); s.tg[r] = torch.as_tensor(q, device=s.dev); P(f"  目標：平均 {q.mean():.2f}・まん中 {np.median(q):.2f}Hz・1Hz未満 {(q < 1).mean():.0%}・1〜5 {((q >= 1) & (q < 5)).mean():.0%}・5〜10 {((q >= 5) & (q < 10)).mean():.0%}・10以上 {(q >= 10).mean():.0%}（人 29・54・14・3%）"); F = [f"{O}/途中_慣らし.pt", f"{O}/途中_散らし.pt"]; e0 = go(l, SET, "慣らし", F[0]); e = go(l, MINS, "散らして暮らす", F[1]); X = [*two("慣らした網へ流す", e0), *two("後の網へ流す", e)]
+        show(f"{MINS:g}分", X[:2], X[2:]); P("  撃ち：" + " ｜ ".join(f"{g} 前 {rates(X[0][:, c[j]:c[j + 1]])} → 後 {rates(X[2][:, c[j]:c[j + 1]])}" for j, g in enumerate(l.NM))); np.savez_compressed(f"{O}/変えた形_{a}.npz", X=np.stack(X), cut=c[1:]); [os.remove(x) for x in F if os.path.exists(x)]; s.still(); s.tg.copy_(tg); P(f"  （ここまでで {(time.time() - t1) / 60:.0f}分）")
     P(f"おわり {(time.time() - t0) / 60:.0f}分。書き先 {O}")
 
 

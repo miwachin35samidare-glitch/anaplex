@@ -44,6 +44,7 @@ class Lab:
             nl = len(R.log)
             if k % 8 == 0: acc += (float(y[l.gp[0]].mean()) * st - acc) * .1
             if k % 94 == 93:
+                if int(s.cntr["bad"]): raise RuntimeError(f"線の番号が {int(s.cntr['bad'])}本 範囲の外へ出ました（計算が化けた印）。この回の数は使えません")
                 bar(nm, k, n, t); hot = hot + 1 if acc > 40 or acc != acc else 0
                 if hot >= 5: raise RuntimeError(f"奥の体が 5秒より長く {acc:.0f}Hz を越えたので止めました")
             if mid: mid(k, n)
