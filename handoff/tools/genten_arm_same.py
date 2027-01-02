@@ -2,10 +2,11 @@
   python3 genten_arm_same.py [乱数 1] [付け替え,散らし]     もとの網は読むだけ。書き先は genten_same_room と同じ所の 変えた形_….npz・結果.txt
   付け替え：もとの網から 線の付け替えだけ止めて 20分（重さは学ぶ）⇒ 前との似かた。いまの形は 奥 .38
   散らし：表現の体の撃ちの目標を 体ごとに散らす（平均 3.3Hz のまま・対数正規 σ＝1。人の皮質 939体の帯に合わせた）。切り替えで形が変わるので 10分 慣らしてから、その後 20分の前と後を比べる
-  どちらも 同じ1分を 2回ずつ流す。MINS＝20・SETTLE＝10 で 分を変えられる"""
+  黙った線：付け替えた興奮の線を 平均の半分でなく 太さ 0 から始める（付け替えは止めない。組み表_部屋_案 §31）
+  どれも 同じ1分を 2回ずつ流す。MINS＝20・SETTLE＝10 で 分を変えられる"""
 import os, sys
 A = sys.argv[1:] + [None] * 2; SD_, ARM = int(A[0] or 1), (A[1] or "付け替え,散らし").split(","); sys.argv = ["x", "20", str(SD_)]
-import time, numpy as np, torch, genten_same_room as SR
+import time, numpy as np, torch, genten_same_room as SR, genten_measure as MS
 from genten_keep_like import like
 from genten_net_try import spread
 P, O, MINS, SET, STEPM = SR.P, SR.O, float(os.environ.get("MINS", 20)), float(os.environ.get("SETTLE", 10)), float(os.environ.get("STEPM", 5))
@@ -24,6 +25,12 @@ def go(l, minutes, nm, f, st0=None):
     return s.state()
 
 
+def ruler(X, c, NM):
+    """新しい物差し（genten_measure）：応えの強さ・形・関係。前 → 後"""
+    for j, g in enumerate(NM):
+        a, b = ([x[:, c[j]:c[j + 1]] for x in q] for q in (X[:2], X[2:])); f, r = MS.form(a, b), MS.relation(MS.table(a), MS.table(b)); P(f"  物差し {g}：強さ {MS.strength(a):.2f} → {MS.strength(b):.2f}・形 {f[0]:+.2f}±{f[1]:.2f}・関係 {r[0]:+.2f}±{r[1]:.2f}（表のそろい {r[2]:.2f}・{r[3]:.2f}）")
+
+
 def rates(x): r = x.mean(0) / .768; return f"平均 {r.mean():.2f}・まん中 {np.median(r):.2f}Hz・1Hz未満 {(r < 1).mean():.0%}・5Hz以上 {(r >= 5).mean():.0%}"
 
 
@@ -35,9 +42,10 @@ def main():
     for a in ARM:
         t1 = time.time(); s.restore(l.old); l.world(); tg = s.tg.clone(); s.still()
         if a == "付け替え": P(f"■ 付け替えだけ止める（{MINS:g}分）"); s.still(noswap=l.names); F = [f"{O}/途中_付け替え.pt"]; e = go(l, MINS, "付け替えを止めて暮らす", F[0]); X = [*pre, *two("止めた網へ流す", e)]
+        elif a == "黙った線": P(f"■ 付け替えた線を 太さ 0 から始める（{MINS:g}分）：" + "・".join(s.silent())); F = [f"{O}/途中_黙った線.pt"]; e = go(l, MINS, "黙った線で暮らす", F[0]); X = [*pre, *two("黙った線の網へ流す", e)]
         else:
             P(f"■ 撃ちの目標を 体ごとに散らす（慣らし {SET:g}分 → {MINS:g}分）"); r = torch.nonzero(s.is_rep)[:, 0]; q = spread(len(r), float(s.tg[r].mean()), SD_); s.tg[r] = torch.as_tensor(q, device=s.dev); P(f"  目標：平均 {q.mean():.2f}・まん中 {np.median(q):.2f}Hz・1Hz未満 {(q < 1).mean():.0%}・1〜5 {((q >= 1) & (q < 5)).mean():.0%}・5〜10 {((q >= 5) & (q < 10)).mean():.0%}・10以上 {(q >= 10).mean():.0%}（人 29・54・14・3%）"); F = [f"{O}/途中_慣らし.pt", f"{O}/途中_散らし.pt"]; e0 = go(l, SET, "慣らし", F[0]); e = go(l, MINS, "散らして暮らす", F[1]); X = [*two("慣らした網へ流す", e0), *two("後の網へ流す", e)]
-        show(f"{MINS:g}分", X[:2], X[2:]); P("  撃ち：" + " ｜ ".join(f"{g} 前 {rates(X[0][:, c[j]:c[j + 1]])} → 後 {rates(X[2][:, c[j]:c[j + 1]])}" for j, g in enumerate(l.NM))); np.savez_compressed(f"{O}/変えた形_{a}.npz", X=np.stack(X), cut=c[1:]); [os.remove(x) for x in F if os.path.exists(x)]; s.still(); s.tg.copy_(tg); P(f"  （ここまでで {(time.time() - t1) / 60:.0f}分）")
+        show(f"{MINS:g}分", X[:2], X[2:]); ruler(X, c, l.NM); P("  撃ち：" + " ｜ ".join(f"{g} 前 {rates(X[0][:, c[j]:c[j + 1]])} → 後 {rates(X[2][:, c[j]:c[j + 1]])}" for j, g in enumerate(l.NM))); np.savez_compressed(f"{O}/変えた形_{a}.npz", X=np.stack(X), cut=c[1:]); [os.remove(x) for x in F if os.path.exists(x)]; s.still(); s.silent(False); s.tg.copy_(tg); P(f"  （ここまでで {(time.time() - t1) / 60:.0f}分）")
     P(f"おわり {(time.time() - t0) / 60:.0f}分。書き先 {O}")
 
 

@@ -246,6 +246,7 @@ class Net:
         s.br, s.bco, s.bnear = s.i(br), s.i(np.where(br == 1, 4, np.where(br == 2, bp + 1, bg))), torch.as_tensor(np.array([bool(b[7]) for b in B]), device=dev)
         if c.get("nearF"): s.bco[s.i(np.flatnonzero(nf))] = 4
         s.S0, s.Sum, s.cnt = s.f(S0), s.f(S0), s.f(np.maximum(cnt, 1)); s.fac = torch.ones(n, 5, device=dev); s.acc = torch.zeros(n, 5, device=dev); s.moved = torch.zeros(len(B), device=dev); s.nswap = torch.zeros(len(B), device=dev)
+        s.bnew = torch.where(s.br == 1, .25, .5).to(s.S0.dtype)      # 付け替えた線の始めの太さ（平均の何倍）。束ごと
         if not c.get("emCopy", 1): cp = [j for j, b_ in enumerate(B) if b_[0].startswith("出口の写し")]; s.br[cp] = 5; s.w[torch.as_tensor(np.isin(bun, cp), device=dev)] = 0.
         hin = np.flatnonzero((br[bun] == 4) & (cls[rcv] == HE)); o_ = np.argsort(rcv[hin], kind="stable"); s.hin = s.i(hin[o_]); s.hs = s.i(np.searchsorted(rcv[hin][o_], np.arange(n + 1)))      # 海馬の体ごとの 入る線の番号
         s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI) if c.get("outE") else (OUT, CRY, LAU, CRI, LAI)) if e3 else (cls == OUT) & (not c.get("outE")), device=dev); s.is_err = torch.as_tensor(isE, device=dev)
@@ -351,7 +352,7 @@ class Net:
         # 付け替え：この切れの中で i と (a − i) を組にし、同じ束の弱い線どうしなら 受け手を取り替える
         m = len(b); a = int(torch.randint(0, m, (1,), generator=s.gen, device=s.dev)); j = (a - torch.arange(m, device=s.dev)) % m; weak = (nw < s.prune * un * (s.Sum[r, co] / s.S0[r, co].clamp(min=1e-9))) & (ru < 4); q = torch.rand(m, generator=s.gen, device=s.dev) < s.pprune * (s.S2 if "a1" in s.on else 1.)
         sd = torch.searchsorted(s.start, torch.arange(e.start, e.stop, device=s.dev), right=True) - 1; lim = 2.5 * s.c["near"]; nearok = ~s.bnear[b] | ((s.px[sd] - s.px[r[j]]).abs().le(lim) & (s.py[sd] - s.py[r[j]]).abs().le(lim)); ok = weak & nearok & (sd != r[j]); sw = ok & ok[j] & (b == b[j]) & (q | q[j]) & (j != torch.arange(m, device=s.dev))
-        r4n = torch.where(sw, r4[j], r4); rn = r4n >> 2; s.recv[e] = r4n.to(torch.int32); nw = torch.where(sw & ~((s.isp[b] & 2) > 0) if s.c.get("nearF") == 2 else sw, torch.where(ru == 1, .25, .5) * s.Sum[rn, co] / s.cnt[rn, co], nw); t = torch.where(sw, 0., t); s.nswap.index_add_(0, b, sw.float()); s.w[e], s.tag[e] = nw, t
+        r4n = torch.where(sw, r4[j], r4); rn = r4n >> 2; s.recv[e] = r4n.to(torch.int32); nw = torch.where(sw & ~((s.isp[b] & 2) > 0) if s.c.get("nearF") == 2 else sw, s.bnew[b] * s.Sum[rn, co] / s.cnt[rn, co], nw); t = torch.where(sw, 0., t); s.nswap.index_add_(0, b, sw.float()); s.w[e], s.tag[e] = nw, t
         if rd % s.NORM == 0: s.acc.index_put_((rn, co), nw, accumulate=True)
         if k == s.ROUND - 1:
             s.fac.fill_(1.)
