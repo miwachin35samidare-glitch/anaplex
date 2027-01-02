@@ -10,8 +10,9 @@ import numpy as np, torch
 import genten_run_room as RR, genten_net_gpu as B, genten_net_try as G, genten_room as M, genten_avatar as AV, genten_body as BD
 from concurrent.futures import ThreadPoolExecutor
 from genten_keep_like import like
+import genten_measure as MS
 S, dev, st = RR.SMALL, RR.dev, RR.st; TAPE = int(float(os.environ.get("TAPE", 60)) * st); W = 72; YOUNG = False; FAKE = "FAKE" in os.environ
-O = os.path.join(os.path.dirname(RR.O), f"same_{'small' if S else 'big'}_{SD}{'_散' if RR.SPREAD else ''}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a")
+O = os.path.join(os.path.dirname(RR.O), f"same_{'small' if S else 'big'}_{SD}{'_散' if RR.SPREAD else ''}{'' if RR.ELEM == '11' else '_素' + RR.ELEM}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a")
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 12, flush=True); LOG.write(x + "\n"); LOG.flush()
 
 
@@ -97,6 +98,8 @@ def tell(X, c, NM, life, say=P):
         Y = {k: X[k][:, c[j]:c[j + 1]] for k in K}; AA = like(Y[a1], Y[a2]); BB = like(Y[b1], Y[b2]); AB = np.mean([like(Y[p], Y[q]) for p in (a1, a2) for q in (b1, b2)], 0); AH = np.mean([like(Y[p], Y[h]) for p in (a1, a2)], 0); n = len(AA); I = g.integers(0, n, (2000, n))
         def r(x, d): z = x[I].mean(1) / np.sqrt(np.maximum(d[0][I].mean(1) * d[1][I].mean(1), 1e-9)); return f"{x.mean() / np.sqrt(max(d[0].mean() * d[1].mean(), 1e-9)):.2f}［{np.percentile(z, 5):.2f}〜{np.percentile(z, 95):.2f}］"
         say(f"  {nm}（{c[j + 1] - c[j]:,}体）：{life / 2:g}分後 {r(AH, (AA, AA))}・{life:g}分後 {r(AB, (AA, BB))} ／ 似かたの元の数 前どうし {AA.mean():.3f}・後どうし {BB.mean():.3f}・前と後 {AB.mean():.3f} ／ 撃ち 前 {hz(Y[a1])}・後 {hz(Y[b1])}")
+    for j, nm in enumerate(NM):
+        a, b = ([X[k][:, c[j]:c[j + 1]] for k in q] for q in ((a1, a2), (b1, b2))); f, q = MS.form(a, b), MS.relation(MS.table(a), MS.table(b)); say(f"  物差し {nm}：応えの強さ {MS.strength(a):.2f} → {MS.strength(b):.2f}・形 {f[0]:+.2f}±{f[1]:.2f}・関係 {q[0]:+.2f}±{q[1]:.2f}（表のそろい {q[2]:.2f}・{q[3]:.2f}）")
     say("■ 後の網に 前の線の束を戻すと 前の形へ戻るか（前の網との似かた／後の網との似かた・撃ち）")
     for j, nm in enumerate(NM):
         Y = {k: X[k][:, c[j]:c[j + 1]] for k in K}; say(f"  {nm}：" + " ｜ ".join(f"{k} {np.mean([like(Y[k], Y[p]).mean() for p in (a1, a2) if p != k]):.3f}／{np.mean([like(Y[k], Y[p]).mean() for p in (b1, b2) if p != k]):.3f}・{Y[k].mean() / .768:.1f}Hz" for k in [a2] + K[3:4] + K[5:]))
