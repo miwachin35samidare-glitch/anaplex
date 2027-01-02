@@ -9,16 +9,10 @@ A = sys.argv[1:] + [None] * 2; LIFE, SD = float(A[0] or 20), int(A[1] or 1); sys
 import numpy as np, torch
 import genten_run_room as RR, genten_net_gpu as B, genten_net_try as G, genten_room as M, genten_avatar as AV, genten_body as BD
 from concurrent.futures import ThreadPoolExecutor
+from genten_keep_like import like
 S, dev, st = RR.SMALL, RR.dev, RR.st; TAPE = int(float(os.environ.get("TAPE", 60)) * st); W = 72; FAKE = "FAKE" in os.environ
 O = os.path.join(os.path.dirname(RR.O), f"same_{'small' if S else 'big'}_{SD}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a")
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 12, flush=True); LOG.write(x + "\n"); LOG.flush()
-
-
-def like(a, b, skip=6):
-    """同じ時刻どうしの似かた − ほかの時刻（2.3秒より離れた物）との似かた。窓ごとに返す"""
-    Z = []; skip = min(skip, len(a) // 4)
-    for X in (a, b): X = np.sqrt(X[skip:].astype(np.float32)); X = X - X.mean(0); Z.append(X / (np.linalg.norm(X, axis=1, keepdims=True) + 1e-9))
-    C = Z[0] @ Z[1].T; n = len(C); far = np.abs(np.subtract.outer(np.arange(n), np.arange(n))) >= 3; o = np.where(far, C, 0); return np.diag(C) - (o.sum(0) + o.sum(1)) / (2 * far.sum(1))
 
 
 def main():
