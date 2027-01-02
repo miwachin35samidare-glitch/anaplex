@@ -247,7 +247,7 @@ class Big:
         if s.c["learn"]: m = min(s.C, s.E - (N.nstep % s.ROUND) * s.C); s.A.fill_(int(torch.randint(0, m, (1,), generator=g))); s.Q[:m].copy_(torch.rand(m, generator=g))
 
 
-def s_ok(N): c = N.c; return N.on <= {"r0", "tg", "lf", "s1", "sp", "eq", "gz"} and c.get("nearP") == 3 and c["errinh"] == "up" and not any(c.get(k) for k in ("nearF", "inhB", "outE", "outPos", "s1med", "emR")) and c.get("outS", 1) == 1 and c.get("outH", 1) and c.get("outI", 1)
+def s_ok(N): c = N.c; return N.on <= {"r0", "tg", "lf", "s1", "sp", "eq", "gz", "sd"} and c.get("nearP") == 3 and c["errinh"] == "up" and not any(c.get(k) for k in ("nearF", "inhB", "outE", "outPos", "s1med", "emR")) and c.get("outS", 1) == 1 and c.get("outH", 1) and c.get("outI", 1)
 
 
 def pins(N, g): E_, V = N.c["ears"], N.c["eyes"]; return torch.tensor(np.r_[2 + 58 * np.repeat(g.random(40) < .25, E_ // 40), 1 + 25 * (g.random(V) < .2)] * DT / 1000, dtype=torch.float32)

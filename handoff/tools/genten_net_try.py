@@ -8,6 +8,7 @@
   r0 遠い線を増やすだけ（対照）：近くの線の一部を 遠い線に回し、表現への線の 1/3 にする。相手は でたらめ
   r1 大まかな道・段：r0 と同じ本数で、遠い線と「下の誤差 → 上の表現」を 1段だけ入口に近い所から、上からの予測を 1段だけ遠い所から引く。段は 入口からの遠さで4つ（0 ／ 〜6 ／ 〜11.5 ／ それより奥）、離れすぎない範囲（16 まで）
   r2 大まかな道・均等な勾配：r1 の段をやめ、どの体も 自分より ちょうど 5.5（±1.5）だけ入口に近い所から・予測は 5.5 だけ遠い所から
+  sd 撃ちの目標を 体ごとに散らす：表現の体だけ。平均は同じまま 対数正規 σ 1（人の皮質 939体の帯に合わせた。組み表_部屋_案 §23・§25）
   tg 時定数の勾配：表現の体の時定数 4段（10・50・300・2000ms）を、数は同じまま 入口に近いほど短く・遠いほど長く（でたらめの幅つき）
   h1 海馬の書き方を「実際 − 予測 の差」に（genten_hip_delta と同じ考え）。撃った体は 1 へ、撃たないのに強く入る体は 0 へ。海馬の興奮の体は 総量を決めた量へ戻さない（率での上げ下げは残す）
   e1 泣き・笑いの集まり（みわ 12-26 23:37「それでやってみよう」）：網の側の小さな集まり1つ。半分は「来ない」から（泣きの側）・半分は「来た」から（笑いの側）ふつうの学ぶ線を受け、両方とも 一枚の表現・抑えからも 学ぶ線を受ける（いつ泣くか・こらえるか は ここで掘る）。時定数は一番長い型（ためる）。
@@ -65,6 +66,11 @@ def small(**k):
 
 def full(**k):
     return small(**{**dict(W=224, H=192, near=24., Ke=2100, Ki=350, Kp=1000, hip=3500, hipin=1800, hiprec=1000, sig=128, ears=800, eyes=55680, outs=(("声", 840), ("見る点", 64), ("まぶた", 16), ("首", 64), ("キーとマウス", 136)), dev="cuda"), **k})
+
+
+def spread(n, mean, seed, sig=1.0):
+    """平均 mean の 対数正規。くじの外れで平均がずれないよう 等しい刻みの分位から取り、体へ でたらめに配る"""
+    from statistics import NormalDist; q = np.exp(sig * np.array([NormalDist().inv_cdf((i + .5) / 2000) for i in range(2000)])); q = np.clip(q * mean / q.mean(), .1, 25); q *= mean / q.mean(); g = np.random.default_rng([seed, 5]); return q[g.permutation(np.arange(n) * 2000 // n)].astype(np.float32)
 
 
 class Net:
@@ -245,6 +251,7 @@ class Net:
         s.hids = s.i(he); s.is_h = torch.as_tensor(cls == HE, device=dev); s.is_rep = torch.as_tensor(cls == REP, device=dev); s.is_out = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI) if c.get("outE") else (OUT, CRY, LAU, CRI, LAI)) if e3 else (cls == OUT) & (not c.get("outE")), device=dev); s.is_err = torch.as_tensor(isE, device=dev)
         s.core = torch.as_tensor(core, device=dev); s.isV = torch.zeros(n, dtype=torch.bool, device=dev); s.isV[slice(*s.outs.get("声", (0, 0)))] = True
         s.isO = torch.as_tensor(cls == OUT, device=dev); s.quiet = torch.as_tensor(np.isin(cls, (CRY, LAU)) & (not e3), device=dev); s.free = torch.as_tensor(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3, device=dev); s.kz = s.kap; s.tg = s.f(np.where(np.isin(cls, (CRY, LAU)), s.targetH, np.where(cls == SLP, s.zc['tgt'] if nz else 1., np.where(cls == HE, s.targetH, np.where(inh, s.targetI, s.target))))); s.px, s.py = s.f(np.r_[X, np.full(N - ns, 0.)]), s.f(np.r_[Y, np.full(N - ns, 0.)])
+        if "sd" in s.on: s.tg[s.is_rep] = s.f(spread(int((cls == REP).sum()), s.target, c["seed"]))
         s.homeo = torch.as_tensor(~isE & (cls != SLI) & ~((cls == OUT) & (not c.get("outH", 1))) & ~(np.isin(cls, (CRY, LAU, CRI, LAI)) & e3) & ~core, device=dev); s.is_z = torch.as_tensor(cls == SLP, device=dev)                          # 誤差の体は 率で総量を上下させない（静か ＝ 当たっている）
         # ---- 状態 ----
         z = lambda *k_: torch.zeros(*k_, device=dev); s.I = z(n * 4); s.fired = torch.zeros(N, dtype=torch.bool, device=dev); s.ring = torch.zeros(64, N, dtype=torch.bool, device=dev); s.t = 0; s.srate = z(N) + s.target; s.srate[n:] = 15.

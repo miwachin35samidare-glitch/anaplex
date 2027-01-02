@@ -7,12 +7,8 @@ import os, sys
 A = sys.argv[1:] + [None] * 2; SD_, ARM = int(A[0] or 1), (A[1] or "付け替え,散らし").split(","); sys.argv = ["x", "20", str(SD_)]
 import time, numpy as np, torch, genten_same_room as SR
 from genten_keep_like import like
+from genten_net_try import spread
 P, O, MINS, SET, STEPM = SR.P, SR.O, float(os.environ.get("MINS", 20)), float(os.environ.get("SETTLE", 10)), float(os.environ.get("STEPM", 5))
-
-
-def spread(n, mean, seed, sig=1.0):
-    """平均 mean の 対数正規。くじの外れで平均がずれないよう 等しい刻みの分位から取り、体へ でたらめに配る"""
-    from statistics import NormalDist; q = np.exp(sig * np.array([NormalDist().inv_cdf((i + .5) / 2000) for i in range(2000)])); q = np.clip(q * mean / q.mean(), .1, 25); q *= mean / q.mean(); g = np.random.default_rng([seed, 5]); return q[g.permutation(np.arange(n) * 2000 // n)].astype(np.float32)
 
 
 def kept(Y, a, b):

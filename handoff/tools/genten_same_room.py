@@ -11,7 +11,7 @@ import genten_run_room as RR, genten_net_gpu as B, genten_net_try as G, genten_r
 from concurrent.futures import ThreadPoolExecutor
 from genten_keep_like import like
 S, dev, st = RR.SMALL, RR.dev, RR.st; TAPE = int(float(os.environ.get("TAPE", 60)) * st); W = 72; FAKE = "FAKE" in os.environ
-O = os.path.join(os.path.dirname(RR.O), f"same_{'small' if S else 'big'}_{SD}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a")
+O = os.path.join(os.path.dirname(RR.O), f"same_{'small' if S else 'big'}_{SD}{'_散' if RR.SPREAD else ''}"); os.makedirs(O, exist_ok=True); LOG = open(f"{O}/結果.txt", "a")
 def P(*a, **k): x = " ".join(map(str, a)); print("\r" + x + " " * 12, flush=True); LOG.write(x + "\n"); LOG.flush()
 
 
@@ -87,12 +87,15 @@ def main():
     np.savez_compressed(f"{O}/似かた.npz", names=list(X), X=np.stack([X[a] for a in X]), cut=l.cut[1:], tags=np.array([f"{a[0]}|{a[1]}|{a[2]}" for a in tags])); tell(X, l.cut, l.NM, LF); P(f"おわり {(time.time() - t0) / 60:.0f}分。書き先 {O}")
 
 
+def hz(x): r = x.mean(0) / .768; return f"{r.mean():.2f}Hz（まん中 {np.median(r):.2f}・1Hz未満 {(r < 1).mean():.0%}）"
+
+
 def tell(X, c, NM, life, say=P):
     g = np.random.default_rng(0); K = list(X); a1, a2, h, b1, b2 = K[:5]; say(f"■ 同じ1分に 同じ形で応えるか（残った割合［5〜95%］。1 ＝ 同じ・0 ＝ 別）")
     for j, nm in enumerate(NM):
         Y = {k: X[k][:, c[j]:c[j + 1]] for k in K}; AA = like(Y[a1], Y[a2]); BB = like(Y[b1], Y[b2]); AB = np.mean([like(Y[p], Y[q]) for p in (a1, a2) for q in (b1, b2)], 0); AH = np.mean([like(Y[p], Y[h]) for p in (a1, a2)], 0); n = len(AA); I = g.integers(0, n, (2000, n))
         def r(x, d): z = x[I].mean(1) / np.sqrt(np.maximum(d[0][I].mean(1) * d[1][I].mean(1), 1e-9)); return f"{x.mean() / np.sqrt(max(d[0].mean() * d[1].mean(), 1e-9)):.2f}［{np.percentile(z, 5):.2f}〜{np.percentile(z, 95):.2f}］"
-        say(f"  {nm}（{c[j + 1] - c[j]:,}体）：{life / 2:g}分後 {r(AH, (AA, AA))}・{life:g}分後 {r(AB, (AA, BB))} ／ 似かたの元の数 前どうし {AA.mean():.3f}・後どうし {BB.mean():.3f}・前と後 {AB.mean():.3f} ／ 撃ち 前 {Y[a1].mean() / .768:.2f}・後 {Y[b1].mean() / .768:.2f}Hz")
+        say(f"  {nm}（{c[j + 1] - c[j]:,}体）：{life / 2:g}分後 {r(AH, (AA, AA))}・{life:g}分後 {r(AB, (AA, BB))} ／ 似かたの元の数 前どうし {AA.mean():.3f}・後どうし {BB.mean():.3f}・前と後 {AB.mean():.3f} ／ 撃ち 前 {hz(Y[a1])}・後 {hz(Y[b1])}")
     say("■ 後の網に 前の線の束を戻すと 前の形へ戻るか（前の網との似かた／後の網との似かた・撃ち）")
     for j, nm in enumerate(NM):
         Y = {k: X[k][:, c[j]:c[j + 1]] for k in K}; say(f"  {nm}：" + " ｜ ".join(f"{k} {np.mean([like(Y[k], Y[p]).mean() for p in (a1, a2) if p != k]):.3f}／{np.mean([like(Y[k], Y[p]).mean() for p in (b1, b2) if p != k]):.3f}・{Y[k].mean() / .768:.1f}Hz" for k in [a2] + K[3:4] + K[5:]))
